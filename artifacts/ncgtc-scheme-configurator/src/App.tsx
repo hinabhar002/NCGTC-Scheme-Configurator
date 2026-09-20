@@ -1,62 +1,34 @@
-import { type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ErrorBoundary } from '@/components/error-boundary';
-import { Toaster } from '@/components/ui/toaster';
-import { TooltipProvider } from '@/components/ui/tooltip';
-import NotFound from '@/pages/not-found';
-import {
-  Route,
-  Switch,
-  useLocation,
-  Router as WouterRouter,
-} from 'wouter';
+import { Route, Switch, Router as WouterRouter } from "wouter"
+import { StoreProvider } from "@/store"
+import Home from "@/pages/public/home"
+import SchemeDetail from "@/pages/public/scheme-detail"
+import Dashboard from "@/pages/admin/dashboard"
+import Configurator from "@/pages/admin/configurator"
+import { Toaster } from "@/components/ui/toaster"
+import { TooltipProvider } from "@/components/ui/tooltip"
 
-const queryClient = new QueryClient();
-
-function Home() {
+export default function App() {
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gray-50">
-      <div className="text-center">
-        <h1 className="text-2xl font-bold text-gray-900">
-          Replit Agent is building...
-        </h1>
-        <p className="mt-2 text-sm text-gray-600">
-          Your app will appear here once it's ready.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function Router() {
-  return (
-    // Keep a shared shell (sidebar, navbar) outside the boundary so it
-    // survives a page crash.
-    <RoutedErrorBoundary>
-      <Switch>
-        <Route path="/" component={Home} />
-        <Route component={NotFound} />
-      </Switch>
-    </RoutedErrorBoundary>
-  );
-}
-
-function RoutedErrorBoundary({ children }: { children: ReactNode }) {
-  const [location] = useLocation();
-  return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
-}
-
-function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
+    <StoreProvider>
       <TooltipProvider>
         <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-          <Router />
+          <Switch>
+            <Route path="/" component={Home} />
+            <Route path="/schemes/:slug" component={SchemeDetail} />
+            <Route path="/admin" component={Dashboard} />
+            <Route path="/admin/new" component={Configurator} />
+            <Route path="/admin/schemes/:code/edit" component={Configurator} />
+            <Route>
+              <div className="flex flex-col items-center justify-center min-h-screen text-center px-4">
+                <h1 className="text-4xl font-bold mb-2">404</h1>
+                <p className="text-muted-foreground mb-6">Page not found</p>
+                <a href="/" className="text-primary hover:underline">Return home</a>
+              </div>
+            </Route>
+          </Switch>
         </WouterRouter>
         <Toaster />
       </TooltipProvider>
-    </QueryClientProvider>
-  );
+    </StoreProvider>
+  )
 }
-
-export default App;

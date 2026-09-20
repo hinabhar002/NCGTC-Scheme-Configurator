@@ -1,10 +1,11 @@
-# [Project name]
+# NCGTC Scheme Configurator
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A public NCGTC scheme directory and administrator-facing configurator for creating, editing, previewing, and publishing guarantee schemes from structured data.
 
 ## Run & Operate
 
 - `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/ncgtc-scheme-configurator run dev` — run the configurator microsite
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
@@ -22,15 +23,22 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/ncgtc-scheme-configurator/src/pages/public/` — public scheme directory and detail pages
+- `artifacts/ncgtc-scheme-configurator/src/pages/admin/` — scheme management workspace and configurator
+- `artifacts/ncgtc-scheme-configurator/src/store/` — scheme schema, seed catalogue, and local persistence
+- `artifacts/ncgtc-scheme-configurator/src/index.css` — NCGTC visual tokens and global styling
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- The public detail page and administrator editor render the same structured scheme model.
+- The first build uses browser-local persistence so the complete create/edit/publish flow works without a backend.
+- Scheme page sections are typed, ordered content blocks; adding a normal scheme does not require a new React page.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Browse and search 20 seeded NCGTC schemes grouped by Product I and Product II.
+- Open structured public scheme detail pages.
+- Create or edit schemes, compose reusable content sections, preview changes, and save draft or published states.
 
 ## User preferences
 
