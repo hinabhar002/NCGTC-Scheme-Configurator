@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "NCGTC Scheme Configurator"
+description = "A scheme catalogue and data-driven admin configurator for NCGTC, with public scheme previews and a guided builder for adding new credit guarantee schemes without code changes."
+version = "1.0.0"
+id = "artifacts/ncgtc-scheme-configurator"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 21476
+
+[services.development]
+run = "pnpm --filter @workspace/ncgtc-scheme-configurator run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/ncgtc-scheme-configurator", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/ncgtc-scheme-configurator/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "21476"
+BASE_PATH = "/"
