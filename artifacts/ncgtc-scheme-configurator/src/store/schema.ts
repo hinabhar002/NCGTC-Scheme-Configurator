@@ -43,3 +43,47 @@ export interface Scheme {
   documents: SchemeDocument[];
   mlis: MLI[];
 }
+
+export type OperationalStatus = 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'settled';
+
+export interface Disbursement {
+  id: string;
+  schemeCode: string;
+  mliName: string;
+  borrowerCount: number;
+  amount: number;
+  disbursedOn: string;
+  status: 'submitted' | 'verified' | 'flagged';
+}
+
+export interface NpaRecord {
+  id: string;
+  schemeCode: string;
+  borrowerName: string;
+  mliName: string;
+  markedOn: string;
+  outstanding: number;
+  status: 'standard' | 'npa' | 'under_review';
+  reason: string;
+}
+
+export interface Claim {
+  id: string;
+  claimNumber: string;
+  schemeCode: string;
+  mliName: string;
+  claimAmount: number;
+  submittedOn: string;
+  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'paid';
+}
+
+export interface Recovery {
+  id: string;
+  referenceNumber: string;
+  schemeCode: string;
+  mliName: string;
+  type: 'recovery' | 'refund';
+  amount: number;
+  receivedOn: string;
+  status: 'initiated' | 'received' | 'settled';
+}

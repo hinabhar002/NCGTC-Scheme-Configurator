@@ -1,12 +1,24 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Scheme } from './schema';
+import { Claim, Disbursement, NpaRecord, Recovery, Scheme } from './schema';
 import { initialSchemes } from './seed';
 
 interface State {
   schemes: Scheme[];
+  disbursements: Disbursement[];
+  npaRecords: NpaRecord[];
+  claims: Claim[];
+  recoveries: Recovery[];
   addScheme: (scheme: Scheme) => void;
   updateScheme: (id: string, scheme: Scheme) => void;
   deleteScheme: (id: string) => void;
+  addDisbursement: (record: Disbursement) => void;
+  updateDisbursement: (id: string, record: Disbursement) => void;
+  addNpaRecord: (record: NpaRecord) => void;
+  updateNpaRecord: (id: string, record: NpaRecord) => void;
+  addClaim: (claim: Claim) => void;
+  updateClaim: (id: string, claim: Claim) => void;
+  addRecovery: (recovery: Recovery) => void;
+  updateRecovery: (id: string, recovery: Recovery) => void;
 }
 
 const StoreContext = createContext<State | null>(null);
@@ -24,6 +36,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return initialSchemes;
   });
+  const [disbursements, setDisbursements] = usePersistedState<Disbursement[]>('ncgtc-disbursements', [
+    { id: 'dis-1', schemeCode: 'CGFEL', mliName: 'State Bank of India', borrowerCount: 128, amount: 18400000, disbursedOn: '2026-08-18', status: 'verified' },
+    { id: 'dis-2', schemeCode: 'CGFMU', mliName: 'Canara Bank', borrowerCount: 96, amount: 7800000, disbursedOn: '2026-08-21', status: 'submitted' },
+    { id: 'dis-3', schemeCode: 'CGSE', mliName: 'HDFC Bank', borrowerCount: 44, amount: 12600000, disbursedOn: '2026-08-24', status: 'flagged' },
+  ]);
+  const [npaRecords, setNpaRecords] = usePersistedState<NpaRecord[]>('ncgtc-npa-records', [
+    { id: 'npa-1', schemeCode: 'CGFEL', borrowerName: 'Riya Sharma', mliName: 'State Bank of India', markedOn: '2026-08-12', outstanding: 420000, status: 'npa', reason: '90+ days overdue' },
+    { id: 'npa-2', schemeCode: 'CGFMU', borrowerName: 'Metro Tools & Co.', mliName: 'Canara Bank', markedOn: '2026-08-19', outstanding: 180000, status: 'under_review', reason: 'Repayment variance' },
+    { id: 'npa-3', schemeCode: 'CGSE', borrowerName: 'Bharat Exports LLP', mliName: 'HDFC Bank', markedOn: '2026-08-26', outstanding: 860000, status: 'standard', reason: 'Standard account' },
+  ]);
+  const [claims, setClaims] = usePersistedState<Claim[]>('ncgtc-claims', [
+    { id: 'clm-1', claimNumber: 'CLM-2026-0412', schemeCode: 'CGFEL', mliName: 'State Bank of India', claimAmount: 320000, submittedOn: '2026-08-15', status: 'under_review' },
+    { id: 'clm-2', claimNumber: 'CLM-2026-0405', schemeCode: 'CGFMU', mliName: 'Canara Bank', claimAmount: 125000, submittedOn: '2026-08-09', status: 'approved' },
+    { id: 'clm-3', claimNumber: 'CLM-2026-0398', schemeCode: 'CGSE', mliName: 'HDFC Bank', claimAmount: 610000, submittedOn: '2026-07-28', status: 'paid' },
+  ]);
+  const [recoveries, setRecoveries] = usePersistedState<Recovery[]>('ncgtc-recoveries', [
+    { id: 'rec-1', referenceNumber: 'REC-2026-0121', schemeCode: 'CGFEL', mliName: 'State Bank of India', type: 'recovery', amount: 92000, receivedOn: '2026-08-20', status: 'received' },
+    { id: 'rec-2', referenceNumber: 'REF-2026-0067', schemeCode: 'CGFMU', mliName: 'Canara Bank', type: 'refund', amount: 28000, receivedOn: '2026-08-17', status: 'settled' },
+  ]);
 
   useEffect(() => {
     localStorage.setItem('ncgtc-schemes', JSON.stringify(schemes));
@@ -41,8 +72,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSchemes(prev => prev.filter(s => s.id !== id));
   }, []);
 
+  const addDisbursement = useCallback((record: Disbursement) => setDisbursements(prev => [record, ...prev]), []);
+  const updateDisbursement = useCallback((id: string, record: Disbursement) => setDisbursements(prev => prev.map(item => item.id === id ? record : item)), []);
+  const addNpaRecord = useCallback((record: NpaRecord) => setNpaRecords(prev => [record, ...prev]), []);
+  const updateNpaRecord = useCallback((id: string, record: NpaRecord) => setNpaRecords(prev => prev.map(item => item.id === id ? record : item)), []);
+  const addClaim = useCallback((claim: Claim) => setClaims(prev => [claim, ...prev]), []);
+  const updateClaim = useCallback((id: string, claim: Claim) => setClaims(prev => prev.map(item => item.id === id ? claim : item)), []);
+  const addRecovery = useCallback((recovery: Recovery) => setRecoveries(prev => [recovery, ...prev]), []);
+  const updateRecovery = useCallback((id: string, recovery: Recovery) => setRecoveries(prev => prev.map(item => item.id === id ? recovery : item)), []);
+
   return (
-    <StoreContext.Provider value={{ schemes, addScheme, updateScheme, deleteScheme }}>
+    <StoreContext.Provider value={{
+      schemes, disbursements, npaRecords, claims, recoveries,
+      addScheme, updateScheme, deleteScheme,
+      addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
+      addClaim, updateClaim, addRecovery, updateRecovery,
+    }}>
       {children}
     </StoreContext.Provider>
   );
@@ -52,4 +97,22 @@ export function useStore() {
   const context = useContext(StoreContext);
   if (!context) throw new Error('useStore must be used within StoreProvider');
   return context;
+}
+
+function usePersistedState<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) return JSON.parse(saved) as T;
+    } catch {
+      // Use seed data when a previous local value is unreadable.
+    }
+    return initialValue;
+  });
+
+  useEffect(() => {
+    localStorage.setItem(key, JSON.stringify(value));
+  }, [key, value]);
+
+  return [value, setValue];
 }
