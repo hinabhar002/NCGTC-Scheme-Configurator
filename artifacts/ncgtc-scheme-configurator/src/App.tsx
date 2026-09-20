@@ -4,6 +4,7 @@ import Home from "@/pages/public/home"
 import SchemeDetail from "@/pages/public/scheme-detail"
 import Dashboard from "@/pages/admin/dashboard"
 import Configurator from "@/pages/admin/configurator"
+import OperationsPage from "@/pages/admin/operations"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -18,6 +19,12 @@ export default function App() {
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/schemes/:code/edit" component={Configurator} />
+            <Route path="/admin/disbursement" component={OperationsPage} />
+            <Route path="/admin/npa-marking" component={OperationsPage} />
+            <Route path="/admin/npa-standardization" component={OperationsPage} />
+            <Route path="/admin/claims" component={OperationsPage} />
+            <Route path="/admin/recovery" component={OperationsPage} />
+            <Route path="/admin/reports" component={OperationsPage} />
             <Route>
               <div className="flex flex-col items-center justify-center min-h-screen text-center px-4">
                 <h1 className="text-4xl font-bold mb-2">404</h1>

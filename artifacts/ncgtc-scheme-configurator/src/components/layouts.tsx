@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'wouter';
 import { ReactNode } from 'react';
-import { Shield, FileText, Settings, BookOpen } from 'lucide-react';
+import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 
 export function PublicLayout({ children }: { children: ReactNode }) {
@@ -44,9 +44,14 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
 
   const navItems = [
-    { href: '/admin', label: 'Schemes', icon: BookOpen },
-    { href: '#', label: 'Reports', icon: FileText },
-    { href: '#', label: 'Settings', icon: Settings },
+    { href: '/admin', label: 'Scheme catalogue', icon: BookOpen },
+    { href: '/admin/new', label: 'New CG scheme', icon: Plus },
+    { href: '/admin/disbursement', label: 'Disbursement', icon: BadgeIndianRupee },
+    { href: '/admin/npa-marking', label: 'NPA marking', icon: ShieldAlert },
+    { href: '/admin/npa-standardization', label: 'NPA standardization', icon: SlidersHorizontal },
+    { href: '/admin/claims', label: 'Claims', icon: FileCheck2 },
+    { href: '/admin/recovery', label: 'Recovery / refund', icon: RefreshCcw },
+    { href: '/admin/reports', label: 'Reports', icon: TrendingUp },
   ];
 
   return (
@@ -65,7 +70,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               key={item.label}
               href={item.href}
               className={`flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                location === item.href || (location.startsWith('/admin') && item.href === '/admin')
+                location === item.href
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
