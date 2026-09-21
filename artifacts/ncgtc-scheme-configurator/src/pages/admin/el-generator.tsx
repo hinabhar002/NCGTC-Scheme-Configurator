@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowLeft,
@@ -92,7 +93,7 @@ const fieldCatalogByTag: Partial<Record<string, ELCodeMasterKey>> = {
 type ConditionalState = 'required' | 'optional' | 'empty';
 
 function getCatalogKey(field: ELField) {
-  return fieldCatalogByTag[field.tag];
+  return field.catalogKey || fieldCatalogByTag[field.tag];
 }
 
 function getCatalogValues(catalog: ELCodeMasterCatalog, key?: ELCodeMasterKey): ELCodeValue[] {
@@ -104,6 +105,24 @@ function getCatalogValues(catalog: ELCodeMasterCatalog, key?: ELCodeMasterKey): 
 
 function getConditionalState(field: ELField, values: Record<string, string>): ConditionalState {
   if (field.requirement !== 'Conditional') return field.requirement === 'Mandatory' ? 'required' : 'optional';
+  if (field.conditionField) {
+    const current = values[field.conditionField] || '';
+    const expected = field.conditionValue || '';
+    const matches = field.conditionOperator === 'notEquals'
+      ? current !== expected
+      : field.conditionOperator === 'notEmpty'
+        ? Boolean(current)
+        : field.conditionOperator === 'empty'
+          ? !current
+          : field.conditionOperator === 'greaterThan'
+            ? Number(current) > Number(expected)
+            : field.conditionOperator === 'lessThan'
+              ? Number(current) < Number(expected)
+              : field.conditionOperator === 'contains'
+                ? current.includes(expected)
+                : current === expected;
+    return matches ? 'required' : 'empty';
+  }
   if (field.tag === 'psprt') return values.courseabrd === 'Y' ? 'required' : 'empty';
   if (field.tag === 'npadt') return values.acctnpa === 'Y' ? 'required' : 'empty';
   if (field.tag === 'loanclosedt') return values.loanclose === 'Y' ? 'required' : 'empty';
@@ -115,6 +134,7 @@ function getConditionalState(field: ELField, values: Record<string, string>): Co
 
 function getConditionDescription(field: ELField, state: ConditionalState) {
   if (state !== 'empty') return state === 'required' ? 'Required by the current selection' : 'Optional';
+  if (field.conditionField) return `Empty unless ${field.conditionField} ${field.conditionOperator || 'equals'} ${field.conditionValue || 'the configured value'}`;
   if (field.tag === 'psprt') return 'Empty unless Course abroad is Y';
   if (field.tag === 'npadt') return 'Empty unless Loan Account NPA is Y';
   if (field.tag === 'loanclosedt') return 'Empty unless Loan Closed is Y';
@@ -138,17 +158,33 @@ function validateFlow(fields: ELField[], values: Record<string, string>, catalog
     const value = values[field.tag]?.trim() || '';
     const state = getConditionalState(field, values);
     if (state === 'empty' && value) {
-      errors.push(`${field.label} must be empty for the current selections.`);
+      errors.push(field.errorMessage || `${field.label} must be empty for the current selections.`);
       return;
     }
-    if (field.requirement === 'Conditional' && state === 'required' && !value) {
-      errors.push(`${field.label} is required for the current selections.`);
+    if (state === 'required' && !value) {
+      errors.push(field.errorMessage || `${field.label} is required.`);
       return;
     }
-    if (!value || field.type !== 'List') return;
-    const options = getFieldCatalogOptions(field, values, catalog);
-    if (!options.some((option) => option.code === value)) {
-      errors.push(`${field.label} must use a value from the official code master.`);
+    if (!value) return;
+    if (field.type === 'List') {
+      const options = getFieldCatalogOptions(field, values, catalog);
+      if (!options.some((option) => option.code === value)) {
+        errors.push(field.errorMessage || `${field.label} must use a value from the official code master.`);
+      }
+    }
+    if (field.pattern) {
+      try {
+        if (!new RegExp(field.pattern).test(value)) errors.push(field.errorMessage || `${field.label} does not match the configured pattern.`);
+      } catch {
+        errors.push(`${field.label} has an invalid validation pattern.`);
+      }
+    }
+    const numericType = ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type);
+    if (field.min && (numericType ? Number(value) < Number(field.min) : value.length < Number(field.min))) {
+      errors.push(field.errorMessage || `${field.label} is below the configured minimum.`);
+    }
+    if (field.max && (numericType ? Number(value) > Number(field.max) : value.length > Number(field.max))) {
+      errors.push(field.errorMessage || `${field.label} is above the configured maximum.`);
     }
   });
   return errors;
@@ -322,6 +358,7 @@ function ELValueEditor({
   const options = getFieldCatalogOptions(field, values, catalog);
   const disabled = state === 'empty' || (field.type === 'List' && codeMasterStatus !== 'ready');
   const inputClass = 'h-9 w-full rounded-md border border-input bg-white px-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400';
+  const inputType = field.type === 'Email' ? 'email' : field.type === 'Date' ? 'date' : field.type === 'DateTime' ? 'datetime-local' : ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type) ? 'number' : 'text';
 
   return (
     <label className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-3">
@@ -334,8 +371,16 @@ function ELValueEditor({
           <option value="">{codeMasterStatus === 'loading' ? 'Loading official values…' : codeMasterStatus === 'error' ? 'Code master unavailable' : 'Select a value'}</option>
           {options.map((option) => <option key={`${option.stateCode || ''}-${option.code}`} value={option.code}>{option.code} — {option.label}</option>)}
         </select>
+      ) : field.type === 'Boolean' ? (
+        <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className={inputClass}>
+          <option value="">Select a value</option>
+          <option value="true">True</option>
+          <option value="false">False</option>
+        </select>
+      ) : field.type === 'Long Text' ? (
+        <Textarea value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} placeholder={field.validation} className="min-h-20 resize-none text-sm" />
       ) : (
-        <Input value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} placeholder={field.validation} className={inputClass} />
+        <Input type={inputType} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} placeholder={field.validation} className={inputClass} />
       )}
       <span className="block text-[10px] leading-4 text-slate-400"><code>&lt;{field.tag}&gt;</code> · {field.validation}</span>
     </label>
@@ -350,6 +395,9 @@ export default function ELGenerator() {
   const [activeFlow, setActiveFlow] = useState<FlowKey>('newCg');
   const [activeStep, setActiveStep] = useState<'identity' | 'fields' | 'preview'>('identity');
   const [search, setSearch] = useState('');
+  const [editableFlows, setEditableFlows] = useState<ELFlow[]>(() => flows.map((flow) => ({ ...flow, fields: flow.fields.map((field) => ({ ...field })) })));
+  const [editingField, setEditingField] = useState<ELField | null>(null);
+  const [isFieldDialogOpen, setIsFieldDialogOpen] = useState(false);
   const [enabledFields, setEnabledFields] = useState<Record<FlowKey, string[]>>(() =>
     Object.fromEntries(flows.map((flow) => [flow.key, flow.fields.map((field) => field.tag)])) as Record<FlowKey, string[]>
   );
@@ -357,7 +405,7 @@ export default function ELGenerator() {
     Object.fromEntries(flows.map((flow) => [flow.key, {}])) as Record<FlowKey, Record<string, string>>
   );
 
-  const currentFlow = flows.find((flow) => flow.key === activeFlow) || flows[0];
+  const currentFlow = editableFlows.find((flow) => flow.key === activeFlow) || editableFlows[0];
   const selectedTags = enabledFields[activeFlow] || [];
   const visibleFields = currentFlow.fields.filter((field) => field.label.toLowerCase().includes(search.toLowerCase()) || field.tag.includes(search.toLowerCase()));
   const selectedFields = currentFlow.fields.filter((field) => selectedTags.includes(field.tag));
@@ -375,6 +423,64 @@ export default function ELGenerator() {
 
   function resetFields() {
     setEnabledFields((previous) => ({ ...previous, [activeFlow]: currentFlow.fields.map((field) => field.tag) }));
+  }
+
+  function openAddField() {
+    setEditingField({
+      id: `custom-${Date.now()}`,
+      tag: '',
+      label: '',
+      description: '',
+      type: 'Text',
+      requirement: 'Optional',
+      validation: '',
+      category: 'Custom',
+    });
+    setIsFieldDialogOpen(true);
+  }
+
+  function openEditField(field: ELField) {
+    setEditingField({ ...field });
+    setIsFieldDialogOpen(true);
+  }
+
+  function updateEditingField(patch: Partial<ELField>) {
+    setEditingField((previous) => previous ? { ...previous, ...patch } : previous);
+  }
+
+  function saveFieldDefinition() {
+    if (!editingField?.tag.trim() || !editingField.label.trim()) {
+      toast({ title: 'Complete the field definition', description: 'A field name and XML tag are required.', variant: 'destructive' });
+      return;
+    }
+    const tag = editingField.tag.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+    if (!tag) {
+      toast({ title: 'Invalid XML tag', description: 'Use letters, numbers, or underscores for the XML tag.', variant: 'destructive' });
+      return;
+    }
+    const duplicate = currentFlow.fields.some((field) => field.id !== editingField.id && field.tag.toLowerCase() === tag);
+    if (duplicate) {
+      toast({ title: 'XML tag already exists', description: 'Use a unique tag within this transaction layout.', variant: 'destructive' });
+      return;
+    }
+    const nextField = { ...editingField, tag, id: editingField.id || tag, label: editingField.label.trim(), category: editingField.category.trim() || 'Custom' };
+    setEditableFlows((previous) => previous.map((flow) => flow.key !== activeFlow ? flow : {
+      ...flow,
+      fields: flow.fields.some((field) => field.id === nextField.id) ? flow.fields.map((field) => field.id === nextField.id ? nextField : field) : [...flow.fields, nextField],
+    }));
+    if (!currentFlow.fields.some((field) => field.id === nextField.id)) {
+      setEnabledFields((previous) => ({ ...previous, [activeFlow]: [...previous[activeFlow], nextField.tag] }));
+    } else if (editingField.tag !== nextField.tag) {
+      setEnabledFields((previous) => ({ ...previous, [activeFlow]: previous[activeFlow].map((item) => item === editingField.tag ? nextField.tag : item) }));
+    }
+    setIsFieldDialogOpen(false);
+    setEditingField(null);
+  }
+
+  function deleteField(field: ELField) {
+    if (!confirm(`Remove ${field.label} from the ${currentFlow.shortLabel} layout?`)) return;
+    setEditableFlows((previous) => previous.map((flow) => flow.key !== activeFlow ? flow : { ...flow, fields: flow.fields.filter((item) => item.id !== field.id) }));
+    setEnabledFields((previous) => ({ ...previous, [activeFlow]: previous[activeFlow].filter((tag) => tag !== field.tag) }));
   }
 
   function setFieldValue(tag: string, value: string) {
@@ -402,9 +508,9 @@ export default function ELGenerator() {
     });
     const generatedSections: SchemeSection[] = [
       section('1', 'Education loan guarantee overview', 'richText', form.objective, []),
-      section('2', 'Transaction layouts', 'featureCards', 'Use the same configured contract for every operational stage of the scheme.', flows.map((flow) => ({ title: flow.label, description: `${enabledFields[flow.key].length} enabled fields · ${flow.versionDate}` }))),
-      section('3', 'New CG borrower and loan fields', 'eligibility', 'Fields based on the official NCGTC Education Scheme New CG input layout.', newCgFields.filter((field) => enabledFields.newCg.includes(field.tag)).map((field) => ({ description: `${field.label} — ${field.requirement}. ${field.validation}` }))),
-      section('4', 'Claims and post-claim recovery', 'timeline', 'The generated scheme includes first claim, recovery and final claim transaction contracts.', flows.filter((flow) => ['firstClaim', 'recovery', 'finalClaim'].includes(flow.key)).map((flow) => ({ title: flow.shortLabel, description: flow.description }))),
+      section('2', 'Transaction layouts', 'featureCards', 'Use the same configured contract for every operational stage of the scheme.', editableFlows.map((flow) => ({ title: flow.label, description: `${enabledFields[flow.key].length} enabled fields · ${flow.versionDate}` }))),
+      section('3', 'New CG borrower and loan fields', 'eligibility', 'Fields based on the official NCGTC Education Scheme New CG input layout.', currentFlow.key === 'newCg' ? currentFlow.fields.filter((field) => enabledFields.newCg.includes(field.tag)).map((field) => ({ description: `${field.label} — ${field.requirement}. ${field.validation}` })) : []),
+      section('4', 'Claims and post-claim recovery', 'timeline', 'The generated scheme includes first claim, recovery and final claim transaction contracts.', editableFlows.filter((flow) => ['firstClaim', 'recovery', 'finalClaim'].includes(flow.key)).map((flow) => ({ title: flow.shortLabel, description: flow.description }))),
     ];
     const newScheme: Scheme = {
       id: `s-${Date.now()}`,
@@ -419,8 +525,30 @@ export default function ELGenerator() {
       displayOrder: schemes.length + 1,
       lastUpdated: new Date().toISOString(),
       sections: generatedSections,
-      documents: flows.map((flow) => ({ id: `doc-${flow.key}`, title: `${flow.label} XML template`, documentType: 'XML Layout', fileName: `${code}-${flow.key}.xml`, fileUrl: '' })),
+      documents: editableFlows.map((flow) => ({ id: `doc-${flow.key}`, title: `${flow.label} XML template`, documentType: 'XML Layout', fileName: `${code}-${flow.key}.xml`, fileUrl: '' })),
       mlis: [],
+      fields: editableFlows.flatMap((flow) => flow.fields.map((field): SchemeFieldDefinition => ({
+        id: `${flow.key}-${field.id}`,
+        key: field.tag,
+        label: field.label,
+        type: field.type,
+        requirement: field.requirement,
+        description: field.description,
+        validation: field.validation,
+        flow: flow.shortLabel,
+        masterKey: getCatalogKey(field),
+        rules: {
+          conditionField: field.conditionField,
+          conditionOperator: field.conditionOperator,
+          conditionValue: field.conditionValue,
+          min: field.min,
+          max: field.max,
+          pattern: field.pattern,
+          errorMessage: field.errorMessage,
+        },
+      }))),
+      masters: [],
+      inputChannels: createDefaultSchemeInputChannels(),
     };
     addScheme(newScheme);
     toast({ title: 'EL scheme generated', description: `${code} was created as a draft with six transaction layouts.` });
@@ -470,7 +598,7 @@ export default function ELGenerator() {
       <div className="mb-6 grid gap-3 md:grid-cols-3">
         {[
           { key: 'identity', label: '1. Scheme identity', icon: Settings2, detail: `${form.code || 'New code'} · ${form.name || 'New name'}` },
-          { key: 'fields', label: '2. Transaction fields', icon: FileSpreadsheet, detail: `${totalFields} enabled fields across ${flows.length} layouts` },
+          { key: 'fields', label: '2. Transaction fields', icon: FileSpreadsheet, detail: `${totalFields} enabled fields across ${editableFlows.length} layouts` },
           { key: 'preview', label: '3. Preview & generate', icon: FileCode2, detail: `${currentFlow.shortLabel} XML template ready` },
         ].map((step) => {
           const Icon = step.icon;
@@ -504,14 +632,14 @@ export default function ELGenerator() {
           <Card className="h-fit border-slate-200 shadow-sm">
             <CardHeader><CardTitle className="text-base">Transaction layouts</CardTitle><p className="text-xs leading-5 text-slate-500">The official source provides six separate XML contracts.</p></CardHeader>
             <CardContent className="space-y-1">
-              {flows.map((flow) => <button key={flow.key} onClick={() => { setActiveFlow(flow.key); setSearch(''); }} className={`w-full rounded-lg px-3 py-3 text-left ${activeFlow === flow.key ? 'bg-primary text-white' : 'hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{flow.shortLabel}</span><span className={`text-xs ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-400'}`}>{enabledFields[flow.key].length}/{flow.fields.length}</span></div><p className={`mt-1 text-xs leading-4 ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-500'}`}>{flow.description}</p></button>)}
+              {editableFlows.map((flow) => <button key={flow.key} onClick={() => { setActiveFlow(flow.key); setSearch(''); }} className={`w-full rounded-lg px-3 py-3 text-left ${activeFlow === flow.key ? 'bg-primary text-white' : 'hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{flow.shortLabel}</span><span className={`text-xs ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-400'}`}>{enabledFields[flow.key].length}/{flow.fields.length}</span></div><p className={`mt-1 text-xs leading-4 ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-500'}`}>{flow.description}</p></button>)}
             </CardContent>
           </Card>
           <Card className="overflow-hidden border-slate-200 shadow-sm">
             <CardHeader className="border-b bg-slate-50/70"><div className="flex flex-col justify-between gap-3 md:flex-row md:items-start"><div><CardTitle className="text-base">{currentFlow.label}</CardTitle><p className="mt-1 max-w-2xl text-sm text-slate-500">{currentFlow.description}</p><p className="mt-2 text-xs text-slate-400">Official layout version date: {currentFlow.versionDate} · Root: <code>&lt;{currentFlow.root}&gt;</code></p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={resetFields} className="gap-2"><RotateCcw className="h-3.5 w-3.5" />Reset fields</Button><Button size="sm" onClick={() => setActiveStep('preview')} className="gap-2">Preview XML <FileCode2 className="h-3.5 w-3.5" /></Button></div></div></CardHeader>
             <CardContent className="p-0">
-              <div className="flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="text-sm text-slate-600"><span className="font-semibold text-slate-900">{selectedTags.length}</span> of {currentFlow.fields.length} fields included</div><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter fields by name or XML tag..." className="max-w-sm" /></div>
-              <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500"><tr><th className="w-16 px-5 py-3">Use</th><th className="px-5 py-3">Field</th><th className="px-5 py-3">XML tag</th><th className="px-5 py-3">Type</th><th className="px-5 py-3">Rule</th><th className="px-5 py-3">Code values</th><th className="px-5 py-3">Validation</th></tr></thead><tbody>{visibleFields.map((field) => <tr key={field.tag} className="border-t border-slate-100 align-top"><td className="px-5 py-4"><input type="checkbox" checked={selectedTags.includes(field.tag)} onChange={() => toggleField(field.tag)} className="h-4 w-4 accent-primary" /></td><td className="px-5 py-4"><p className="font-semibold text-slate-800">{field.label}</p><p className="mt-1 max-w-md text-xs leading-5 text-slate-500">{field.description}</p></td><td className="px-5 py-4"><code className="rounded bg-slate-100 px-2 py-1 text-xs text-primary">{`<${field.tag}>`}</code></td><td className="px-5 py-4 text-xs text-slate-600">{field.type}</td><td className="px-5 py-4"><FieldRequirement value={field.requirement} /></td><td className="px-5 py-4 text-xs text-slate-500">{getCatalogKey(field) ? <Badge variant="outline" className="text-[10px]">Selectable</Badge> : '—'}</td><td className="px-5 py-4 text-xs text-slate-500">{field.validation}</td></tr>)}</tbody></table></div>
+              <div className="flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="text-sm text-slate-600"><span className="font-semibold text-slate-900">{selectedTags.length}</span> of {currentFlow.fields.length} fields included</div><div className="flex gap-2"><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter fields by name or XML tag..." className="max-w-sm" /><Button size="sm" onClick={openAddField} className="shrink-0 gap-2"><Plus className="h-4 w-4" />Add field</Button></div></div>
+              <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500"><tr><th className="w-16 px-5 py-3">Use</th><th className="px-5 py-3">Field</th><th className="px-5 py-3">XML tag</th><th className="px-5 py-3">Type</th><th className="px-5 py-3">Rule</th><th className="px-5 py-3">Code values</th><th className="px-5 py-3">Validation</th><th className="px-5 py-3">Actions</th></tr></thead><tbody>{visibleFields.map((field) => <tr key={field.id} className="border-t border-slate-100 align-top"><td className="px-5 py-4"><input type="checkbox" checked={selectedTags.includes(field.tag)} onChange={() => toggleField(field.tag)} className="h-4 w-4 accent-primary" /></td><td className="px-5 py-4"><p className="font-semibold text-slate-800">{field.label}</p><p className="mt-1 max-w-md text-xs leading-5 text-slate-500">{field.description}</p></td><td className="px-5 py-4"><code className="rounded bg-slate-100 px-2 py-1 text-xs text-primary">{`<${field.tag}>`}</code></td><td className="px-5 py-4 text-xs text-slate-600">{field.type}</td><td className="px-5 py-4"><FieldRequirement value={field.requirement} /></td><td className="px-5 py-4 text-xs text-slate-500">{getCatalogKey(field) ? <Badge variant="outline" className="text-[10px]">Selectable</Badge> : '—'}</td><td className="px-5 py-4 text-xs text-slate-500">{field.validation}</td><td className="px-5 py-4"><div className="flex gap-1"><Button variant="ghost" size="icon" onClick={() => openEditField(field)} aria-label={`Edit ${field.label}`}><Pencil className="h-4 w-4" /></Button><Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteField(field)} aria-label={`Delete ${field.label}`}><Trash2 className="h-4 w-4" /></Button></div></td></tr>)}</tbody></table></div>
             </CardContent>
           </Card>
         </div>
@@ -530,7 +658,7 @@ export default function ELGenerator() {
             <CardHeader><CardTitle className="text-base">Generate this scheme</CardTitle><p className="text-sm leading-6 text-slate-500">Review the generated structure, save it into the scheme catalogue, or download a layout for the selected transaction.</p></CardHeader>
             <CardContent className="space-y-4">
               <div className="rounded-xl border border-primary/15 bg-primary/5 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">New scheme</p><p className="mt-2 text-lg font-bold text-slate-950">{form.name || 'Unnamed scheme'}</p><p className="mt-1 text-sm text-slate-500">{form.code || 'NO-CODE'} · {form.productGroup} · Effective {form.effectiveFrom}</p></div>
-              <div className="grid grid-cols-2 gap-3">{flows.map((flow) => <div key={flow.key} className="rounded-lg border border-slate-200 p-3"><p className="text-xs font-semibold text-slate-700">{flow.shortLabel}</p><p className="mt-1 text-lg font-bold text-primary">{enabledFields[flow.key].length}</p><p className="text-[11px] text-slate-500">enabled fields</p></div>)}</div>
+              <div className="grid grid-cols-2 gap-3">{editableFlows.map((flow) => <div key={flow.key} className="rounded-lg border border-slate-200 p-3"><p className="text-xs font-semibold text-slate-700">{flow.shortLabel}</p><p className="mt-1 text-lg font-bold text-primary">{enabledFields[flow.key].length}</p><p className="text-[11px] text-slate-500">enabled fields</p></div>)}</div>
               <div className={`rounded-lg border p-3 text-xs leading-5 ${currentValidationErrors.length > 0 ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}><Info className="mr-1 inline h-3.5 w-3.5" />{currentValidationErrors.length > 0 ? `${currentValidationErrors.length} validation item${currentValidationErrors.length === 1 ? '' : 's'} must be resolved before download. ${currentValidationErrors[0]}` : 'The selected values pass the official code-master and conditional-field checks.'}</div>
               <form onSubmit={saveScheme} className="space-y-3"><Button type="submit" className="w-full gap-2"><Save className="h-4 w-4" />Save generated scheme as draft</Button><Button type="button" variant="outline" className="w-full gap-2" onClick={downloadCurrent}><Download className="h-4 w-4" />Download {currentFlow.shortLabel} XML</Button></form>
             </CardContent>
@@ -542,6 +670,54 @@ export default function ELGenerator() {
           </div>
         </div>
       )}
+
+      <Dialog open={isFieldDialogOpen} onOpenChange={(open) => { setIsFieldDialogOpen(open); if (!open) setEditingField(null); }}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editingField && currentFlow.fields.some((field) => field.id === editingField.id) ? 'Edit transaction field' : 'Add custom transaction field'}</DialogTitle>
+          </DialogHeader>
+          {editingField && (
+            <div className="grid gap-5 py-2">
+              <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-sm leading-5 text-blue-900">
+                Change the field label, XML tag, type, rule, code values, and validation. New fields are added to the selected transaction layout and can be included or excluded with the Use checkbox.
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Field name</span><Input value={editingField.label} onChange={(event) => updateEditingField({ label: event.target.value })} placeholder="Applicant's Name" /></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">XML tag / new field name</span><Input value={editingField.tag} onChange={(event) => updateEditingField({ tag: event.target.value })} placeholder="applicant_name" /><span className="text-[11px] text-slate-400">Letters, numbers, and underscores only.</span></label>
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Data type</span><select value={editingField.type} onChange={(event) => updateEditingField({ type: event.target.value as FieldType })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{['Text', 'Long Text', 'Alphanumeric', 'Email', 'Phone', 'Number', 'Decimal', 'Currency', 'Percentage', 'Date', 'DateTime', 'List', 'Boolean', 'File'].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Rule</span><select value={editingField.requirement} onChange={(event) => updateEditingField({ requirement: event.target.value as Requirement })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="Mandatory">Mandatory</option><option value="Optional">Optional</option><option value="Conditional">Conditional</option></select></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Category</span><Input value={editingField.category} onChange={(event) => updateEditingField({ category: event.target.value })} placeholder="Borrower, Loan, Custom" /></label>
+              </div>
+              {editingField.requirement === 'Conditional' && (
+                <div className="grid gap-4 rounded-lg border border-amber-200 bg-amber-50/50 p-4 md:grid-cols-3">
+                  <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Depends on field</span><select value={editingField.conditionField || ''} onChange={(event) => updateEditingField({ conditionField: event.target.value })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">Select a field</option>{currentFlow.fields.filter((field) => field.id !== editingField.id).map((field) => <option key={field.id} value={field.tag}>{field.label} ({field.tag})</option>)}</select></label>
+                  <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Condition</span><select value={editingField.conditionOperator || 'equals'} onChange={(event) => updateEditingField({ conditionOperator: event.target.value as ConditionOperator })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="equals">Equals</option><option value="notEquals">Does not equal</option><option value="notEmpty">Is not empty</option><option value="empty">Is empty</option><option value="greaterThan">Greater than</option><option value="lessThan">Less than</option><option value="contains">Contains</option></select></label>
+                  <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Dependent value</span><Input value={editingField.conditionValue || ''} onChange={(event) => updateEditingField({ conditionValue: event.target.value })} placeholder="Y or configured value" /></label>
+                </div>
+              )}
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Description</span><Textarea value={editingField.description} onChange={(event) => updateEditingField({ description: event.target.value })} placeholder="Explain what this field captures." className="min-h-24 resize-none" /></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Validation note</span><Textarea value={editingField.validation} onChange={(event) => updateEditingField({ validation: event.target.value })} placeholder="Example: Up to 12 digits." className="min-h-24 resize-none" /></label>
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Code master</span><select value={editingField.catalogKey || fieldCatalogByTag[editingField.tag] || ''} onChange={(event) => updateEditingField({ catalogKey: event.target.value ? event.target.value as ELCodeMasterKey : undefined })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">None / custom values</option>{(['gender', 'religion', 'casteCategory', 'state', 'district', 'course', 'courseType', 'courseCategory', 'relationship', 'occupation', 'yesNo', 'npa', 'closure'] as ELCodeMasterKey[]).map((key) => <option key={key} value={key}>{key}</option>)}</select></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Minimum</span><Input value={editingField.min || ''} onChange={(event) => updateEditingField({ min: event.target.value })} placeholder="Number or text length" /></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Maximum</span><Input value={editingField.max || ''} onChange={(event) => updateEditingField({ max: event.target.value })} placeholder="Number or text length" /></label>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Regex pattern</span><Input value={editingField.pattern || ''} onChange={(event) => updateEditingField({ pattern: event.target.value })} placeholder="^[A-Z0-9]+$" /></label>
+                <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Custom error message</span><Input value={editingField.errorMessage || ''} onChange={(event) => updateEditingField({ errorMessage: event.target.value })} placeholder="Enter a helpful validation message." /></label>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setIsFieldDialogOpen(false); setEditingField(null); }}>Cancel</Button>
+            <Button onClick={saveFieldDefinition} className="gap-2"><Save className="h-4 w-4" />Save field</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <div className="mt-6 flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500"><CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-emerald-600" /><p><strong className="text-slate-700">Official code values connected.</strong> The generator parses the bundled SURGE workbook dated {codeMasters.versionDate} for selectable gender, religion, caste, state, district, course, relationship and occupation values, and validates CSIS, NPA and closure selections before download.</p></div>
     </AdminLayout>
