@@ -7,6 +7,14 @@ export interface NCGTCReferenceProgram {
   note: string;
 }
 
+export interface NCGTCReferenceSource {
+  source: string;
+  sourceUrl?: string;
+  reportingDate: string;
+  effectiveFrom: string;
+  notes: string;
+}
+
 export interface DemoSchemeOperation {
   code: string;
   disbursementCrore: number;
@@ -23,6 +31,13 @@ export const ncgtcReference = {
   eclgsCombinedAmountCrore: 618132,
   educationGuarantees: 1465102,
   educationAmountCrore: 59814.79,
+};
+
+export const ncgtcReferenceSource: NCGTCReferenceSource = {
+  source: 'Government of India / Department of Financial Services (DFS) reference figures supplied for the NCGTC dashboard',
+  reportingDate: '20 Aug 2026',
+  effectiveFrom: '2026-08-20',
+  notes: 'Programme-level as-of dates are retained below where the supplied figures use different reporting cut-offs. Corpus is reported separately from guarantees issued.',
 };
 
 export const ncgtcReferencePrograms: NCGTCReferenceProgram[] = [

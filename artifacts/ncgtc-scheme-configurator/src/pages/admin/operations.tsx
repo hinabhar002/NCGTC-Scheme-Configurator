@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   FileCheck2,
   FileWarning,
+  History,
   Mail,
   Landmark,
   Plus,
@@ -19,6 +20,7 @@ import {
   SlidersHorizontal,
   TrendingUp,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -30,7 +32,13 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
 import { getReportsForScheme } from '@/data/report-catalog';
-import { demoSchemeOperations, ncgtcReference } from '@/data/ncgtc-report-reference';
+import {
+  fallbackReferenceSnapshot,
+  fetchReferenceSnapshots,
+  importReferenceSnapshot,
+  setDemoOperationsEnabled,
+  type ReferenceSnapshot,
+} from '@/data/ncgtc-reference-api';
 import {
   createServerReportSchedule,
   deleteServerReportSchedule,
@@ -729,9 +737,181 @@ function ReportSchedulesModule() {
   );
 }
 
+function snapshotImportJson(snapshot: ReferenceSnapshot) {
+  return JSON.stringify({
+    source: snapshot.source,
+    sourceUrl: snapshot.sourceUrl || undefined,
+    reportingDate: snapshot.reportingDate,
+    effectiveFrom: snapshot.effectiveFrom,
+    notes: snapshot.notes || undefined,
+    figures: snapshot.figures,
+    demoOperations: snapshot.demoOperations,
+    demoOperationsEnabled: snapshot.demoOperationsEnabled,
+  }, null, 2);
+}
+
+function ReferenceDataControls({
+  snapshot,
+  history,
+  onChange,
+}: {
+  snapshot: ReferenceSnapshot;
+  history: ReferenceSnapshot[];
+  onChange: (current: ReferenceSnapshot, history: ReferenceSnapshot[]) => void;
+}) {
+  const [json, setJson] = useState(() => snapshotImportJson(snapshot));
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setJson(snapshotImportJson(snapshot));
+  }, [snapshot.id]);
+
+  async function refresh() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await fetchReferenceSnapshots();
+      onChange(result.current, result.history);
+      setNotice('Reference figures refreshed from the server.');
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : 'Reference figures could not be refreshed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importJson(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const payload = JSON.parse(json) as Parameters<typeof importReferenceSnapshot>[0];
+      const result = await importReferenceSnapshot(payload);
+      onChange(result.current, result.history);
+      setNotice(`Imported figures effective ${result.current.effectiveFrom}. Previous snapshots remain in history.`);
+    } catch (importError) {
+      setError(importError instanceof Error ? importError.message : 'The import JSON is invalid.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleDemoOperations() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await setDemoOperationsEnabled(!snapshot.demoOperationsEnabled);
+      onChange(result.current, result.history);
+      setNotice(result.current.demoOperationsEnabled ? 'Synthetic demo operations are visible.' : 'Synthetic demo operations are hidden from Reports.');
+    } catch (toggleError) {
+      setError(toggleError instanceof Error ? toggleError.message : 'The demo data setting could not be updated.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      setJson(await file.text());
+      setNotice(`${file.name} loaded. Review the JSON and choose Import figures.`);
+      setError('');
+    } catch {
+      setError('The selected file could not be read.');
+    } finally {
+      event.target.value = '';
+    }
+  }
+
+  return (
+    <Card className="mb-6 border-slate-200 shadow-sm">
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base"><Landmark className="h-4 w-4 text-primary" />Reference data controls</CardTitle>
+            <p className="mt-1 text-xs text-slate-500">Refresh the current Government/DFS figures or import a dated JSON snapshot. Every import is retained for audit history.</p>
+          </div>
+          <Button variant="outline" size="sm" className="gap-2" onClick={refresh} disabled={busy}><RefreshCcw className="h-4 w-4" />Refresh current</Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {notice && <ActionNotice message={notice} onClose={() => setNotice('')} />}
+        {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
+        <div className="grid gap-4 lg:grid-cols-[1fr_1.4fr]">
+          <div className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-500">Current snapshot</p>
+              <p className="mt-2 text-sm font-semibold text-slate-900">{snapshot.source}</p>
+              <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                <div><p className="text-slate-400">Reporting date</p><p className="mt-1 font-semibold text-slate-700">{snapshot.reportingDate}</p></div>
+                <div><p className="text-slate-400">Effective from</p><p className="mt-1 font-semibold text-slate-700">{snapshot.effectiveFrom}</p></div>
+                <div><p className="text-slate-400">Imported</p><p className="mt-1 font-semibold text-slate-700">{formatScheduleDate(snapshot.importedAt)}</p></div>
+                <div><p className="text-slate-400">Imported by</p><p className="mt-1 font-semibold text-slate-700">{snapshot.importedBy}</p></div>
+              </div>
+              {snapshot.notes && <p className="mt-3 text-xs leading-5 text-slate-500">{snapshot.notes}</p>}
+            </div>
+            <div className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${snapshot.demoOperationsEnabled ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50'}`}>
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Synthetic operational demo data</p>
+                <p className="mt-1 text-xs text-slate-600">{snapshot.demoOperationsEnabled ? 'Visible in the demo portfolio below.' : 'Hidden because real operational records are available.'}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={toggleDemoOperations} disabled={busy}>{snapshot.demoOperationsEnabled ? 'Switch off' : 'Switch on'}</Button>
+            </div>
+            <div>
+              <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-slate-500"><History className="h-3.5 w-3.5" />Previous snapshots</p>
+              <div className="max-h-40 space-y-2 overflow-y-auto">
+                {history.slice(1).map((item) => (
+                  <div key={item.id} className="rounded-lg border border-slate-100 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-3"><span className="font-semibold text-slate-700">{item.effectiveFrom}</span><span className="text-slate-400">{formatScheduleDate(item.importedAt)}</span></div>
+                    <p className="mt-1 truncate text-slate-500">{item.source}</p>
+                  </div>
+                ))}
+                {history.length <= 1 && <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-xs text-slate-400">No previous snapshots yet.</p>}
+              </div>
+            </div>
+          </div>
+          <form onSubmit={importJson} className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Import JSON snapshot</p>
+                <p className="mt-1 text-xs text-slate-500">Include source, reportingDate, effectiveFrom, figures, demoOperations and demoOperationsEnabled.</p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                <Upload className="h-3.5 w-3.5" />Load file
+                <input type="file" accept=".json,application/json" className="sr-only" onChange={loadFile} />
+              </label>
+            </div>
+            <textarea value={json} onChange={(event) => setJson(event.target.value)} className="min-h-[360px] w-full rounded-md border border-input bg-slate-950 px-3 py-3 font-mono text-xs leading-5 text-slate-100 outline-none focus:ring-2 focus:ring-primary/20" spellCheck={false} />
+            <Button type="submit" className="w-full" disabled={busy}>Import figures as new snapshot</Button>
+          </form>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ReportsModule() {
   const { schemes, disbursements, npaRecords, claims, recoveries, submissions } = useStore();
   const [activeTab, setActiveTab] = useState<'overview' | 'schedules'>('overview');
+  const [referenceSnapshot, setReferenceSnapshot] = useState<ReferenceSnapshot>(fallbackReferenceSnapshot);
+  const [referenceHistory, setReferenceHistory] = useState<ReferenceSnapshot[]>([fallbackReferenceSnapshot]);
+  useEffect(() => {
+    let mounted = true;
+    fetchReferenceSnapshots().then((result) => {
+      if (mounted) {
+        setReferenceSnapshot(result.current);
+        setReferenceHistory(result.history);
+      }
+    }).catch(() => {
+      // The bundled verified snapshot remains visible if the API is unavailable.
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
   const schemeStats = schemes.map((scheme) => {
     const schemeDisbursements = disbursements.filter((item) => item.schemeCode === scheme.code);
     const schemeClaims = claims.filter((item) => item.schemeCode === scheme.code);
@@ -789,13 +969,18 @@ function ReportsModule() {
     !highest || current.totalMovement > highest.totalMovement ? current : highest
   ), null);
   const highestSchemeShare = totalExposure && highestScheme ? Math.round((highestScheme.disbursement / totalExposure) * 100) : 0;
-  const demoTotals = demoSchemeOperations.reduce((totals, item) => ({
+  const referenceChartData = referenceSnapshot.figures.programs.map((program) => ({
+    name: program.code,
+    amountCrore: program.amountCrore,
+    guarantees: program.guarantees,
+  }));
+  const demoTotals = referenceSnapshot.demoOperations.reduce((totals, item) => ({
     disbursementCrore: totals.disbursementCrore + item.disbursementCrore,
     claimsCrore: totals.claimsCrore + item.claimsCrore,
     recoveryCrore: totals.recoveryCrore + item.recoveryCrore,
     borrowers: totals.borrowers + item.borrowers,
   }), { disbursementCrore: 0, claimsCrore: 0, recoveryCrore: 0, borrowers: 0 });
-  const demoChartData = demoSchemeOperations.map((item) => ({
+  const demoChartData = referenceSnapshot.demoOperations.map((item) => ({
     name: item.code,
     disbursement: item.disbursementCrore,
     claims: item.claimsCrore,
@@ -828,8 +1013,63 @@ function ReportsModule() {
         </div>
         {activeTab === 'overview' && <p className="text-xs text-slate-500">Operational reporting for all configured schemes</p>}
       </div>
-      {activeTab === 'schedules' ? <ReportSchedulesModule /> : (
+        {activeTab === 'schedules' ? <ReportSchedulesModule /> : (
         <>
+          <ReferenceDataControls
+            snapshot={referenceSnapshot}
+            history={referenceHistory}
+            onChange={(current, history) => {
+              setReferenceSnapshot(current);
+              setReferenceHistory(history);
+            }}
+          />
+          <div className="mb-6 grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
+            <Card className="overflow-hidden border-0 bg-gradient-to-br from-slate-950 via-primary to-cyan-800 text-white shadow-lg">
+              <CardContent className="relative p-6">
+                <div className="absolute -right-10 -top-16 h-48 w-48 rounded-full bg-cyan-300/20 blur-3xl" />
+                <div className="relative">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-100">Reference position</p>
+                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(referenceSnapshot.figures.committedCorpusCrore * 10000000)}</h2>
+                      <p className="mt-2 max-w-xl text-sm leading-6 text-slate-200">Combined committed corpus across NCGTC’s {referenceSnapshot.figures.trustCount} credit-guarantee trusts as of {referenceSnapshot.figures.corpusAsOf}. This is corpus, not guarantees issued.</p>
+                    </div>
+                    <div className="hidden rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-right sm:block"><p className="text-2xl font-bold">{referenceSnapshot.figures.trustCount}</p><p className="text-[10px] uppercase tracking-[0.12em] text-cyan-100">trusts</p></div>
+                  </div>
+                  <div className="mt-7 grid grid-cols-2 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3">
+                    <div><p className="text-xs text-cyan-100">ECLGS 1–5 guarantees</p><p className="mt-1 text-lg font-bold">{referenceSnapshot.figures.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
+                    <div><p className="text-xs text-cyan-100">ECLGS amount</p><p className="mt-1 text-lg font-bold">₹{referenceSnapshot.figures.eclgsCombinedAmountCrore.toLocaleString('en-IN')} Cr</p></div>
+                    <div><p className="text-xs text-cyan-100">Education guarantees</p><p className="mt-1 text-lg font-bold">{referenceSnapshot.figures.educationGuarantees.toLocaleString('en-IN')}</p></div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 bg-white shadow-sm">
+              <CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Verified programme counts</CardTitle><p className="mt-1 text-xs text-slate-500">Dates and definitions are kept separate.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-700">Reference</span></div></CardHeader>
+              <CardContent className="space-y-3 pt-0">
+                {referenceSnapshot.figures.programs.map((program) => (
+                  <div key={program.code} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{program.label}</p><p className="mt-0.5 text-[11px] text-slate-500">{program.note} · {program.asOf}</p></div><p className="text-right text-sm font-bold text-primary">{program.guarantees.toLocaleString('en-IN')}<span className="block text-[10px] font-normal text-slate-400">guarantees</span></p></div>
+                    <p className="mt-2 text-xs text-slate-600">₹{program.amountCrore.toLocaleString('en-IN')} crore</p>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+          <Card className="mb-6 border-slate-200 shadow-sm">
+            <CardHeader><CardTitle className="text-base">Reference guarantee amounts</CardTitle><p className="text-xs text-slate-500">{referenceSnapshot.source} · reporting date {referenceSnapshot.reportingDate}. Amounts are shown in ₹ crore and are not combined with corpus.</p></CardHeader>
+            <CardContent className="h-[310px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={referenceChartData} margin={{ top: 8, right: 18, left: 8, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Math.round(Number(value) / 1000)}k`} />
+                  <Tooltip formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')} Cr`, 'Guaranteed amount']} />
+                  <Bar dataKey="amountCrore" name="Guaranteed amount" fill="#155E93" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
           <div className="mb-6 grid gap-5 xl:grid-cols-[1.35fr_0.65fr]">
             <Card className="overflow-hidden border-0 bg-gradient-to-br from-primary via-sky-800 to-slate-950 text-white shadow-lg">
               <CardContent className="relative p-6">
@@ -838,26 +1078,26 @@ function ReportsModule() {
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-100">NCGTC portfolio movement</p>
-                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(ncgtcReference.committedCorpusCrore * 10000000)}</h2>
-                      <p className="mt-2 max-w-lg text-sm leading-6 text-sky-100">Committed corpus across the whole NCGTC portal and all {ncgtcReference.trustCount} credit-guarantee trusts as of {ncgtcReference.corpusAsOf}. This is corpus, not guarantees issued.</p>
+                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(totalMovement)}</h2>
+                      <p className="mt-2 max-w-lg text-sm leading-6 text-sky-100">Combined disbursements, claims and recovery/refund activity recorded across the configured schemes.</p>
                     </div>
                     <div className="hidden rounded-2xl border border-white/20 bg-white/10 p-3 sm:block"><BadgeIndianRupee className="h-7 w-7" /></div>
                   </div>
                   <div className="mt-7 grid grid-cols-3 gap-3 border-t border-white/15 pt-4">
-                    <div><p className="text-xs text-sky-100">Trusts / schemes</p><p className="mt-1 text-lg font-bold">{ncgtcReference.trustCount}</p></div>
-                    <div><p className="text-xs text-sky-100">ECLGS guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
-                    <div><p className="text-xs text-sky-100">Education guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
+                    <div><p className="text-xs text-sky-100">Disbursed</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalExposure)}</p></div>
+                    <div><p className="text-xs text-sky-100">Claims</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalClaims)}</p></div>
+                    <div><p className="text-xs text-sky-100">Recovery</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalRecovery)}</p></div>
                   </div>
                 </div>
               </CardContent>
             </Card>
             <Card className="border-slate-200 bg-white shadow-sm">
-              <CardHeader><CardTitle className="text-base">Whole NCGTC reference snapshot</CardTitle><p className="text-xs text-slate-500">Verified reference totals across all NCGTC trusts</p></CardHeader>
+              <CardHeader><CardTitle className="text-base">Network data snapshot</CardTitle><p className="text-xs text-slate-500">Live totals from the current workspace</p></CardHeader>
               <CardContent className="grid grid-cols-2 gap-3 pt-0">
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Trusts / schemes</p><p className="mt-1 text-xl font-bold text-slate-950">{ncgtcReference.trustCount}</p></div>
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">ECLGS guarantees</p><p className="mt-1 text-xl font-bold text-slate-950">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Committed corpus</p><p className="mt-1 text-xl font-bold text-slate-950">₹{ncgtcReference.committedCorpusCrore.toLocaleString('en-IN')} Cr</p></div>
-                <div className="rounded-xl bg-emerald-50 p-3"><p className="text-xs text-emerald-600">Education guarantees</p><p className="mt-1 text-xl font-bold text-emerald-700">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Schemes</p><p className="mt-1 text-xl font-bold text-slate-950">{schemes.length}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Borrowers</p><p className="mt-1 text-xl font-bold text-slate-950">{totalBorrowers.toLocaleString('en-IN')}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Submissions</p><p className="mt-1 text-xl font-bold text-slate-950">{submissions.length}</p></div>
+                <div className="rounded-xl bg-rose-50 p-3"><p className="text-xs text-rose-600">NPA exposure</p><p className="mt-1 text-xl font-bold text-rose-700">{formatCompactAmount(totalNpaOutstanding)}</p></div>
               </CardContent>
             </Card>
           </div>
@@ -891,7 +1131,7 @@ function ReportsModule() {
               ) : <EmptyState label="Add operational records to see scheme-wise amounts." />}
             </CardContent>
           </Card>
-          <Card className="mt-6 border-amber-200 bg-amber-50/40 shadow-sm">
+          {referenceSnapshot.demoOperationsEnabled && <Card className="mt-6 border-amber-200 bg-amber-50/40 shadow-sm">
             <CardHeader>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><CardTitle className="text-base">Demo operational portfolio</CardTitle><p className="mt-1 text-xs text-slate-500">Synthetic disbursement, claim and recovery values for GUI demonstration across all 20 scheme codes.</p></div>
@@ -917,7 +1157,7 @@ function ReportsModule() {
                 </BarChart>
               </ResponsiveContainer>
             </CardContent>
-          </Card>
+          </Card>}
           <div className="mt-6 grid gap-6 xl:grid-cols-[0.85fr_1.15fr]">
             <Card className="border-slate-200 shadow-sm">
               <CardHeader><CardTitle className="text-base">Disbursement share by scheme</CardTitle><p className="text-xs text-slate-500">Contribution to the whole NCGTC disbursement value.</p></CardHeader>
