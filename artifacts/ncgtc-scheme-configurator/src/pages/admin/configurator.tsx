@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputChannelType, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
+import { createDefaultSchemeInputChannels, Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,13 +14,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Card } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-
-function createDefaultInputChannels(): SchemeInputChannel[] {
-  return [
-    { id: 'form-entry', type: 'form', label: 'Form-based entry', enabled: true, workflows: '', validationMode: 'strict', notes: 'Capture one record at a time through a guided form.' },
-    { id: 'bulk-excel', type: 'bulkExcel', label: 'Bulk Excel upload', enabled: true, workflows: '', validationMode: 'strict', templateFileName: '', sheetName: 'Sheet1', headerRow: 1, maxRows: 5000, notes: 'Upload multiple records using the scheme Excel template.' },
-  ];
-}
 
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
@@ -47,7 +40,7 @@ export default function Configurator() {
     mlis: [],
     fields: [],
     masters: [],
-    inputChannels: createDefaultInputChannels(),
+    inputChannels: createDefaultSchemeInputChannels(),
   };
 
   const [draft, setDraft] = useState<Scheme>(initialDraft);
@@ -63,7 +56,7 @@ export default function Configurator() {
     if (!isNew && schemeCode) {
       const existing = schemes.find(s => s.code.toLowerCase() === schemeCode.toLowerCase());
       if (existing) {
-        setDraft({ ...existing, inputChannels: existing.inputChannels?.length ? existing.inputChannels : createDefaultInputChannels() });
+        setDraft({ ...existing, inputChannels: existing.inputChannels?.length ? existing.inputChannels : createDefaultSchemeInputChannels() });
       } else {
         toast({ title: 'Error', description: 'Scheme not found.', variant: 'destructive' });
         setLocation('/admin');
@@ -222,7 +215,7 @@ export default function Configurator() {
   const updateInputChannel = (id: string, patch: Partial<SchemeInputChannel>) => {
     setDraft((previous) => ({
       ...previous,
-      inputChannels: (previous.inputChannels || createDefaultInputChannels()).map((channel) => channel.id === id ? { ...channel, ...patch } : channel),
+      inputChannels: (previous.inputChannels || createDefaultSchemeInputChannels()).map((channel) => channel.id === id ? { ...channel, ...patch } : channel),
     }));
   };
 
@@ -459,7 +452,7 @@ export default function Configurator() {
               Choose how this scheme accepts each workflow. You can enable form-based entry, bulk Excel upload, or both for the same scheme. The settings are stored with the scheme and can be changed later.
             </div>
             <div className="grid gap-6 xl:grid-cols-2">
-              {(draft.inputChannels || createDefaultInputChannels()).map((channel) => (
+              {(draft.inputChannels || createDefaultSchemeInputChannels()).map((channel) => (
                 <Card key={channel.id} className={`overflow-hidden border-2 ${channel.enabled ? 'border-primary/30' : 'border-slate-200'}`}>
                   <div className="flex items-start justify-between gap-4 border-b bg-slate-50/70 p-5">
                     <div className="flex items-start gap-3"><div className={`rounded-lg p-2.5 ${channel.type === 'form' ? 'bg-blue-50 text-primary' : 'bg-emerald-50 text-emerald-600'}`}><ListPlus className="h-5 w-5" /></div><div><h3 className="font-semibold text-slate-900">{channel.type === 'form' ? 'Form-based entry' : 'Bulk Excel upload'}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{channel.type === 'form' ? 'A guided screen for entering and validating one record at a time.' : 'An Excel template for validating and processing many records in one upload.'}</p></div></div>

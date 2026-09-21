@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { Scheme } from '@/store/schema';
+import { createDefaultSchemeInputChannels, Scheme } from '@/store/schema';
 import { officialSchemeTemplates, SchemeTemplateProfile, helpTopicsSource } from '@/data/scheme-templates';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -175,6 +175,9 @@ export default function SchemeLibrary() {
         ...selected.formats.map((format, index) => ({ id: `doc-${selected.id}-${format}`, title: `${selected.code} ${format} template set`, documentType: format, fileName: `${selected.code}-template-${index + 1}.${format.toLowerCase()}`, fileUrl: sourceUrl(selected) })),
       ],
       mlis: [],
+      fields: [],
+      masters: [],
+      inputChannels: createDefaultSchemeInputChannels(),
     };
     addScheme(newScheme);
     toast({ title: 'Scheme created from template', description: `${code} was added as a draft based on ${selected.code}.` });

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Claim, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, Scheme } from './schema';
+import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, Scheme } from './schema';
 import { initialSchemes } from './seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
@@ -33,12 +33,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const saved = localStorage.getItem('ncgtc-schemes');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((scheme: Scheme) => ({
+            ...scheme,
+            fields: scheme.fields || [],
+            masters: scheme.masters || [],
+            inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
+          }));
+        }
       }
     } catch (e) {
       console.error("Failed to parse schemes from local storage", e);
     }
-    return initialSchemes;
+    return initialSchemes.map((scheme) => ({
+      ...scheme,
+      fields: scheme.fields || [],
+      masters: scheme.masters || [],
+      inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
+    }));
   });
   const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
   const [codeMasterStatus, setCodeMasterStatus] = useState<State['codeMasterStatus']>('loading');

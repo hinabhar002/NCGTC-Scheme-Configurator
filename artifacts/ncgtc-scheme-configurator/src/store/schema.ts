@@ -86,6 +86,13 @@ export interface SchemeInputChannel {
   notes: string;
 }
 
+export function createDefaultSchemeInputChannels(): SchemeInputChannel[] {
+  return [
+    { id: 'form-entry', type: 'form', label: 'Form-based entry', enabled: true, workflows: '', validationMode: 'strict', notes: 'Capture one record at a time through a guided form.' },
+    { id: 'bulk-excel', type: 'bulkExcel', label: 'Bulk Excel upload', enabled: true, workflows: '', validationMode: 'strict', templateFileName: '', sheetName: 'Sheet1', headerRow: 1, maxRows: 5000, notes: 'Upload multiple records using the scheme Excel template.' },
+  ];
+}
+
 export interface Scheme {
   id: string;
   code: string;
