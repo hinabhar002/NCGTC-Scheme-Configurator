@@ -1,0 +1,376 @@
+import { FormEvent, useMemo, useState } from 'react';
+import { useLocation } from 'wouter';
+import { AdminLayout } from '@/components/layouts';
+import { useStore } from '@/store';
+import { Scheme, SchemeSection } from '@/store/schema';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useToast } from '@/hooks/use-toast';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Clipboard,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  GraduationCap,
+  Info,
+  LayoutTemplate,
+  RotateCcw,
+  Save,
+  Settings2,
+  ShieldCheck,
+} from 'lucide-react';
+
+type FlowKey = 'newCg' | 'continuity' | 'update' | 'firstClaim' | 'recovery' | 'finalClaim';
+type Requirement = 'Mandatory' | 'Optional' | 'Conditional';
+type FieldType = 'Text' | 'Alphanumeric' | 'List' | 'Date' | 'Number' | 'Decimal';
+
+interface ELField {
+  tag: string;
+  label: string;
+  description: string;
+  type: FieldType;
+  requirement: Requirement;
+  validation: string;
+  category: string;
+}
+
+interface ELFlow {
+  key: FlowKey;
+  label: string;
+  shortLabel: string;
+  description: string;
+  root: string;
+  record: string;
+  versionDate: string;
+  fields: ELField[];
+}
+
+const f = (tag: string, label: string, description: string, type: FieldType, requirement: Requirement, validation: string, category: string): ELField => ({
+  tag, label, description, type, requirement, validation, category,
+});
+
+const newCgFields: ELField[] = [
+  f('name', 'Applicant’s Name', 'Borrower name who has availed the loan under this scheme.', 'Text', 'Mandatory', 'First, middle and last name; space separated.', 'Borrower'),
+  f('cborwname', 'Co-Borrowers Name', 'Co-borrower name who has availed the loan under this scheme.', 'Text', 'Optional', 'First, middle and last name; space separated.', 'Borrower'),
+  f('gender', 'Gender', 'Borrower gender.', 'List', 'Mandatory', 'Gender code master.', 'Borrower'),
+  f('dob', 'Date of Birth', 'Borrower date of birth.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Borrower'),
+  f('eml', 'Email Id of Borrower', 'Email id of borrower.', 'Alphanumeric', 'Optional', '@ and period are required.', 'Borrower'),
+  f('mbl', 'Mobile No.', 'Mobile number of the borrower.', 'Number', 'Optional', 'Up to 12 digits.', 'Borrower'),
+  f('adhr', 'Adhaar No.', 'Aadhaar number of the borrower.', 'Number', 'Optional', 'Up to 12 digits.', 'Identity'),
+  f('pan', 'Pan No.', 'PAN number of the borrower.', 'Alphanumeric', 'Optional', 'Alphanumeric.', 'Identity'),
+  f('vtrid', 'Voter ID No.', 'Voter ID number of the borrower.', 'Alphanumeric', 'Optional', 'Alphanumeric.', 'Identity'),
+  f('psprt', 'Passport No.', 'Passport number for students studying abroad.', 'Alphanumeric', 'Conditional', 'Mandatory when course abroad is Y.', 'Identity'),
+  f('drvng', 'Driving License No.', 'Driving license number of the borrower.', 'Alphanumeric', 'Optional', 'Alphanumeric.', 'Identity'),
+  f('rlgn', 'Religion', 'Borrower religion.', 'List', 'Mandatory', 'Religion code master.', 'Identity'),
+  f('cstcat', 'Caste Category', 'Borrower caste category.', 'List', 'Mandatory', 'Caste category code master.', 'Identity'),
+  f('prsntadd', 'Present - Address Line', 'Present residential address, room and building.', 'Alphanumeric', 'Mandatory', 'Allowed alphanumeric characters.', 'Present address'),
+  f('prsnttwn', 'Present - City/Town/Village', 'Present city, town or village.', 'Alphanumeric', 'Mandatory', 'Allowed alphanumeric characters.', 'Present address'),
+  f('prsntdist', 'Present - District', 'Present district.', 'List', 'Mandatory', 'District code master.', 'Present address'),
+  f('prsntstate', 'Present - State', 'Present state.', 'List', 'Mandatory', 'State code master.', 'Present address'),
+  f('prsntpin', 'Present - Pin Code', 'Present address PIN code.', 'Number', 'Mandatory', 'Up to 6 digits.', 'Present address'),
+  f('prmntadd', 'Permanent - Address Line', 'Permanent residential address, room and building.', 'Alphanumeric', 'Mandatory', 'Allowed alphanumeric characters.', 'Permanent address'),
+  f('prmnttwn', 'Permanent - City/Town/Village', 'Permanent city, town or village.', 'Alphanumeric', 'Mandatory', 'Allowed alphanumeric characters.', 'Permanent address'),
+  f('prmntdist', 'Permanent - District', 'Permanent district.', 'List', 'Mandatory', 'District code master.', 'Permanent address'),
+  f('prmntstate', 'Permanent – State', 'Permanent state.', 'List', 'Mandatory', 'State code master.', 'Permanent address'),
+  f('prmntpin', 'Permanent - Pin Code', 'Permanent address PIN code.', 'Number', 'Mandatory', 'Up to 6 digits.', 'Permanent address'),
+  f('ifscode', 'IFSC Code', 'MLI IFSC code disbursing the loan amount.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Loan'),
+  f('custid', 'Customer ID', 'Unique customer ID issued by the MLI or bank.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Loan'),
+  f('acctno', 'Loan Account Number', 'Unique loan account number allotted by the MLI.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Loan'),
+  f('sancamt', 'Sanctioned Loan Amount', 'Loan amount sanctioned by MLI.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Loan'),
+  f('sancdt', 'Sanctioned Loan Date', 'Date of loan sanction by MLI.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Loan'),
+  f('tenure', 'Loan Tenure', 'Loan duration in months.', 'Number', 'Optional', '0-9.', 'Loan'),
+  f('enddt', 'Loan End Date', 'End date as per loan amortization schedule.', 'Date', 'Mandatory', 'MM-YYYY.', 'Loan'),
+  f('frstdisamt', 'Loan Amount – First Disbursement', 'Amount of first disbursement.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Disbursement'),
+  f('frstdisdt', 'Date of First Disbursement', 'Date of first disbursement.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Disbursement'),
+  f('outamt', 'Outstanding Loan Amount', 'Principal and accrued interest outstanding.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Loan'),
+  f('moraenddt', 'Loan Moratorium End Date', 'Moratorium end date agreed by MLI and borrower.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Loan'),
+  f('acctnpa', 'Loan Account NPA', 'NPA status of the loan account marked by MLI.', 'List', 'Mandatory', 'Y if marked as NPA.', 'Portfolio'),
+  f('npadt', 'Date of NPA', 'Date of NPA marking by MLI.', 'Date', 'Conditional', 'DD-MM-YYYY; empty when not NPA.', 'Portfolio'),
+  f('fgname', 'Father/Guardian’s Name', 'Father or guardian name.', 'Text', 'Optional', 'First, middle and last name; space separated.', 'Guardian'),
+  f('fgage', 'Present Age of Father/Guardian’s', 'Present age of father or guardian.', 'Number', 'Optional', '0-9.', 'Guardian'),
+  f('fgrltn', 'Borrowers Relationship with Father/Guardian’s', 'Borrower relationship with father or guardian.', 'List', 'Optional', 'Relationship code master.', 'Guardian'),
+  f('fgocc', 'Father/Guardian’s Occupation', 'Father or guardian occupation.', 'List', 'Optional', 'Occupation code master.', 'Guardian'),
+  f('fgaddr', 'Father/Guardian’s Room no. & Building', 'Father or guardian address line.', 'Alphanumeric', 'Optional', 'Allowed alphanumeric characters.', 'Guardian'),
+  f('fgtwn', 'Father/Guardian’s City/Town/Village', 'Father or guardian city, town or village.', 'Alphanumeric', 'Optional', 'Allowed alphanumeric characters.', 'Guardian'),
+  f('fgdist', 'Father/Guardian’s District', 'Father or guardian district.', 'List', 'Optional', 'District code master.', 'Guardian'),
+  f('fgstate', 'Father/Guardian’s State', 'Father or guardian state.', 'List', 'Optional', 'State code master.', 'Guardian'),
+  f('fgpin', 'Father/Guardian’s Pin Code', 'Father or guardian PIN code.', 'Number', 'Optional', 'Up to 6 digits.', 'Guardian'),
+  f('fgincome', 'Annual Income of Father/Guardian’s', 'Annual income of father or guardian.', 'Decimal', 'Optional', 'Number with 2 decimals.', 'Guardian'),
+  f('course', 'Name of the course', 'Name of the education course.', 'List', 'Mandatory', 'Course name code master.', 'Education'),
+  f('coursetype', 'Type of course', 'Type of education course.', 'List', 'Mandatory', 'Course type code master.', 'Education'),
+  f('courseabrd', 'If Course is for abroad studies', 'Whether course is for abroad studies.', 'List', 'Mandatory', 'Y if abroad.', 'Education'),
+  f('coursecat', 'Course Category', 'Category of the education course.', 'List', 'Optional', 'Course category code master.', 'Education'),
+  f('margin', 'Margin', 'Margin percentage; may be zero.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Education'),
+  f('familyincome', 'Family Income', 'Family income of borrower.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Education'),
+  f('csis', 'CSIS', 'Whether CSIS applies.', 'List', 'Mandatory', 'Y or N.', 'Education'),
+  f('eblr', 'MLI Present EBLR Rate', 'MLI present EBLR rate.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Pricing'),
+  f('intrate', 'Interest Rate', 'Interest rate, EBLR plus 2 percent.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Pricing'),
+  f('studentnameasonadhr', 'Student Name as on Aadhaar', 'Student name as on Aadhaar.', 'Alphanumeric', 'Conditional', 'Required for sanction date on or after 1 April 2026.', 'Education'),
+  f('institutename', 'Institute Name', 'Name of the education institute.', 'Alphanumeric', 'Conditional', 'Required for sanction date on or after 1 April 2026.', 'Education'),
+  f('aishecode', 'AISHE Code', 'AISHE institute code.', 'Alphanumeric', 'Conditional', 'Example: C-12345.', 'Education'),
+  f('vidyalaxmiportalid', 'Vidya Lakshmi Portal ID', 'Valid ID on Vidya Lakshmi portal.', 'Alphanumeric', 'Conditional', 'Alphanumeric; valid portal ID.', 'Education'),
+  f('studentappid', 'Student App ID', 'Student application ID.', 'Alphanumeric', 'Conditional', 'Alphanumeric.', 'Education'),
+  f('bankcd', 'Bank Code', 'Bank code.', 'Alphanumeric', 'Conditional', 'Alphanumeric.', 'Education'),
+  f('ifsccd', 'IFSC Code (Education)', 'IFSC code for the education record.', 'Alphanumeric', 'Conditional', 'Alphanumeric.', 'Education'),
+];
+
+const continuationFields: ELField[] = [
+  f('custid', 'Customer ID', 'Unique customer ID issued by the MLI or bank.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Loan'),
+  f('acctno', 'Loan Account Number', 'Unique loan account number allotted by MLI.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Loan'),
+  f('tenure', 'Loan Tenure', 'Loan duration in months.', 'Number', 'Optional', '0-9.', 'Loan'),
+  f('enddt', 'Loan End Date', 'End date as per loan amortization schedule.', 'Date', 'Mandatory', 'MM-YYYY.', 'Loan'),
+  f('outamt', 'Outstanding Loan Amount', 'Principal and accrued interest outstanding.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Loan'),
+  f('acctnpa', 'Loan Account NPA', 'NPA status of the loan account marked by MLI.', 'List', 'Mandatory', 'Y if marked as NPA.', 'Portfolio'),
+  f('npadt', 'Date of NPA', 'Date of NPA marking by MLI.', 'Date', 'Conditional', 'DD-MM-YYYY; empty when not NPA.', 'Portfolio'),
+  f('loanclose', 'Loan Closed', 'Whether the loan account is closed.', 'List', 'Mandatory', 'Y if loan is closed.', 'Portfolio'),
+  f('loanclosedt', 'Date of Loan Closure', 'Date when the loan was closed.', 'Date', 'Conditional', 'DD-MM-YYYY; empty when open.', 'Portfolio'),
+  f('moraenddt', 'Loan Moratorium End Date', 'Moratorium end date agreed by MLI and borrower.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Loan'),
+  f('margin', 'Margin', 'Margin percentage; may be zero.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Education'),
+  f('familyincome', 'Family Income', 'Family income of borrower.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Education'),
+  f('csis', 'CSIS', 'Whether CSIS applies.', 'List', 'Mandatory', 'Y or N.', 'Education'),
+  f('eblr', 'MLI Present EBLR Rate', 'MLI present EBLR rate.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Pricing'),
+  f('intrate', 'Interest Rate', 'Interest rate, EBLR plus 2 percent.', 'Decimal', 'Mandatory', 'Number with up to 2 decimals.', 'Pricing'),
+];
+
+const updateFields = continuationFields.slice(0, 10);
+
+const claimFields: ELField[] = [
+  f('custid', 'Customer ID', 'Unique customer ID issued by MLI or bank.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Claim'),
+  f('acctno', 'Loan Account Number', 'Unique loan account number allotted by MLI.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Claim'),
+  f('totalduesasonnpa', 'Total Dues Outstanding as on Date of NPA', 'Principal and interest outstanding as on NPA date.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Claim'),
+  f('totalduesasonclaim', 'Total Dues Outstanding as on Date of Claim Lodgment', 'Principal and interest outstanding as on claim date.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Claim'),
+  f('dtofrecall', 'Date of Recall', 'Date on which the credit facility was recalled by MLI.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Claim'),
+  f('dtofrcvryproceedings', 'Date of Recovery Proceedings', 'Suit filing or recovery proceedings initiation date.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Claim'),
+];
+
+const recoveryFields: ELField[] = [
+  f('custid', 'Customer ID', 'Unique customer ID issued by MLI or bank.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Recovery'),
+  f('acctno', 'Loan Account Number', 'Unique loan account number allotted by MLI.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Recovery'),
+  f('rcvryamt', 'Recovered Amount', 'Recoveries from NPA date until present claim lodgment.', 'Decimal', 'Mandatory', 'Number with 2 decimals.', 'Recovery'),
+  f('dtofrcvry', 'Date of Recovery', 'Date when recovery was received by MLI.', 'Date', 'Mandatory', 'DD-MM-YYYY.', 'Recovery'),
+];
+
+const finalClaimFields: ELField[] = [
+  f('custid', 'Customer ID', 'Unique customer ID issued by MLI or bank.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Claim'),
+  f('acctno', 'Loan Account Number', 'Unique loan account number allotted by MLI.', 'Alphanumeric', 'Mandatory', 'Alphanumeric.', 'Claim'),
+];
+
+const flows: ELFlow[] = [
+  { key: 'newCg', label: 'New Credit Guarantee', shortLabel: 'New CG', description: 'Borrower, identity, address, loan, course, pricing and education portal fields.', root: 'edu-borrowers', record: 'borrower', versionDate: '09-Jan-2026', fields: newCgFields },
+  { key: 'continuity', label: 'Continuity Credit Guarantee', shortLabel: 'Continuity CG', description: 'Periodic continuity data for active education loans, NPA, closure, margin and pricing.', root: 'edu-borrowers', record: 'borrower', versionDate: '07-Oct-2020', fields: continuationFields },
+  { key: 'update', label: 'Update Credit Guarantee', shortLabel: 'Update CG', description: 'Loan balance, NPA, closure and moratorium changes for an existing guarantee.', root: 'edu-borrowers', record: 'borrower', versionDate: '20-Feb-2023', fields: updateFields },
+  { key: 'firstClaim', label: 'First Claim', shortLabel: 'First Claim', description: 'Dues, recall and recovery proceedings needed to invoke a first claim.', root: 'edu-first-claims', record: 'claim', versionDate: '07-Oct-2020', fields: claimFields },
+  { key: 'recovery', label: 'Post-Claim Recovery', shortLabel: 'Recovery', description: 'Recovery amount and recovery date reported after a claim.', root: 'edu-recoverys', record: 'recovery', versionDate: '07-Oct-2020', fields: recoveryFields },
+  { key: 'finalClaim', label: 'Final Claim', shortLabel: 'Final Claim', description: 'Customer and loan account reference used for final claim request.', root: 'edu-final-claims', record: 'claim', versionDate: '07-Oct-2020', fields: finalClaimFields },
+];
+
+const defaultForm = {
+  code: 'CGELX',
+  name: 'Credit Guarantee Fund for Education Loans - Custom',
+  shortDescription: 'A configurable education loan credit guarantee scheme based on the NCGTC EL transaction layouts.',
+  objective: 'Enable eligible education loan accounts to receive credit guarantee support through standardized New CG, continuity, update, claim and recovery submissions.',
+  effectiveFrom: new Date().toISOString().slice(0, 10),
+  productGroup: 'Product I' as Scheme['productGroup'],
+};
+
+function escapeXml(value: string) {
+  return value.replace(/[<>&'"]/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[character] || character));
+}
+
+function buildXml(flow: ELFlow, fields: ELField[], schemeName: string, schemeCode: string) {
+  const body = fields.map((field) => `\t\t<${field.tag}></${field.tag}>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!--\n  Generated EL scheme layout\n  Scheme: ${escapeXml(schemeName)} (${escapeXml(schemeCode)})\n  Transaction: ${flow.label}\n  Based on NCGTC Education Scheme layout version date: ${flow.versionDate}\n-->\n<${flow.root}>\n\t<${flow.record}>\n${body}\n\t</${flow.record}>\n</${flow.root}>\n`;
+}
+
+function downloadText(filename: string, content: string, mime = 'application/xml') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function FieldRequirement({ value }: { value: Requirement }) {
+  return <Badge variant={value === 'Mandatory' ? 'destructive' : value === 'Conditional' ? 'warning' : 'secondary'} className="text-[10px]">{value}</Badge>;
+}
+
+export default function ELGenerator() {
+  const { schemes, addScheme } = useStore();
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
+  const [form, setForm] = useState(defaultForm);
+  const [activeFlow, setActiveFlow] = useState<FlowKey>('newCg');
+  const [activeStep, setActiveStep] = useState<'identity' | 'fields' | 'preview'>('identity');
+  const [search, setSearch] = useState('');
+  const [enabledFields, setEnabledFields] = useState<Record<FlowKey, string[]>>(() =>
+    Object.fromEntries(flows.map((flow) => [flow.key, flow.fields.map((field) => field.tag)])) as Record<FlowKey, string[]>
+  );
+
+  const currentFlow = flows.find((flow) => flow.key === activeFlow) || flows[0];
+  const selectedTags = enabledFields[activeFlow] || [];
+  const visibleFields = currentFlow.fields.filter((field) => field.label.toLowerCase().includes(search.toLowerCase()) || field.tag.includes(search.toLowerCase()));
+  const selectedFields = currentFlow.fields.filter((field) => selectedTags.includes(field.tag));
+  const totalFields = Object.values(enabledFields).reduce((total, fields) => total + fields.length, 0);
+  const existingCodes = useMemo(() => new Set(schemes.map((scheme) => scheme.code.toLowerCase())), [schemes]);
+
+  function toggleField(tag: string) {
+    setEnabledFields((previous) => ({
+      ...previous,
+      [activeFlow]: previous[activeFlow].includes(tag) ? previous[activeFlow].filter((item) => item !== tag) : [...previous[activeFlow], tag],
+    }));
+  }
+
+  function resetFields() {
+    setEnabledFields((previous) => ({ ...previous, [activeFlow]: currentFlow.fields.map((field) => field.tag) }));
+  }
+
+  function saveScheme(event: FormEvent) {
+    event.preventDefault();
+    const code = form.code.trim().toUpperCase();
+    if (!code || !form.name.trim()) {
+      toast({ title: 'Complete the scheme identity', description: 'Scheme code and name are required.', variant: 'destructive' });
+      setActiveStep('identity');
+      return;
+    }
+    if (existingCodes.has(code.toLowerCase())) {
+      toast({ title: 'Scheme code already exists', description: `Use a new code instead of ${code}.`, variant: 'destructive' });
+      return;
+    }
+
+    const section = (id: string, title: string, type: SchemeSection['type'], description: string, items: any[]): SchemeSection => ({
+      id, title, type, description, items, displayOrder: Number(id), visible: true,
+    });
+    const generatedSections: SchemeSection[] = [
+      section('1', 'Education loan guarantee overview', 'richText', form.objective, []),
+      section('2', 'Transaction layouts', 'featureCards', 'Use the same configured contract for every operational stage of the scheme.', flows.map((flow) => ({ title: flow.label, description: `${enabledFields[flow.key].length} enabled fields · ${flow.versionDate}` }))),
+      section('3', 'New CG borrower and loan fields', 'eligibility', 'Fields based on the official NCGTC Education Scheme New CG input layout.', newCgFields.filter((field) => enabledFields.newCg.includes(field.tag)).map((field) => ({ description: `${field.label} — ${field.requirement}. ${field.validation}` }))),
+      section('4', 'Claims and post-claim recovery', 'timeline', 'The generated scheme includes first claim, recovery and final claim transaction contracts.', flows.filter((flow) => ['firstClaim', 'recovery', 'finalClaim'].includes(flow.key)).map((flow) => ({ title: flow.shortLabel, description: flow.description }))),
+    ];
+    const newScheme: Scheme = {
+      id: `s-${Date.now()}`,
+      code,
+      slug: code.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: form.name.trim(),
+      shortDescription: form.shortDescription.trim(),
+      productGroup: form.productGroup,
+      status: 'draft',
+      effectiveFrom: form.effectiveFrom,
+      objective: form.objective.trim(),
+      displayOrder: schemes.length + 1,
+      lastUpdated: new Date().toISOString(),
+      sections: generatedSections,
+      documents: flows.map((flow) => ({ id: `doc-${flow.key}`, title: `${flow.label} XML template`, documentType: 'XML Layout', fileName: `${code}-${flow.key}.xml`, fileUrl: '' })),
+      mlis: [],
+    };
+    addScheme(newScheme);
+    toast({ title: 'EL scheme generated', description: `${code} was created as a draft with six transaction layouts.` });
+    setLocation(`/admin/schemes/${code}/edit`);
+  }
+
+  function downloadCurrent() {
+    downloadText(`${form.code.toUpperCase()}-${currentFlow.key}.xml`, buildXml(currentFlow, selectedFields, form.name, form.code));
+    toast({ title: 'XML template downloaded', description: `${currentFlow.shortLabel} layout includes ${selectedFields.length} fields.` });
+  }
+
+  function copyCurrent() {
+    navigator.clipboard?.writeText(buildXml(currentFlow, selectedFields, form.name, form.code));
+    toast({ title: 'XML copied', description: 'The selected transaction layout is on your clipboard.' });
+  }
+
+  return (
+    <AdminLayout>
+      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex items-start gap-3">
+          <Button variant="ghost" size="icon" onClick={() => setLocation('/admin')} className="mt-1 text-muted-foreground"><ArrowLeft className="h-5 w-5" /></Button>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheme builder / official EL baseline</p>
+              <Badge variant="outline" className="gap-1 text-[10px]"><ShieldCheck className="h-3 w-3" />Source mapped</Badge>
+            </div>
+            <h1 className="mt-2 flex items-center gap-3 text-3xl font-bold tracking-tight text-slate-950"><GraduationCap className="hidden h-8 w-8 text-primary sm:block" />EL scheme generator</h1>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">Create the official Education Loan guarantee structure, or clone it into a new scheme with a different name, code and enabled field contract.</p>
+          </div>
+        </div>
+        <a href="https://surge.ncgtc.in/educationdownloadtemplates.html#nbb" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"><Info className="h-4 w-4" />Open official source page</a>
+      </div>
+
+      <div className="mb-6 grid gap-3 md:grid-cols-3">
+        {[
+          { key: 'identity', label: '1. Scheme identity', icon: Settings2, detail: `${form.code || 'New code'} · ${form.name || 'New name'}` },
+          { key: 'fields', label: '2. Transaction fields', icon: FileSpreadsheet, detail: `${totalFields} enabled fields across ${flows.length} layouts` },
+          { key: 'preview', label: '3. Preview & generate', icon: FileCode2, detail: `${currentFlow.shortLabel} XML template ready` },
+        ].map((step) => {
+          const Icon = step.icon;
+          return <button key={step.key} onClick={() => setActiveStep(step.key as typeof activeStep)} className={`rounded-xl border p-4 text-left transition-colors ${activeStep === step.key ? 'border-primary bg-primary/5 shadow-sm' : 'border-slate-200 bg-white hover:border-primary/40'}`}><div className="flex items-center gap-3"><span className={`rounded-lg p-2 ${activeStep === step.key ? 'bg-primary text-white' : 'bg-slate-100 text-slate-600'}`}><Icon className="h-4 w-4" /></span><span className="text-sm font-semibold text-slate-800">{step.label}</span></div><p className="mt-3 truncate text-xs text-slate-500">{step.detail}</p></button>;
+        })}
+      </div>
+
+      {activeStep === 'identity' && (
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="border-b bg-slate-50/70"><CardTitle className="flex items-center gap-2 text-base"><LayoutTemplate className="h-4 w-4 text-primary" />Define the new scheme</CardTitle><p className="text-sm text-slate-500">These values become the public scheme identity. The operational XML field contracts remain based on the official EL layout unless you change the field selection in the next step.</p></CardHeader>
+          <CardContent>
+            <form onSubmit={(event) => { event.preventDefault(); setActiveStep('fields'); }} className="grid max-w-5xl gap-6 py-2 md:grid-cols-2">
+              <div className="space-y-4">
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">New scheme code</span><Input value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value.toUpperCase().replace(/\s/g, '') })} placeholder="e.g. CGELX" /><span className="text-[11px] text-slate-400">Use a unique short code. This becomes the XML scheme prefix and public slug.</span></label>
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">New scheme name</span><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Credit Guarantee Fund for Skill Education" /></label>
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Effective from</span><Input type="date" value={form.effectiveFrom} onChange={(event) => setForm({ ...form, effectiveFrom: event.target.value })} /></label>
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Product group</span><select value={form.productGroup} onChange={(event) => setForm({ ...form, productGroup: event.target.value as Scheme['productGroup'] })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option>Product I</option><option>Product II</option></select></label>
+              </div>
+              <div className="space-y-4">
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Directory description</span><Textarea value={form.shortDescription} onChange={(event) => setForm({ ...form, shortDescription: event.target.value })} className="min-h-[92px] resize-none" placeholder="Short description shown in the public directory." /></label>
+                <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Scheme objective</span><Textarea value={form.objective} onChange={(event) => setForm({ ...form, objective: event.target.value })} className="min-h-[132px] resize-none" placeholder="Explain what the scheme guarantees and who it serves." /></label>
+              </div>
+              <div className="flex flex-wrap gap-3 border-t pt-5 md:col-span-2"><Button type="submit" className="gap-2">Continue to fields <Check className="h-4 w-4" /></Button><Button type="button" variant="outline" onClick={() => setForm(defaultForm)} className="gap-2"><RotateCcw className="h-4 w-4" />Reset to EL baseline</Button></div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {activeStep === 'fields' && (
+        <div className="grid gap-6 xl:grid-cols-[270px_1fr]">
+          <Card className="h-fit border-slate-200 shadow-sm">
+            <CardHeader><CardTitle className="text-base">Transaction layouts</CardTitle><p className="text-xs leading-5 text-slate-500">The official source provides six separate XML contracts.</p></CardHeader>
+            <CardContent className="space-y-1">
+              {flows.map((flow) => <button key={flow.key} onClick={() => { setActiveFlow(flow.key); setSearch(''); }} className={`w-full rounded-lg px-3 py-3 text-left ${activeFlow === flow.key ? 'bg-primary text-white' : 'hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{flow.shortLabel}</span><span className={`text-xs ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-400'}`}>{enabledFields[flow.key].length}/{flow.fields.length}</span></div><p className={`mt-1 text-xs leading-4 ${activeFlow === flow.key ? 'text-white/75' : 'text-slate-500'}`}>{flow.description}</p></button>)}
+            </CardContent>
+          </Card>
+          <Card className="overflow-hidden border-slate-200 shadow-sm">
+            <CardHeader className="border-b bg-slate-50/70"><div className="flex flex-col justify-between gap-3 md:flex-row md:items-start"><div><CardTitle className="text-base">{currentFlow.label}</CardTitle><p className="mt-1 max-w-2xl text-sm text-slate-500">{currentFlow.description}</p><p className="mt-2 text-xs text-slate-400">Official layout version date: {currentFlow.versionDate} · Root: <code>&lt;{currentFlow.root}&gt;</code></p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={resetFields} className="gap-2"><RotateCcw className="h-3.5 w-3.5" />Reset fields</Button><Button size="sm" onClick={() => setActiveStep('preview')} className="gap-2">Preview XML <FileCode2 className="h-3.5 w-3.5" /></Button></div></div></CardHeader>
+            <CardContent className="p-0">
+              <div className="flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="text-sm text-slate-600"><span className="font-semibold text-slate-900">{selectedTags.length}</span> of {currentFlow.fields.length} fields included</div><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter fields by name or XML tag..." className="max-w-sm" /></div>
+              <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500"><tr><th className="w-16 px-5 py-3">Use</th><th className="px-5 py-3">Field</th><th className="px-5 py-3">XML tag</th><th className="px-5 py-3">Type</th><th className="px-5 py-3">Rule</th><th className="px-5 py-3">Validation</th></tr></thead><tbody>{visibleFields.map((field) => <tr key={field.tag} className="border-t border-slate-100 align-top"><td className="px-5 py-4"><input type="checkbox" checked={selectedTags.includes(field.tag)} onChange={() => toggleField(field.tag)} className="h-4 w-4 accent-primary" /></td><td className="px-5 py-4"><p className="font-semibold text-slate-800">{field.label}</p><p className="mt-1 max-w-md text-xs leading-5 text-slate-500">{field.description}</p></td><td className="px-5 py-4"><code className="rounded bg-slate-100 px-2 py-1 text-xs text-primary">{`<${field.tag}>`}</code></td><td className="px-5 py-4 text-xs text-slate-600">{field.type}</td><td className="px-5 py-4"><FieldRequirement value={field.requirement} /></td><td className="px-5 py-4 text-xs text-slate-500">{field.validation}</td></tr>)}</tbody></table></div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {activeStep === 'preview' && (
+        <div className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr]">
+          <Card className="h-fit border-slate-200 shadow-sm">
+            <CardHeader><CardTitle className="text-base">Generate this scheme</CardTitle><p className="text-sm leading-6 text-slate-500">Review the generated structure, save it into the scheme catalogue, or download a layout for the selected transaction.</p></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-xl border border-primary/15 bg-primary/5 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">New scheme</p><p className="mt-2 text-lg font-bold text-slate-950">{form.name || 'Unnamed scheme'}</p><p className="mt-1 text-sm text-slate-500">{form.code || 'NO-CODE'} · {form.productGroup} · Effective {form.effectiveFrom}</p></div>
+              <div className="grid grid-cols-2 gap-3">{flows.map((flow) => <div key={flow.key} className="rounded-lg border border-slate-200 p-3"><p className="text-xs font-semibold text-slate-700">{flow.shortLabel}</p><p className="mt-1 text-lg font-bold text-primary">{enabledFields[flow.key].length}</p><p className="text-[11px] text-slate-500">enabled fields</p></div>)}</div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800"><Info className="mr-1 inline h-3.5 w-3.5" />Generated XML is a structural template. Populate borrower values and apply the scheme’s approved code masters before sending to SURGE.</div>
+              <form onSubmit={saveScheme} className="space-y-3"><Button type="submit" className="w-full gap-2"><Save className="h-4 w-4" />Save generated scheme as draft</Button><Button type="button" variant="outline" className="w-full gap-2" onClick={downloadCurrent}><Download className="h-4 w-4" />Download {currentFlow.shortLabel} XML</Button></form>
+            </CardContent>
+          </Card>
+          <Card className="overflow-hidden border-slate-200 shadow-sm">
+            <CardHeader className="border-b bg-slate-50/70"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><CardTitle className="text-base">XML layout preview</CardTitle><p className="mt-1 text-xs text-slate-500">Preview for the selected transaction flow.</p></div><div className="flex gap-2"><select value={activeFlow} onChange={(event) => setActiveFlow(event.target.value as FlowKey)} className="h-9 rounded-md border border-input bg-white px-2 text-xs"><option value="newCg">New CG</option><option value="continuity">Continuity CG</option><option value="update">Update CG</option><option value="firstClaim">First Claim</option><option value="recovery">Recovery</option><option value="finalClaim">Final Claim</option></select><Button variant="outline" size="sm" onClick={copyCurrent} className="gap-2"><Clipboard className="h-3.5 w-3.5" />Copy</Button></div></div></CardHeader>
+            <CardContent className="p-0"><pre className="max-h-[640px] overflow-auto bg-slate-950 p-5 text-xs leading-6 text-slate-200"><code>{buildXml(currentFlow, selectedFields, form.name, form.code)}</code></pre></CardContent>
+          </Card>
+        </div>
+      )}
+
+      <div className="mt-6 flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500"><CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-emerald-600" /><p><strong className="text-slate-700">Source mapping completed.</strong> The generator is based on the official NCGTC Education Scheme page and its current New CG, Continuity, Update, First Claim, Post-Claim Recovery and Final Claim layouts. The source page also publishes a code master workbook; this first generator preserves the code-master references as validation rules and keeps values editable for your new scheme.</p></div>
+    </AdminLayout>
+  );
+}

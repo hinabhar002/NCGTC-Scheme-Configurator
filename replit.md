@@ -24,7 +24,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 ## Where things live
 
 - `artifacts/ncgtc-scheme-configurator/src/pages/public/` — public scheme directory and detail pages
-- `artifacts/ncgtc-scheme-configurator/src/pages/admin/` — scheme management workspace, configurator, operations modules, and reports
+- `artifacts/ncgtc-scheme-configurator/src/pages/admin/` — scheme management workspace, EL generator, operations modules, and reports
 - `artifacts/ncgtc-scheme-configurator/src/store/` — scheme schema, seed catalogue, and local persistence
 - `artifacts/ncgtc-scheme-configurator/src/index.css` — NCGTC visual tokens and global styling
 
@@ -39,6 +39,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Browse and search 20 seeded NCGTC schemes grouped by Product I and Product II.
 - Open structured public scheme detail pages.
 - Create or edit schemes, compose reusable content sections, preview changes, and save draft or published states.
+- Generate a new or cloned EL scheme from the official six-flow Education Loan structure with selectable fields and downloadable XML layouts.
 - Capture disbursement records, mark and standardize NPAs, manage claims, track recovery/refunds, and review operational reports.
 
 ## User preferences
