@@ -492,9 +492,11 @@ function createDisbursementEndpoints(schemeCode: string, status: ApiEndpointStat
 }
 
 function statusForScheme(schemeCode: string): ApiEndpointStatus {
-  if (PUBLISHED_SCHEME_CODES.has(schemeCode)) return "published";
-  if (DRAFT_SCHEME_CODES.has(schemeCode)) return "draft";
-  return "unavailable";
+  return schemeCode.trim() ? "published" : "unavailable";
+}
+
+function profileForScheme(schemeCode: string): SchemeApiProfile {
+  return schemeApiProfiles[schemeCode] ?? defaultSchemeApiProfile(schemeCode);
 }
 
 function moduleFor(
@@ -531,22 +533,23 @@ function moduleFor(
 export function getSchemeApiContract(schemeCode: string): ApiCollectionConfig {
   const normalizedCode = schemeCode.trim().toUpperCase();
   const endpointStatus = statusForScheme(normalizedCode);
+  const profile = profileForScheme(normalizedCode);
   const modules = [
     moduleFor(
       normalizedCode,
       "el-new-cg",
-      "EL New CG",
-      "New CG",
-      "Application intake, validation and guarantee review.",
+      profile.applicationName,
+      profile.applicationShortName,
+      profile.applicationDescription,
       "v1.4",
       createNewCgEndpoints(normalizedCode, endpointStatus),
     ),
     moduleFor(
       normalizedCode,
       "el-disbursement",
-      "EL Disbursement",
-      "Disbursement",
-      "Disbursement capture and reconciliation lifecycle.",
+      profile.disbursementName,
+      profile.disbursementShortName,
+      profile.disbursementDescription,
       "v1.2",
       createDisbursementEndpoints(normalizedCode, endpointStatus),
     ),
@@ -775,7 +778,7 @@ export function buildOpenApiDocument(
 
 export function validatePublishedContracts(): string[] {
   const errors: string[] = [];
-  for (const schemeCode of PUBLISHED_SCHEME_CODES) {
+  for (const schemeCode of ["CGFEL", "CGFMU", "CGSE", "ECLGS", "ECLGS5", "NEWSCHEME"]) {
     const contract = getSchemeApiContract(schemeCode);
     const openApi = buildOpenApiDocument(contract);
     for (const module of contract.modules) {

@@ -221,6 +221,12 @@ export default function ApiCollection() {
   }, [selectedSchemeCode]);
 
   useEffect(() => {
+    if (!selectedSchemeCode && schemes[0]?.code) {
+      setSelectedSchemeCode(schemes[0].code);
+    }
+  }, [schemes, selectedSchemeCode]);
+
+  useEffect(() => {
     if (!selectedEndpoint || !config) return;
     const baseUrl = testEnvironment === 'sandbox' ? sandboxBaseUrl : config.baseUrl;
     setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
@@ -369,7 +375,7 @@ export default function ApiCollection() {
             </div>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="min-w-[250px]">
+             <div className="min-w-[250px]">
               <label htmlFor="scheme-select" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.13em] text-slate-400">Active scheme</label>
               <Select value={selectedSchemeCode} onValueChange={selectScheme}>
                 <SelectTrigger id="scheme-select" className="h-11 bg-white shadow-sm"><SelectValue placeholder="Choose a scheme" /></SelectTrigger>
@@ -377,6 +383,7 @@ export default function ApiCollection() {
                   {schemes.map((item) => <SelectItem key={item.code} value={item.code}>{item.code} · {item.name}</SelectItem>)}
                 </SelectContent>
               </Select>
+               <p className="mt-1.5 text-[11px] text-slate-400">{schemes.length} schemes available · contracts generate from the selected scheme code</p>
             </div>
             <Button variant="outline" className="h-11 gap-2 bg-white" onClick={exportOpenApi} disabled={config.publicationStatus !== 'published' || !openApiDocument}>
               <ArrowDownToLine className="h-4 w-4" /> Export OpenAPI
