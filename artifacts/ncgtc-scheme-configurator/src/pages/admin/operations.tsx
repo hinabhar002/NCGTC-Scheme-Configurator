@@ -30,6 +30,7 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
 import { getReportsForScheme } from '@/data/report-catalog';
+import { demoSchemeOperations, ncgtcReference, ncgtcReferencePrograms } from '@/data/ncgtc-report-reference';
 import {
   createServerReportSchedule,
   deleteServerReportSchedule,
@@ -788,6 +789,23 @@ function ReportsModule() {
     !highest || current.totalMovement > highest.totalMovement ? current : highest
   ), null);
   const highestSchemeShare = totalExposure && highestScheme ? Math.round((highestScheme.disbursement / totalExposure) * 100) : 0;
+  const referenceChartData = ncgtcReferencePrograms.map((program) => ({
+    name: program.code,
+    amountCrore: program.amountCrore,
+    guarantees: program.guarantees,
+  }));
+  const demoTotals = demoSchemeOperations.reduce((totals, item) => ({
+    disbursementCrore: totals.disbursementCrore + item.disbursementCrore,
+    claimsCrore: totals.claimsCrore + item.claimsCrore,
+    recoveryCrore: totals.recoveryCrore + item.recoveryCrore,
+    borrowers: totals.borrowers + item.borrowers,
+  }), { disbursementCrore: 0, claimsCrore: 0, recoveryCrore: 0, borrowers: 0 });
+  const demoChartData = demoSchemeOperations.map((item) => ({
+    name: item.code,
+    disbursement: item.disbursementCrore,
+    claims: item.claimsCrore,
+    recovery: item.recoveryCrore,
+  }));
 
   return (
     <>
@@ -817,6 +835,53 @@ function ReportsModule() {
       </div>
       {activeTab === 'schedules' ? <ReportSchedulesModule /> : (
         <>
+          <div className="mb-6 grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
+            <Card className="overflow-hidden border-0 bg-gradient-to-br from-slate-950 via-primary to-cyan-800 text-white shadow-lg">
+              <CardContent className="relative p-6">
+                <div className="absolute -right-10 -top-16 h-48 w-48 rounded-full bg-cyan-300/20 blur-3xl" />
+                <div className="relative">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-100">Reference position</p>
+                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(ncgtcReference.committedCorpusCrore * 10000000)}</h2>
+                      <p className="mt-2 max-w-xl text-sm leading-6 text-slate-200">Combined committed corpus across NCGTC’s 20 credit-guarantee trusts as of {ncgtcReference.corpusAsOf}. This is corpus, not guarantees issued.</p>
+                    </div>
+                    <div className="hidden rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-right sm:block"><p className="text-2xl font-bold">{ncgtcReference.trustCount}</p><p className="text-[10px] uppercase tracking-[0.12em] text-cyan-100">trusts</p></div>
+                  </div>
+                  <div className="mt-7 grid grid-cols-2 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3">
+                    <div><p className="text-xs text-cyan-100">ECLGS 1–5 guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
+                    <div><p className="text-xs text-cyan-100">ECLGS amount</p><p className="mt-1 text-lg font-bold">₹{ncgtcReference.eclgsCombinedAmountCrore.toLocaleString('en-IN')} Cr</p></div>
+                    <div><p className="text-xs text-cyan-100">Education guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 bg-white shadow-sm">
+              <CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Verified programme counts</CardTitle><p className="mt-1 text-xs text-slate-500">Dates and definitions are kept separate.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-700">Reference</span></div></CardHeader>
+              <CardContent className="space-y-3 pt-0">
+                {ncgtcReferencePrograms.map((program) => (
+                  <div key={program.code} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{program.label}</p><p className="mt-0.5 text-[11px] text-slate-500">{program.note} · {program.asOf}</p></div><p className="text-right text-sm font-bold text-primary">{program.guarantees.toLocaleString('en-IN')}<span className="block text-[10px] font-normal text-slate-400">guarantees</span></p></div>
+                    <p className="mt-2 text-xs text-slate-600">₹{program.amountCrore.toLocaleString('en-IN')} crore</p>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+          <Card className="mb-6 border-slate-200 shadow-sm">
+            <CardHeader><CardTitle className="text-base">Reference guarantee amounts</CardTitle><p className="text-xs text-slate-500">Government/DFS figures supplied in the attached reference. Amounts are shown in ₹ crore and are not combined with corpus.</p></CardHeader>
+            <CardContent className="h-[310px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={referenceChartData} margin={{ top: 8, right: 18, left: 8, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Math.round(Number(value) / 1000)}k`} />
+                  <Tooltip formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')} Cr`, 'Guaranteed amount']} />
+                  <Bar dataKey="amountCrore" name="Guaranteed amount" fill="#155E93" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
           <div className="mb-6 grid gap-5 xl:grid-cols-[1.35fr_0.65fr]">
             <Card className="overflow-hidden border-0 bg-gradient-to-br from-primary via-sky-800 to-slate-950 text-white shadow-lg">
               <CardContent className="relative p-6">
@@ -876,6 +941,33 @@ function ReportsModule() {
                   </BarChart>
                 </ResponsiveContainer>
               ) : <EmptyState label="Add operational records to see scheme-wise amounts." />}
+            </CardContent>
+          </Card>
+          <Card className="mt-6 border-amber-200 bg-amber-50/40 shadow-sm">
+            <CardHeader>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><CardTitle className="text-base">Demo operational portfolio</CardTitle><p className="mt-1 text-xs text-slate-500">Synthetic disbursement, claim and recovery values for GUI demonstration across all 20 scheme codes.</p></div>
+                <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-amber-800">Demo data</span>
+              </div>
+              <div className="mt-4 grid grid-cols-3 gap-3">
+                <div className="rounded-xl border border-amber-100 bg-white p-3"><p className="text-[11px] text-slate-500">Demo disbursement</p><p className="mt-1 text-sm font-bold text-slate-900">₹{demoTotals.disbursementCrore.toLocaleString('en-IN')} Cr</p></div>
+                <div className="rounded-xl border border-amber-100 bg-white p-3"><p className="text-[11px] text-slate-500">Demo claims</p><p className="mt-1 text-sm font-bold text-slate-900">₹{demoTotals.claimsCrore.toLocaleString('en-IN')} Cr</p></div>
+                <div className="rounded-xl border border-amber-100 bg-white p-3"><p className="text-[11px] text-slate-500">Demo recovery</p><p className="mt-1 text-sm font-bold text-slate-900">₹{demoTotals.recoveryCrore.toLocaleString('en-IN')} Cr</p></div>
+              </div>
+            </CardHeader>
+            <CardContent className="h-[560px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={demoChartData} layout="vertical" barGap={4} margin={{ top: 8, right: 20, left: 18, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E8E3D8" />
+                  <XAxis type="number" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(value) => `₹${value} Cr`} />
+                  <YAxis type="category" dataKey="name" width={76} tick={{ fontSize: 10, fontWeight: 600 }} axisLine={false} tickLine={false} />
+                  <Tooltip formatter={(value, name) => [`₹${Number(value).toLocaleString('en-IN')} Cr`, name]} />
+                  <Legend wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                  <Bar dataKey="disbursement" name="Disbursement" fill="#155E93" radius={[0, 5, 5, 0]} />
+                  <Bar dataKey="claims" name="Claims" fill="#F59E0B" radius={[0, 5, 5, 0]} />
+                  <Bar dataKey="recovery" name="Recovery" fill="#16A6A0" radius={[0, 5, 5, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
             </CardContent>
           </Card>
           <div className="mt-6 grid gap-6 xl:grid-cols-[0.85fr_1.15fr]">
