@@ -44,6 +44,46 @@ export interface Scheme {
   mlis: MLI[];
 }
 
+export type ELCodeMasterKey =
+  | 'gender'
+  | 'religion'
+  | 'casteCategory'
+  | 'state'
+  | 'district'
+  | 'course'
+  | 'courseType'
+  | 'courseCategory'
+  | 'relationship'
+  | 'occupation'
+  | 'yesNo'
+  | 'npa'
+  | 'closure';
+
+export interface ELCodeValue {
+  code: string;
+  label: string;
+  stateCode?: string;
+}
+
+export interface ELCodeMasterCatalog {
+  versionDate: string;
+  sourceFile: string;
+  sourceUrl: string;
+  states: ELCodeValue[];
+  districts: ELCodeValue[];
+  gender: ELCodeValue[];
+  religion: ELCodeValue[];
+  casteCategory: ELCodeValue[];
+  course: ELCodeValue[];
+  courseType: ELCodeValue[];
+  courseCategory: ELCodeValue[];
+  relationship: ELCodeValue[];
+  occupation: ELCodeValue[];
+  yesNo: ELCodeValue[];
+  npa: ELCodeValue[];
+  closure: ELCodeValue[];
+}
+
 export type OperationalStatus = 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'settled';
 
 export interface Disbursement {

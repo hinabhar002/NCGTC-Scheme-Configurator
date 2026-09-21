@@ -1,9 +1,13 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Claim, Disbursement, NpaRecord, Recovery, Scheme } from './schema';
+import { Claim, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, Scheme } from './schema';
 import { initialSchemes } from './seed';
+import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
+import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 
 interface State {
   schemes: Scheme[];
+  codeMasters: ELCodeMasterCatalog;
+  codeMasterStatus: 'loading' | 'ready' | 'error';
   disbursements: Disbursement[];
   npaRecords: NpaRecord[];
   claims: Claim[];
@@ -36,6 +40,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return initialSchemes;
   });
+  const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
+  const [codeMasterStatus, setCodeMasterStatus] = useState<State['codeMasterStatus']>('loading');
   const [disbursements, setDisbursements] = usePersistedState<Disbursement[]>('ncgtc-disbursements', [
     { id: 'dis-1', schemeCode: 'CGFEL', mliName: 'State Bank of India', borrowerCount: 128, amount: 18400000, disbursedOn: '2026-08-18', status: 'verified' },
     { id: 'dis-2', schemeCode: 'CGFMU', mliName: 'Canara Bank', borrowerCount: 96, amount: 7800000, disbursedOn: '2026-08-21', status: 'submitted' },
@@ -60,6 +66,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('ncgtc-schemes', JSON.stringify(schemes));
   }, [schemes]);
 
+  useEffect(() => {
+    let active = true;
+    fetch(codeMasterWorkbookUrl)
+      .then((response) => {
+        if (!response.ok) throw new Error(`Code master workbook request failed: ${response.status}`);
+        return response.arrayBuffer();
+      })
+      .then((data) => {
+        if (!active) return;
+        const parsed = parseELCodeMasterWorkbook(data);
+        if (parsed.states.length === 0 || parsed.districts.length === 0 || parsed.gender.length === 0 || parsed.religion.length === 0) {
+          throw new Error('The official EL code master workbook did not contain the expected list sections.');
+        }
+        setCodeMasters(parsed);
+        setCodeMasterStatus('ready');
+      })
+      .catch((error) => {
+        console.error('Failed to load the official EL code master workbook', error);
+        if (active) setCodeMasterStatus('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const addScheme = useCallback((scheme: Scheme) => {
     setSchemes(prev => [...prev, scheme]);
   }, []);
@@ -83,7 +114,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return (
     <StoreContext.Provider value={{
-      schemes, disbursements, npaRecords, claims, recoveries,
+      schemes, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries,
       addScheme, updateScheme, deleteScheme,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery,
