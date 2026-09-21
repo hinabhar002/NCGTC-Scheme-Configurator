@@ -3,6 +3,10 @@ import {
   buildOpenApiDocument,
   getEndpoint,
   getSchemeApiContract,
+  saveSchemeApiContract,
+  type ApiCollectionConfig,
+  type ApiModule,
+  type SchemeApiDefinition,
   type ApiEndpoint,
 } from "../lib/scheme-api";
 
@@ -113,6 +117,30 @@ function routeKey(schemeCode: string, id: string): string {
 router.get("/schemes/:schemeCode/api-collection", (req, res): void => {
   const schemeCode = param(req.params.schemeCode).toUpperCase();
   res.json(getSchemeApiContract(schemeCode));
+});
+
+router.put("/schemes/:schemeCode/api-collection", (req, res): void => {
+  const schemeCode = param(req.params.schemeCode).toUpperCase();
+  if (!isRecord(req.body) || (!Array.isArray(req.body.modules) && !isRecord(req.body.definition))) {
+    res.status(400).json({ error: "modules or a scheme definition is required" });
+    return;
+  }
+  try {
+    const saved = saveSchemeApiContract(schemeCode, {
+      modules: req.body.modules as ApiModule[],
+      publicationStatus: typeof req.body.publicationStatus === "string"
+        ? req.body.publicationStatus as ApiCollectionConfig["publicationStatus"]
+        : undefined,
+      definition: isRecord(req.body.definition)
+        ? req.body.definition as unknown as SchemeApiDefinition
+        : undefined,
+    });
+    res.json(saved);
+  } catch (error) {
+    res.status(400).json({
+      error: error instanceof Error ? error.message : "Unable to save API contract",
+    });
+  }
 });
 
 router.get("/schemes/:schemeCode/openapi", (req, res): void => {

@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Card, CardContent } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { saveApiCollectionConfig } from '@/data/api-collection';
 
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
@@ -188,6 +189,17 @@ export default function Configurator() {
 
     if (isNew) {
       addScheme(updated);
+      void saveApiCollectionConfig(updated.code, {
+        publicationStatus: 'draft',
+        definition: {
+          schemeCode: updated.code,
+          workflows: updated.sections.find((section) => section.title === 'Operational workflows')?.items?.map((item: { title?: string }) => item.title || '').filter(Boolean),
+          fields: updated.fields?.map((field) => ({ key: field.key, label: field.label, type: field.type, requirement: field.requirement, description: field.description, flow: field.flow })),
+          inputChannels: updated.inputChannels?.map((channel) => ({ label: channel.label, type: channel.type, enabled: channel.enabled, workflows: channel.workflows })),
+        },
+      }).catch(() => {
+        toast({ title: 'API template needs a retry', description: 'The scheme was saved, but its draft API modules could not be generated while the API server was unavailable.', variant: 'destructive' });
+      });
     } else {
       updateScheme(updated.id, updated);
     }

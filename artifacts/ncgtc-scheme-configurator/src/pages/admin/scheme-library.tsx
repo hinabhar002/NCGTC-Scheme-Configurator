@@ -4,6 +4,7 @@ import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
 import { createDefaultSchemeInputChannels, Scheme } from '@/store/schema';
 import { officialSchemeTemplates, SchemeTemplateProfile, helpTopicsSource } from '@/data/scheme-templates';
+import { saveApiCollectionConfig } from '@/data/api-collection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -181,6 +182,24 @@ export default function SchemeLibrary() {
     };
     addScheme(newScheme);
     toast({ title: 'Scheme created from template', description: `${code} was added as a draft based on ${selected.code}.` });
+    void saveApiCollectionConfig(code, {
+      publicationStatus: 'draft',
+      definition: {
+        schemeCode: code,
+        workflows: selected.workflows,
+        fields: [],
+        inputChannels: newScheme.inputChannels?.map((channel) => ({
+          label: channel.label,
+          type: channel.type,
+          enabled: channel.enabled,
+          workflows: channel.workflows,
+        })),
+      },
+    }).then(() => {
+      toast({ title: 'Safe API template ready', description: `${code} has a draft module template ready for review in API collection.` });
+    }).catch(() => {
+      toast({ title: 'Scheme saved without API template', description: 'The API server could not be reached. Open API collection after it is running to generate the draft template.', variant: 'destructive' });
+    });
     setLocation(`/admin/schemes/${code}/edit`);
   }
 

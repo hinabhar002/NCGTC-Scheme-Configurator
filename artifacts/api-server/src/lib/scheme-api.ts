@@ -36,6 +36,24 @@ export interface ApiModule {
   endpoints: ApiEndpoint[];
 }
 
+export interface SchemeApiDefinition {
+  schemeCode: string;
+  workflows?: string[];
+  fields?: Array<{
+    key: string;
+    label: string;
+    type: string;
+    requirement: string;
+    description?: string;
+    flow?: string;
+  }>;
+  inputChannels?: Array<{
+    label: string;
+    type: string;
+    enabled: boolean;
+    workflows?: string;
+  }>;
+}
 export interface ApiCollectionConfig {
   schemeCode: string;
   baseUrl: string;
@@ -530,8 +548,11 @@ function moduleFor(
   };
 }
 
+const schemeApiOverrides = new Map<string, ApiCollectionConfig>();
 export function getSchemeApiContract(schemeCode: string): ApiCollectionConfig {
   const normalizedCode = schemeCode.trim().toUpperCase();
+  const override = schemeApiOverrides.get(normalizedCode);
+  if (override) return cloneContract(override);
   const endpointStatus = statusForScheme(normalizedCode);
   const profile = profileForScheme(normalizedCode);
   const modules = [
@@ -573,6 +594,56 @@ export function getSchemeApiContract(schemeCode: string): ApiCollectionConfig {
   };
 }
 
+export function saveSchemeApiContract(
+  schemeCode: string,
+  input: { modules?: ApiModule[]; publicationStatus?: ApiPublicationStatus; definition?: SchemeApiDefinition },
+): ApiCollectionConfig {
+  const normalizedCode = schemeCode.trim().toUpperCase();
+  if (!normalizedCode) throw new Error("Scheme code is required");
+  const current = getSchemeApiContract(normalizedCode);
+  const sourceModules = input.modules?.length ? input.modules : input.definition ? generatedDefinitionModules({ ...input.definition, schemeCode: normalizedCode }) : [];
+  if (!sourceModules.length) throw new Error("At least one API module is required");
+
+  const modules = sourceModules.map((module) => {
+    if (!module.id.trim() || !module.name.trim() || !module.endpoints.length) {
+      throw new Error("Each API module needs an id, name and endpoint");
+    }
+    const endpoints = module.endpoints.map((endpointItem) => {
+      if (!endpointItem.id.trim() || !endpointItem.name.trim() || !endpointItem.path.startsWith("/")) {
+        throw new Error("Each API endpoint needs an id, name and absolute path");
+      }
+      return {
+        ...endpointItem,
+        id: endpointItem.id.trim(),
+        name: endpointItem.name.trim(),
+        path: endpointItem.path.trim(),
+        requestFields: endpointItem.requestFields.map((field) => ({
+          ...field,
+          name: field.name.trim(),
+          description: field.description?.trim() || field.name,
+          example: field.example ?? "",
+        })),
+      };
+    });
+    const status: ApiEndpointStatus = module.status === "unavailable"
+      ? "unavailable"
+      : endpoints.some((item) => item.status === "published")
+        ? "published"
+        : "draft";
+    const normalizedEndpoints = status === "unavailable"
+      ? endpoints.map((endpointItem) => ({ ...endpointItem, status: "unavailable" as const, statusReason: "This module has been disabled for this scheme." }))
+      : endpoints;
+    return { ...module, id: module.id.trim(), name: module.name.trim(), shortName: module.shortName?.trim() || module.name.trim(), description: module.description?.trim() || module.name.trim(), endpoints: normalizedEndpoints, status };
+  });
+  const saved: ApiCollectionConfig = {
+    ...current,
+    publicationStatus: input.publicationStatus ?? (modules.some((module) => module.status === "published") ? "published" : "draft"),
+    publishedAt: new Date().toISOString(),
+    modules,
+  };
+  schemeApiOverrides.set(normalizedCode, saved);
+  return cloneContract(saved);
+}
 export function getEndpoint(
   schemeCode: string,
   endpointId: string,
@@ -806,4 +877,102 @@ export function validatePublishedContracts(): string[] {
     }
   }
   return errors;
+}
+
+function cloneContract(contract: ApiCollectionConfig): ApiCollectionConfig {
+  return {
+    ...contract,
+    modules: contract.modules.map((module) => ({
+      ...module,
+      endpoints: module.endpoints.map((endpointItem) => ({
+        ...endpointItem,
+        requestFields: endpointItem.requestFields.map((field) => ({ ...field })),
+      })),
+    })),
+  };
+}
+
+function slug(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function generatedDefinitionModules(definition: SchemeApiDefinition): ApiModule[] {
+  const schemeCode = definition.schemeCode.trim().toUpperCase();
+  const fields = (definition.fields ?? []).filter((field) => field.key.trim()).map(requestFieldFromDefinition);
+  const workflows = [
+    ...(definition.workflows ?? []),
+    ...(definition.inputChannels ?? []).flatMap((channel) => channel.enabled ? (channel.workflows ?? "").split(",") : []),
+  ].map((workflow) => workflow.trim()).filter(Boolean);
+  const uniqueWorkflows = [...new Set(workflows)];
+  const moduleSeeds = uniqueWorkflows.length
+    ? uniqueWorkflows
+    : ["Application intake", "Disbursement"];
+  return moduleSeeds.map((workflow, index) => {
+    const workflowSlug = slug(workflow) || `workflow-${index + 1}`;
+    const workflowFields = fields.filter((field) => {
+      const source = (definition.fields ?? []).find((candidate) => candidate.key === field.name);
+      return !source?.flow || source.flow.toLowerCase().includes(workflow.toLowerCase()) || workflow.toLowerCase().includes(source.flow.toLowerCase());
+    });
+    const requestFields = workflowFields.length > 0 ? workflowFields : fields;
+    const endpointId = `workflow-${workflowSlug}`;
+    const endpointPath = `/v1/schemes/{schemeCode}/${workflowSlug}`;
+    const endpointItem = endpoint(schemeCode, {
+      id: endpointId,
+      name: `Submit ${workflow}`,
+      summary: `Submit a ${workflow.toLowerCase()} request for ${schemeCode}.`,
+      method: "POST",
+      path: endpointPath,
+      auth: "MLI service credential",
+      requestFields,
+      responseStatus: "202 Accepted",
+      responseExample: `{
+  "schemeCode": "${schemeCode}",
+  "workflow": "${workflow}",
+  "status": "received",
+  "receivedAt": "2026-08-26T13:10:00Z"
+}`,
+      curlExample: `curl --request POST \\
+  --url ${UAT_BASE_URL}/v1/schemes/${schemeCode}/${workflowSlug} \\
+  --header 'Authorization: Bearer <token>' \\
+  --header 'Content-Type: application/json' \\
+  --data '{}'`,
+      status: "draft",
+      statusReason: "This generated module is awaiting administrator contract review.",
+    });
+    return moduleFor(
+      schemeCode,
+      endpointId,
+      workflow,
+      workflow,
+      `Generated from the ${workflow} workflow definition and enabled input channels.`,
+      "v1.0",
+      [endpointItem],
+    );
+  });
+}
+
+function requestFieldFromDefinition(field: NonNullable<SchemeApiDefinition["fields"]>[number]): ApiRequestField {
+  const typeMap: Record<string, string> = {
+    Text: "string",
+    "Long Text": "string",
+    Alphanumeric: "string",
+    Email: "string",
+    Phone: "string",
+    Number: "number",
+    Decimal: "number",
+    Currency: "number",
+    Percentage: "number",
+    Date: "date",
+    DateTime: "date-time",
+    List: "string",
+    Boolean: "boolean",
+    File: "string",
+  };
+  return {
+    name: field.key,
+    type: typeMap[field.type] ?? "string",
+    required: field.requirement === "Mandatory",
+    description: field.description?.trim() || `${field.label} for this scheme.`,
+    example: typeMap[field.type] === "number" ? "0" : typeMap[field.type] === "boolean" ? "true" : field.type === "Date" ? "2026-08-26" : field.label,
+  };
 }

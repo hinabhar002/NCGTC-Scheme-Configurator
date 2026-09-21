@@ -4,11 +4,14 @@ import { useStore } from '@/store';
 import {
   ApiCollectionConfig,
   ApiEndpoint,
+  ApiRequestField,
   ApiModule,
   fetchApiCollectionConfig,
   fetchOpenApiDocument,
   OpenApiDocument,
+  saveApiCollectionConfig,
 } from '@/data/api-collection';
+import { Scheme } from '@/store/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,9 +32,13 @@ import {
   Layers3,
   PanelLeft,
   Play,
+  Plus,
+  RefreshCw,
   RotateCcw,
+  Save,
   Server,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 
 const methodStyles: Record<ApiEndpoint['method'], string> = {
@@ -99,6 +106,217 @@ function ModuleItem({
         <StatusBadge status={module.status} />
       </div>
     </button>
+  );
+}
+
+function apiFieldFromSchemeField(field: NonNullable<Scheme['fields']>[number]): ApiRequestField {
+  const typeMap: Record<string, string> = {
+    Text: 'string', 'Long Text': 'string', Alphanumeric: 'string', Email: 'string', Phone: 'string',
+    Number: 'number', Decimal: 'number', Currency: 'number', Percentage: 'number',
+    Date: 'date', DateTime: 'date-time', List: 'string', Boolean: 'boolean', File: 'string',
+  };
+  const type = typeMap[field.type] || 'string';
+  return {
+    name: field.key,
+    type,
+    required: field.requirement === 'Mandatory',
+    description: field.description || `${field.label} for this scheme.`,
+    example: type === 'number' ? '0' : type === 'boolean' ? 'true' : field.type === 'Date' ? '2026-08-26' : field.label,
+  };
+}
+
+function moduleStatusForEndpoints(module: ApiModule, endpoints: ApiEndpoint[]): ApiModule['status'] {
+  if (module.status === 'unavailable') return 'unavailable';
+  return endpoints.some((endpoint) => endpoint.status === 'published') ? 'published' : 'draft';
+}
+
+function ContractEditor({
+  config,
+  scheme,
+  onSaved,
+  onCancel,
+}: {
+  config: ApiCollectionConfig;
+  scheme?: Scheme;
+  onSaved: (nextConfig: ApiCollectionConfig) => void;
+  onCancel: () => void;
+}) {
+  const { toast } = useToast();
+  const [modules, setModules] = useState<ApiModule[]>(() => structuredClone(config.modules));
+  const [activeId, setActiveId] = useState(config.modules[0]?.id || '');
+  const [isSaving, setIsSaving] = useState(false);
+  const activeModule = modules.find((module) => module.id === activeId) || modules[0];
+
+  const updateModule = (id: string, patch: Partial<ApiModule>) => {
+    setModules((current) => current.map((module) => module.id === id ? { ...module, ...patch } : module));
+  };
+
+  const updateEndpoint = (moduleId: string, endpointId: string, patch: Partial<ApiEndpoint>) => {
+    setModules((current) => current.map((module) => {
+      if (module.id !== moduleId) return module;
+      const endpoints = module.endpoints.map((endpoint) => endpoint.id === endpointId ? { ...endpoint, ...patch } : endpoint);
+      return { ...module, endpoints, status: moduleStatusForEndpoints(module, endpoints) };
+    }));
+  };
+
+  const updateField = (moduleId: string, endpointId: string, fieldName: string, patch: Partial<ApiRequestField>) => {
+    setModules((current) => current.map((module) => module.id === moduleId ? {
+      ...module,
+      endpoints: module.endpoints.map((endpoint) => endpoint.id === endpointId ? {
+        ...endpoint,
+        requestFields: endpoint.requestFields.map((field) => field.name === fieldName ? { ...field, ...patch } : field),
+      } : endpoint),
+    } : module));
+  };
+
+  const applySchemeFields = (module: ApiModule, endpoint: ApiEndpoint) => {
+    const fields = (scheme?.fields || []).filter((field) => {
+      if (!field.flow) return true;
+      return module.name.toLowerCase().includes(field.flow.toLowerCase()) || field.flow.toLowerCase().includes(module.name.toLowerCase());
+    }).map(apiFieldFromSchemeField);
+    if (!fields.length) {
+      toast({ title: 'No matching scheme fields', description: 'Add fields to the scheme definition or leave the endpoint fields unchanged.', variant: 'destructive' });
+      return;
+    }
+    updateEndpoint(module.id, endpoint.id, { requestFields: fields });
+    toast({ title: 'Request fields updated', description: `${fields.length} scheme field${fields.length === 1 ? '' : 's'} applied to ${endpoint.name}.` });
+  };
+
+  const addModule = () => {
+    const id = `custom-module-${Date.now()}`;
+    const endpointId = `${id}-submit`;
+    const endpointItem: ApiEndpoint = {
+      id: endpointId,
+      name: 'Submit request',
+      summary: 'Submit a request for this scheme workflow.',
+      method: 'POST',
+      path: `/v1/schemes/{schemeCode}/${id}`,
+      auth: 'MLI service credential',
+      requestFields: [],
+      responseStatus: '202 Accepted',
+      responseExample: '{\n  "status": "received"\n}',
+      curlExample: '',
+      status: 'draft',
+      statusReason: 'This module is awaiting administrator contract review.',
+    };
+    const module: ApiModule = {
+      id,
+      name: 'New workflow module',
+      shortName: 'New workflow',
+      description: 'Describe the workflow this API module serves.',
+      version: 'v1.0',
+      status: 'draft',
+      endpoints: [endpointItem],
+    };
+    setModules((current) => [...current, module]);
+    setActiveId(id);
+  };
+
+  const addEndpoint = () => {
+    if (!activeModule) return;
+    const endpointId = `${activeModule.id}-endpoint-${activeModule.endpoints.length + 1}`;
+    const endpointItem: ApiEndpoint = {
+      id: endpointId,
+      name: 'New endpoint',
+      summary: 'Describe this endpoint.',
+      method: 'POST',
+      path: `/v1/schemes/{schemeCode}/${activeModule.id}/requests`,
+      auth: 'MLI service credential',
+      requestFields: [],
+      responseStatus: '200 OK',
+      responseExample: '{\n  "status": "received"\n}',
+      curlExample: '',
+      status: 'draft',
+    };
+    updateModule(activeModule.id, { endpoints: [...activeModule.endpoints, endpointItem], status: 'draft' });
+  };
+
+  const save = async (publish: boolean) => {
+    if (!modules.length || modules.some((module) => !module.name.trim() || !module.endpoints.length)) {
+      toast({ title: 'Complete the API modules', description: 'Every module needs a name and at least one endpoint.', variant: 'destructive' });
+      return;
+    }
+    const nextModules = modules.map((module) => {
+      if (module.status === 'unavailable') return module;
+      if (!publish) return module;
+      const endpoints = module.endpoints.map((endpoint) => ({ ...endpoint, status: 'published' as const, statusReason: undefined }));
+      return { ...module, status: 'published' as const, endpoints, statusReason: undefined };
+    });
+    setIsSaving(true);
+    try {
+      const nextConfig = await saveApiCollectionConfig(config.schemeCode, {
+        modules: nextModules,
+        publicationStatus: publish ? 'published' : 'draft',
+        definition: {
+          schemeCode: config.schemeCode,
+          workflows: scheme?.sections.find((section) => section.title === 'Operational workflows')?.items?.map((item: { title?: string }) => item.title || '').filter(Boolean),
+          fields: scheme?.fields?.map((field) => ({ key: field.key, label: field.label, type: field.type, requirement: field.requirement, description: field.description, flow: field.flow })),
+          inputChannels: scheme?.inputChannels?.map((channel) => ({ label: channel.label, type: channel.type, enabled: channel.enabled, workflows: channel.workflows })),
+        },
+      });
+      onSaved(nextConfig);
+      toast({ title: publish ? 'API contract published' : 'API contract saved as draft', description: `${config.schemeCode} now has ${nextConfig.modules.length} configured module${nextConfig.modules.length === 1 ? '' : 's'}.` });
+    } catch (error) {
+      toast({ title: 'Could not save API contract', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5 rounded-xl border border-primary/20 bg-primary/[0.025] p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="text-base font-bold text-slate-900">Customize API modules</h3>
+          <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Rename, enable or disable modules, then align endpoint fields with this scheme’s workflows and input channels. Save a draft while reviewing or publish the live contract.</p>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Button variant="outline" size="sm" onClick={onCancel}>Cancel</Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => save(false)} disabled={isSaving}><Save className="h-3.5 w-3.5" />Save draft</Button>
+          <Button size="sm" className="gap-1.5" onClick={() => save(true)} disabled={isSaving}><Globe2 className="h-3.5 w-3.5" />Publish</Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
+        {modules.map((module) => (
+          <button type="button" key={module.id} onClick={() => setActiveId(module.id)} className={`rounded-md border px-3 py-2 text-xs font-semibold ${activeModule?.id === module.id ? 'border-primary bg-primary text-white' : 'border-slate-200 bg-white text-slate-600'}`}>
+            {module.name || 'Unnamed module'}
+          </button>
+        ))}
+        <Button variant="outline" size="sm" className="gap-1.5" onClick={addModule}><Plus className="h-3.5 w-3.5" />Add module</Button>
+      </div>
+      {activeModule && (
+        <div className="space-y-4">
+          <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2">
+            <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Module name</span><Input value={activeModule.name} onChange={(event) => updateModule(activeModule.id, { name: event.target.value })} /></label>
+            <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Short name</span><Input value={activeModule.shortName} onChange={(event) => updateModule(activeModule.id, { shortName: event.target.value })} /></label>
+            <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Version</span><Input value={activeModule.version} onChange={(event) => updateModule(activeModule.id, { version: event.target.value })} /></label>
+            <label className="flex items-center gap-2 pt-6 text-sm font-medium text-slate-700"><input type="checkbox" checked={activeModule.status !== 'unavailable'} onChange={(event) => {
+              const enabled = event.target.checked;
+              updateModule(activeModule.id, { status: enabled ? 'draft' : 'unavailable', endpoints: activeModule.endpoints.map((endpoint) => ({ ...endpoint, status: enabled ? (endpoint.status === 'unavailable' ? 'draft' : endpoint.status) : 'unavailable' })) });
+            }} />Module enabled</label>
+            <label className="space-y-1.5 sm:col-span-2"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Description</span><Textarea value={activeModule.description} onChange={(event) => updateModule(activeModule.id, { description: event.target.value })} className="min-h-[72px] resize-none" /></label>
+          </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Endpoints and request fields</h4><p className="mt-1 text-xs text-slate-500">Use the scheme definition to replace a generated field list, or tune fields individually.</p></div><Button variant="outline" size="sm" className="gap-1.5" onClick={addEndpoint}><Plus className="h-3.5 w-3.5" />Add endpoint</Button></div>
+            {activeModule.endpoints.map((endpoint) => (
+              <div key={endpoint.id} className="rounded-lg border border-slate-200 bg-white p-4">
+                <div className="grid gap-3 sm:grid-cols-[1fr_0.85fr_2fr]">
+                  <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Endpoint name</span><Input value={endpoint.name} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { name: event.target.value })} /></label>
+                  <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Method</span><Select value={endpoint.method} onValueChange={(value: ApiEndpoint['method']) => updateEndpoint(activeModule.id, endpoint.id, { method: value })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="GET">GET</SelectItem><SelectItem value="POST">POST</SelectItem><SelectItem value="PATCH">PATCH</SelectItem></SelectContent></Select></label>
+                  <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Path</span><Input value={endpoint.path} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { path: event.target.value })} /></label>
+                </div>
+                <label className="mt-3 block space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Summary</span><Input value={endpoint.summary} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { summary: event.target.value })} /></label>
+                <div className="mt-4 flex items-center justify-between"><div><h5 className="text-xs font-bold text-slate-700">Request fields</h5><p className="mt-1 text-[11px] text-slate-400">{endpoint.requestFields.length} configured field{endpoint.requestFields.length === 1 ? '' : 's'}</p></div><Button variant="outline" size="sm" className="gap-1.5" onClick={() => applySchemeFields(activeModule, endpoint)} disabled={!scheme?.fields?.length}><RefreshCw className="h-3.5 w-3.5" />Use scheme fields</Button></div>
+                <div className="mt-2 space-y-2">
+                  {endpoint.requestFields.map((field) => <div key={`${endpoint.id}-${field.name}`} className="grid gap-2 rounded-md bg-slate-50 p-2 sm:grid-cols-[1.1fr_0.7fr_auto_1.5fr_0.9fr_auto] sm:items-center"><Input aria-label="Field name" value={field.name} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { name: event.target.value })} /><Input aria-label="Field type" value={field.type} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { type: event.target.value })} /><label className="flex items-center gap-1 text-[11px] text-slate-600"><input type="checkbox" checked={field.required} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { required: event.target.checked })} />Required</label><Input aria-label="Field description" value={field.description} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { description: event.target.value })} /><Input aria-label="Field example" value={field.example} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { example: event.target.value })} /><button type="button" className="inline-flex justify-center text-slate-400 hover:text-rose-600" onClick={() => updateEndpoint(activeModule.id, endpoint.id, { requestFields: endpoint.requestFields.filter((item) => item.name !== field.name) })} aria-label={`Remove ${field.name}`}><Trash2 className="h-4 w-4" /></button></div>)}
+                  <Button variant="ghost" size="sm" className="gap-1.5 text-primary" onClick={() => updateEndpoint(activeModule.id, endpoint.id, { requestFields: [...endpoint.requestFields, { name: `field${endpoint.requestFields.length + 1}`, type: 'string', required: false, description: '', example: '' }] })}><Plus className="h-3.5 w-3.5" />Add request field</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -184,6 +402,7 @@ export default function ApiCollection() {
   const [openApiDocument, setOpenApiDocument] = useState<OpenApiDocument | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isEditingContract, setIsEditingContract] = useState(false);
 
   const scheme = useMemo(() => schemes.find((item) => item.code === selectedSchemeCode), [schemes, selectedSchemeCode]);
   const selectedModule = config?.modules.find((module) => module.id === selectedModuleId) ?? config?.modules[0];
@@ -321,6 +540,14 @@ export default function ApiCollection() {
     toast({ title: 'Live OpenAPI file exported', description: `${config.schemeCode} contract downloaded from the API server.` });
   };
 
+  const handleSavedConfig = async (nextConfig: ApiCollectionConfig) => {
+    setConfig(nextConfig);
+    setOpenApiDocument(await fetchOpenApiDocument(nextConfig.schemeCode));
+    setSelectedModuleId(nextConfig.modules[0]?.id ?? '');
+    setSelectedEndpointId(nextConfig.modules[0]?.endpoints[0]?.id ?? '');
+    setIsEditingContract(false);
+  };
+
   if (!scheme && schemes.length === 0) {
     return (
       <AdminLayout>
@@ -385,11 +612,16 @@ export default function ApiCollection() {
               </Select>
                <p className="mt-1.5 text-[11px] text-slate-400">{schemes.length} schemes available · contracts generate from the selected scheme code</p>
             </div>
-            <Button variant="outline" className="h-11 gap-2 bg-white" onClick={exportOpenApi} disabled={config.publicationStatus !== 'published' || !openApiDocument}>
-              <ArrowDownToLine className="h-4 w-4" /> Export OpenAPI
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" className="h-11 gap-2 bg-white" onClick={() => setIsEditingContract(true)}><Layers3 className="h-4 w-4" /> Customize modules</Button>
+              <Button variant="outline" className="h-11 gap-2 bg-white" onClick={exportOpenApi} disabled={config.publicationStatus !== 'published' || !openApiDocument}>
+                <ArrowDownToLine className="h-4 w-4" /> Export OpenAPI
+              </Button>
+            </div>
           </div>
         </div>
+
+        {isEditingContract && <ContractEditor config={config} scheme={scheme} onSaved={handleSavedConfig} onCancel={() => setIsEditingContract(false)} />}
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm">

@@ -36,6 +36,25 @@ export interface ApiModule {
   endpoints: ApiEndpoint[];
 }
 
+export interface SchemeApiDefinition {
+  schemeCode: string;
+  workflows?: string[];
+  fields?: Array<{
+    key: string;
+    label: string;
+    type: string;
+    requirement: string;
+    description?: string;
+    flow?: string;
+  }>;
+  inputChannels?: Array<{
+    label: string;
+    type: string;
+    enabled: boolean;
+    workflows?: string;
+  }>;
+}
+
 export interface ApiCollectionConfig {
   schemeCode: string;
   baseUrl: string;
@@ -84,4 +103,23 @@ export async function fetchOpenApiDocument(
     throw new Error(`Live OpenAPI request failed: ${response.status}`);
   }
   return (await response.json()) as OpenApiDocument;
+}
+
+export async function saveApiCollectionConfig(
+  schemeCode: string,
+  config: Partial<Pick<ApiCollectionConfig, 'modules' | 'publicationStatus'>> & { definition?: SchemeApiDefinition },
+): Promise<ApiCollectionConfig> {
+  const response = await fetch(
+    `${API_BASE_PATH}/schemes/${encodeURIComponent(schemeCode)}/api-collection`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Saving API contract failed: ${response.status}`);
+  }
+  return (await response.json()) as ApiCollectionConfig;
 }
