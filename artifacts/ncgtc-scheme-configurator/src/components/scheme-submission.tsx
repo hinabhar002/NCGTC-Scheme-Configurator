@@ -40,6 +40,19 @@ function valuesForField(scheme: Scheme, field: SchemeFieldDefinition) {
   return scheme.masters?.find((master) => master.key === field.masterKey)?.values.filter((value) => value.active) || [];
 }
 
+function fieldsForModule(scheme: Scheme, moduleId?: string) {
+  const fields = scheme.fields || [];
+  if (!moduleId || !fields.length) return fields;
+  const moduleTerms = moduleId.includes('disbursement')
+    ? ['disbursement', 'repayment', 'reconciliation']
+    : ['new cg', 'application', 'guarantee', 'intake'];
+  const matchingFields = fields.filter((field) => {
+    const flow = field.flow.trim().toLowerCase();
+    return moduleTerms.some((term) => flow.includes(term));
+  });
+  return matchingFields.length ? matchingFields : fields;
+}
+
 function FieldEditor({
   scheme,
   field,
@@ -242,9 +255,10 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
   );
 }
 
-export function SchemeSubmissionPanel({ scheme }: { scheme: Scheme }) {
-  const [openType, setOpenType] = useState<SchemeInputChannelType | null>(null);
-  const channels = (scheme.inputChannels || []).filter((channel) => channel.enabled);
+export function SchemeSubmissionPanel({ scheme, moduleId, autoOpen = false }: { scheme: Scheme; moduleId?: string; autoOpen?: boolean }) {
+  const scopedScheme = moduleId ? { ...scheme, fields: fieldsForModule(scheme, moduleId) } : scheme;
+  const channels = (scopedScheme.inputChannels || []).filter((channel) => channel.enabled);
+  const [openType, setOpenType] = useState<SchemeInputChannelType | null>(() => autoOpen ? channels.find((channel) => channel.type === 'form')?.type ?? channels[0]?.type ?? null : null);
   const activeChannel = openType ? channels.find((channel) => channel.type === openType) : undefined;
 
   return (
@@ -258,7 +272,8 @@ export function SchemeSubmissionPanel({ scheme }: { scheme: Scheme }) {
                 <p className="text-sm font-semibold text-foreground">{channel.label}</p>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">{channel.notes}</p>
                 {channel.workflows && <p className="mt-2 text-[11px] font-medium text-primary">Workflows: {channel.workflows}</p>}
-                {channel.type === 'bulkExcel' && <p className="mt-1 text-[11px] text-muted-foreground">{channel.templateFileName || 'Excel template'} · {channel.sheetName || 'Sheet1'} · up to {channel.maxRows || 5000} rows</p>}
+                 {channel.type === 'bulkExcel' && <p className="mt-1 text-[11px] text-muted-foreground">{channel.templateFileName || 'Excel template'} · {channel.sheetName || 'Sheet1'} · up to {channel.maxRows || 5000} rows</p>}
+                 {moduleId && <p className="mt-1 text-[11px] font-medium text-primary">Module-specific fields and validation</p>}
               </div>
             </div>
             <Button type="button" size="sm" variant="outline" className="mt-3 w-full gap-2" onClick={() => setOpenType(channel.type)}>{channel.type === 'form' ? <ClipboardPenLine className="h-3.5 w-3.5" /> : <Upload className="h-3.5 w-3.5" />}{channel.type === 'form' ? 'Open entry form' : 'Upload Excel file'}</Button>
@@ -266,7 +281,7 @@ export function SchemeSubmissionPanel({ scheme }: { scheme: Scheme }) {
         ))}
         {!channels.length && <p className="text-sm text-muted-foreground">Submission options are being configured.</p>}
       </div>
-      {activeChannel && <SubmissionDialog scheme={scheme} channel={activeChannel} open={Boolean(openType)} onOpenChange={(open) => setOpenType(open ? activeChannel.type : null)} />}
+      {activeChannel && <SubmissionDialog scheme={scopedScheme} channel={activeChannel} open={Boolean(openType)} onOpenChange={(open) => setOpenType(open ? activeChannel.type : null)} />}
     </>
   );
 }
