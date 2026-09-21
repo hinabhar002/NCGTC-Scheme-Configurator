@@ -30,7 +30,7 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
 import { getReportsForScheme } from '@/data/report-catalog';
-import { demoSchemeOperations, ncgtcReference, ncgtcReferencePrograms } from '@/data/ncgtc-report-reference';
+import { demoSchemeOperations, ncgtcReference } from '@/data/ncgtc-report-reference';
 import {
   createServerReportSchedule,
   deleteServerReportSchedule,
@@ -789,11 +789,6 @@ function ReportsModule() {
     !highest || current.totalMovement > highest.totalMovement ? current : highest
   ), null);
   const highestSchemeShare = totalExposure && highestScheme ? Math.round((highestScheme.disbursement / totalExposure) * 100) : 0;
-  const referenceChartData = ncgtcReferencePrograms.map((program) => ({
-    name: program.code,
-    amountCrore: program.amountCrore,
-    guarantees: program.guarantees,
-  }));
   const demoTotals = demoSchemeOperations.reduce((totals, item) => ({
     disbursementCrore: totals.disbursementCrore + item.disbursementCrore,
     claimsCrore: totals.claimsCrore + item.claimsCrore,
@@ -835,53 +830,6 @@ function ReportsModule() {
       </div>
       {activeTab === 'schedules' ? <ReportSchedulesModule /> : (
         <>
-          <div className="mb-6 grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
-            <Card className="overflow-hidden border-0 bg-gradient-to-br from-slate-950 via-primary to-cyan-800 text-white shadow-lg">
-              <CardContent className="relative p-6">
-                <div className="absolute -right-10 -top-16 h-48 w-48 rounded-full bg-cyan-300/20 blur-3xl" />
-                <div className="relative">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-100">Reference position</p>
-                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(ncgtcReference.committedCorpusCrore * 10000000)}</h2>
-                      <p className="mt-2 max-w-xl text-sm leading-6 text-slate-200">Combined committed corpus across NCGTC’s 20 credit-guarantee trusts as of {ncgtcReference.corpusAsOf}. This is corpus, not guarantees issued.</p>
-                    </div>
-                    <div className="hidden rounded-2xl border border-white/20 bg-white/10 px-3 py-2 text-right sm:block"><p className="text-2xl font-bold">{ncgtcReference.trustCount}</p><p className="text-[10px] uppercase tracking-[0.12em] text-cyan-100">trusts</p></div>
-                  </div>
-                  <div className="mt-7 grid grid-cols-2 gap-3 border-t border-white/15 pt-4 sm:grid-cols-3">
-                    <div><p className="text-xs text-cyan-100">ECLGS 1–5 guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
-                    <div><p className="text-xs text-cyan-100">ECLGS amount</p><p className="mt-1 text-lg font-bold">₹{ncgtcReference.eclgsCombinedAmountCrore.toLocaleString('en-IN')} Cr</p></div>
-                    <div><p className="text-xs text-cyan-100">Education guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="border-slate-200 bg-white shadow-sm">
-              <CardHeader><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-base">Verified programme counts</CardTitle><p className="mt-1 text-xs text-slate-500">Dates and definitions are kept separate.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-700">Reference</span></div></CardHeader>
-              <CardContent className="space-y-3 pt-0">
-                {ncgtcReferencePrograms.map((program) => (
-                  <div key={program.code} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{program.label}</p><p className="mt-0.5 text-[11px] text-slate-500">{program.note} · {program.asOf}</p></div><p className="text-right text-sm font-bold text-primary">{program.guarantees.toLocaleString('en-IN')}<span className="block text-[10px] font-normal text-slate-400">guarantees</span></p></div>
-                    <p className="mt-2 text-xs text-slate-600">₹{program.amountCrore.toLocaleString('en-IN')} crore</p>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          </div>
-          <Card className="mb-6 border-slate-200 shadow-sm">
-            <CardHeader><CardTitle className="text-base">Reference guarantee amounts</CardTitle><p className="text-xs text-slate-500">Government/DFS figures supplied in the attached reference. Amounts are shown in ₹ crore and are not combined with corpus.</p></CardHeader>
-            <CardContent className="h-[310px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={referenceChartData} margin={{ top: 8, right: 18, left: 8, bottom: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Math.round(Number(value) / 1000)}k`} />
-                  <Tooltip formatter={(value) => [`₹${Number(value).toLocaleString('en-IN')} Cr`, 'Guaranteed amount']} />
-                  <Bar dataKey="amountCrore" name="Guaranteed amount" fill="#155E93" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
           <div className="mb-6 grid gap-5 xl:grid-cols-[1.35fr_0.65fr]">
             <Card className="overflow-hidden border-0 bg-gradient-to-br from-primary via-sky-800 to-slate-950 text-white shadow-lg">
               <CardContent className="relative p-6">
@@ -890,26 +838,26 @@ function ReportsModule() {
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-100">NCGTC portfolio movement</p>
-                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(totalMovement)}</h2>
-                      <p className="mt-2 max-w-lg text-sm leading-6 text-sky-100">Combined disbursements, claims and recovery/refund activity recorded across the configured schemes.</p>
+                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(ncgtcReference.committedCorpusCrore * 10000000)}</h2>
+                      <p className="mt-2 max-w-lg text-sm leading-6 text-sky-100">Committed corpus across the whole NCGTC portal and all {ncgtcReference.trustCount} credit-guarantee trusts as of {ncgtcReference.corpusAsOf}. This is corpus, not guarantees issued.</p>
                     </div>
                     <div className="hidden rounded-2xl border border-white/20 bg-white/10 p-3 sm:block"><BadgeIndianRupee className="h-7 w-7" /></div>
                   </div>
                   <div className="mt-7 grid grid-cols-3 gap-3 border-t border-white/15 pt-4">
-                    <div><p className="text-xs text-sky-100">Disbursed</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalExposure)}</p></div>
-                    <div><p className="text-xs text-sky-100">Claims</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalClaims)}</p></div>
-                    <div><p className="text-xs text-sky-100">Recovery</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalRecovery)}</p></div>
+                    <div><p className="text-xs text-sky-100">Trusts / schemes</p><p className="mt-1 text-lg font-bold">{ncgtcReference.trustCount}</p></div>
+                    <div><p className="text-xs text-sky-100">ECLGS guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
+                    <div><p className="text-xs text-sky-100">Education guarantees</p><p className="mt-1 text-lg font-bold">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
                   </div>
                 </div>
               </CardContent>
             </Card>
             <Card className="border-slate-200 bg-white shadow-sm">
-              <CardHeader><CardTitle className="text-base">Network data snapshot</CardTitle><p className="text-xs text-slate-500">Live totals from the current workspace</p></CardHeader>
+              <CardHeader><CardTitle className="text-base">Whole NCGTC reference snapshot</CardTitle><p className="text-xs text-slate-500">Verified reference totals across all NCGTC trusts</p></CardHeader>
               <CardContent className="grid grid-cols-2 gap-3 pt-0">
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Schemes</p><p className="mt-1 text-xl font-bold text-slate-950">{schemes.length}</p></div>
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Borrowers</p><p className="mt-1 text-xl font-bold text-slate-950">{totalBorrowers.toLocaleString('en-IN')}</p></div>
-                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Submissions</p><p className="mt-1 text-xl font-bold text-slate-950">{submissions.length}</p></div>
-                <div className="rounded-xl bg-rose-50 p-3"><p className="text-xs text-rose-600">NPA exposure</p><p className="mt-1 text-xl font-bold text-rose-700">{formatCompactAmount(totalNpaOutstanding)}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Trusts / schemes</p><p className="mt-1 text-xl font-bold text-slate-950">{ncgtcReference.trustCount}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">ECLGS guarantees</p><p className="mt-1 text-xl font-bold text-slate-950">{ncgtcReference.eclgsCombinedGuarantees.toLocaleString('en-IN')}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Committed corpus</p><p className="mt-1 text-xl font-bold text-slate-950">₹{ncgtcReference.committedCorpusCrore.toLocaleString('en-IN')} Cr</p></div>
+                <div className="rounded-xl bg-emerald-50 p-3"><p className="text-xs text-emerald-600">Education guarantees</p><p className="mt-1 text-xl font-bold text-emerald-700">{ncgtcReference.educationGuarantees.toLocaleString('en-IN')}</p></div>
               </CardContent>
             </Card>
           </div>
