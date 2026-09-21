@@ -30,6 +30,14 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
 import { getReportsForScheme } from '@/data/report-catalog';
+import {
+  createServerReportSchedule,
+  deleteServerReportSchedule,
+  fetchServerReportSchedules,
+  runServerReportSchedule,
+  updateServerReportSchedule,
+  type ReportSchedulePayload,
+} from '@/data/report-schedules-api';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
@@ -445,12 +453,18 @@ function parseRecipientEmails(value: string) {
 function ReportSchedulesModule() {
   const {
     schemes,
+    disbursements,
+    npaRecords,
+    claims,
+    recoveries,
+    submissions,
     reportSchedules,
     addReportSchedule,
     updateReportSchedule,
     deleteReportSchedule,
   } = useStore();
   const defaultSchemeCode = schemes[0]?.code ?? '';
+  const [serverSchedules, setServerSchedules] = useState<ReportSchedule[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState({
@@ -466,6 +480,11 @@ function ReportSchedulesModule() {
 
   const reportOptions = useMemo(() => getReportsForScheme(form.schemeCode), [form.schemeCode]);
   const selectedReport = reportOptions.find((report) => report.key === form.reportKey) ?? reportOptions[0];
+  const allSchedules = useMemo(
+    () => [...serverSchedules, ...reportSchedules.map((schedule) => ({ ...schedule, source: 'browser' as const }))],
+    [reportSchedules, serverSchedules],
+  );
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
 
   useEffect(() => {
     if (!reportOptions.some((report) => report.key === form.reportKey)) {
@@ -473,12 +492,26 @@ function ReportSchedulesModule() {
     }
   }, [form.reportKey, reportOptions]);
 
+  useEffect(() => {
+    let mounted = true;
+    fetchServerReportSchedules()
+      .then((schedules) => {
+        if (mounted) setServerSchedules(schedules);
+      })
+      .catch(() => {
+        if (mounted) setNotice('Server schedules are unavailable. Existing browser schedules remain available below.');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const updateForm = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
     setError('');
   };
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const emails = parseRecipientEmails(form.emails);
     const invalidEmail = emails.find((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
@@ -508,18 +541,46 @@ function ReportSchedulesModule() {
       reportKey: selectedReport.key,
       reportName: selectedReport.name,
       status: 'active',
+      timezone,
       nextRunAt: nextScheduleRun(form.frequency, form.time, form.dayOfWeek, form.dayOfMonth),
       createdAt: now,
       updatedAt: now,
     };
-    addReportSchedule(schedule);
+    const payload: ReportSchedulePayload = {
+      ...schedule,
+      reportSnapshot: {
+        schemeName: schemes.find((scheme) => scheme.code === form.schemeCode)?.name,
+        generatedAt: now,
+        disbursements: disbursements.filter((item) => item.schemeCode === form.schemeCode) as unknown as Array<Record<string, unknown>>,
+        npaRecords: npaRecords.filter((item) => item.schemeCode === form.schemeCode) as unknown as Array<Record<string, unknown>>,
+        claims: claims.filter((item) => item.schemeCode === form.schemeCode) as unknown as Array<Record<string, unknown>>,
+        recoveries: recoveries.filter((item) => item.schemeCode === form.schemeCode) as unknown as Array<Record<string, unknown>>,
+        submissions: submissions.filter((item) => item.schemeCode === form.schemeCode) as unknown as Array<Record<string, unknown>>,
+      },
+    };
+    try {
+      const saved = await createServerReportSchedule(payload);
+      setServerSchedules((current) => [saved, ...current]);
+      setNotice(`“${saved.name}” was saved on the server and will run in ${timezone}.`);
+    } catch (saveError) {
+      addReportSchedule({ ...schedule, source: 'browser' });
+      setNotice(`“${schedule.name}” was kept in this browser because server saving failed. It will not run while this app is closed.`);
+    }
     setForm((current) => ({ ...current, name: '', emails: '' }));
-    setNotice(`“${schedule.name}” was added to the report schedule.`);
     setError('');
   }
 
-  function toggleSchedule(schedule: ReportSchedule) {
+  async function toggleSchedule(schedule: ReportSchedule) {
     const nextStatus = schedule.status === 'active' ? 'paused' : 'active';
+    if (schedule.source === 'server') {
+      try {
+        const updated = await updateServerReportSchedule(schedule.id, nextStatus);
+        setServerSchedules((current) => current.map((item) => item.id === updated.id ? updated : item));
+      } catch {
+        setError('The server could not update this schedule. Try again.');
+      }
+      return;
+    }
     updateReportSchedule(schedule.id, {
       ...schedule,
       status: nextStatus,
@@ -528,6 +589,30 @@ function ReportSchedulesModule() {
         ? nextScheduleRun(schedule.frequency, schedule.time, String(schedule.dayOfWeek ?? 1), String(schedule.dayOfMonth ?? 1))
         : schedule.nextRunAt,
     });
+  }
+
+  async function removeSchedule(schedule: ReportSchedule) {
+    if (schedule.source === 'server') {
+      try {
+        await deleteServerReportSchedule(schedule.id);
+        setServerSchedules((current) => current.filter((item) => item.id !== schedule.id));
+      } catch {
+        setError('The server could not delete this schedule. Try again.');
+      }
+      return;
+    }
+    deleteReportSchedule(schedule.id);
+  }
+
+  async function runNow(schedule: ReportSchedule) {
+    if (schedule.source !== 'server') return;
+    try {
+      const refreshed = await runServerReportSchedule(schedule.id);
+      setServerSchedules(refreshed);
+      setNotice(`“${schedule.name}” was processed. Delivery results are shown below.`);
+    } catch {
+      setError('The server could not run this schedule. Try again.');
+    }
   }
 
   return (
@@ -539,9 +624,14 @@ function ReportSchedulesModule() {
         </div>
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500">
           <CalendarClock className="h-4 w-4 text-primary" />
-          <span><strong className="text-slate-700">{reportSchedules.filter((schedule) => schedule.status === 'active').length}</strong> active schedules</span>
+          <span><strong className="text-slate-700">{allSchedules.filter((schedule) => schedule.status === 'active').length}</strong> active schedules</span>
         </div>
       </div>
+      {reportSchedules.length > 0 && (
+        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Browser-only schedules are kept separately and were not silently migrated. They run only while this browser is open; newly created schedules are saved on the server when available.
+        </div>
+      )}
       <ActionNotice message={notice} onClose={() => setNotice('')} />
       {error && <div className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
 
@@ -611,18 +701,19 @@ function ReportSchedulesModule() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500">
-                  <tr><th className="px-5 py-3">Schedule</th><th className="px-5 py-3">Recipients</th><th className="px-5 py-3">Scheme / report</th><th className="px-5 py-3">Cadence</th><th className="px-5 py-3">Next run</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Actions</th></tr>
+                  <tr><th className="px-5 py-3">Schedule</th><th className="px-5 py-3">Recipients</th><th className="px-5 py-3">Scheme / report</th><th className="px-5 py-3">Cadence</th><th className="px-5 py-3">Next run</th><th className="px-5 py-3">Delivery</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Actions</th></tr>
                 </thead>
                 <tbody className="text-slate-700">
-                  {reportSchedules.map((schedule) => (
+                  {allSchedules.map((schedule) => (
                     <tr key={schedule.id} className="border-t border-slate-100 align-top">
-                      <td className="px-5 py-4"><p className="font-semibold text-slate-900">{schedule.name}</p><p className="mt-1 text-xs text-slate-400">Added {formatScheduleDate(schedule.createdAt)}</p></td>
+                      <td className="px-5 py-4"><p className="font-semibold text-slate-900">{schedule.name}</p><p className="mt-1 text-xs text-slate-400">Added {formatScheduleDate(schedule.createdAt)}</p><p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{schedule.source === 'server' ? 'Server schedule' : 'Browser only'}</p></td>
                       <td className="max-w-[220px] px-5 py-4 text-xs leading-5">{schedule.recipientEmails.join(', ')}</td>
                       <td className="px-5 py-4"><p className="font-semibold">{schedule.schemeCode}</p><p className="mt-1 text-xs text-slate-500">{schedule.reportName}</p></td>
                       <td className="px-5 py-4"><p className="font-medium">{frequencyLabels[schedule.frequency]}</p><p className="mt-1 text-xs text-slate-500">{schedule.frequency === 'weekly' ? weekdayLabels[schedule.dayOfWeek ?? 1] : schedule.frequency === 'monthly' ? `Day ${schedule.dayOfMonth}` : 'Every day'} at {schedule.time}</p></td>
-                      <td className="whitespace-nowrap px-5 py-4 text-xs">{schedule.status === 'active' ? formatScheduleDate(schedule.nextRunAt) : 'Paused'}</td>
+                      <td className="whitespace-nowrap px-5 py-4 text-xs">{schedule.status === 'active' ? <>{formatScheduleDate(schedule.nextRunAt)}<span className="mt-1 block text-[11px] text-slate-400">{schedule.timezone}</span></> : 'Paused'}</td>
+                      <td className="px-5 py-4 text-xs">{schedule.source === 'browser' ? <span className="text-slate-400">Not queued</span> : schedule.lastRunStatus ? <><StatusPill tone={schedule.lastRunStatus === 'sent' ? 'success' : 'danger'}>{schedule.lastRunStatus}</StatusPill>{schedule.lastRunAt && <span className="mt-1 block text-[11px] text-slate-400">{formatScheduleDate(schedule.lastRunAt)}</span>}{schedule.lastError && <span className="mt-1 block max-w-[220px] text-[11px] text-rose-600">{schedule.lastError}</span>}</> : <span className="text-slate-400">Not run yet</span>}</td>
                       <td className="px-5 py-4"><StatusPill tone={schedule.status === 'active' ? 'success' : 'neutral'}>{schedule.status}</StatusPill></td>
-                      <td className="px-5 py-4"><div className="flex justify-end gap-2"><Button variant="outline" size="sm" className="gap-1.5" onClick={() => toggleSchedule(schedule)}>{schedule.status === 'active' ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{schedule.status === 'active' ? 'Pause' : 'Resume'}</Button><Button variant="ghost" size="icon" className="text-slate-400 hover:text-rose-600" onClick={() => deleteReportSchedule(schedule.id)} aria-label={`Delete ${schedule.name}`}><Trash2 className="h-4 w-4" /></Button></div></td>
+                      <td className="px-5 py-4"><div className="flex justify-end gap-2">{schedule.source === 'server' && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => runNow(schedule)}><Play className="h-3.5 w-3.5" />Run now</Button>}<Button variant="outline" size="sm" className="gap-1.5" onClick={() => toggleSchedule(schedule)}>{schedule.status === 'active' ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{schedule.status === 'active' ? 'Pause' : 'Resume'}</Button><Button variant="ghost" size="icon" className="text-slate-400 hover:text-rose-600" onClick={() => removeSchedule(schedule)} aria-label={`Delete ${schedule.name}`}><Trash2 className="h-4 w-4" /></Button></div></td>
                     </tr>
                   ))}
                 </tbody>

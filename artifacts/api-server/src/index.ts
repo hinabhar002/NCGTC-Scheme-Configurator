@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { processDueSchedules } from "./routes/report-schedules";
 
 const rawPort = process.env["PORT"];
 
@@ -23,3 +24,16 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 });
+
+const workerInterval = setInterval(() => {
+  processDueSchedules().catch((error) => {
+    logger.error({ err: error }, "Scheduled report worker failed");
+  });
+}, 60_000);
+
+processDueSchedules().catch((error) => {
+  logger.error({ err: error }, "Initial scheduled report worker run failed");
+});
+
+process.on("SIGTERM", () => clearInterval(workerInterval));
+process.on("SIGINT", () => clearInterval(workerInterval));
