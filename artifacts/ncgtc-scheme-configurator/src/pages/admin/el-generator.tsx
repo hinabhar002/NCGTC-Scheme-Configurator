@@ -2,7 +2,7 @@ import { FormEvent, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { ELCodeMasterCatalog, ELCodeMasterKey, ELCodeValue, Scheme, SchemeSection } from '@/store/schema';
+import { createDefaultSchemeInputChannels, ELCodeMasterCatalog, ELCodeMasterKey, ELCodeValue, Scheme, SchemeFieldDefinition, SchemeSection } from '@/store/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -24,13 +24,18 @@ import {
   Save,
   Settings2,
   ShieldCheck,
+  Pencil,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 
 type FlowKey = 'newCg' | 'continuity' | 'update' | 'firstClaim' | 'recovery' | 'finalClaim';
 type Requirement = 'Mandatory' | 'Optional' | 'Conditional';
-type FieldType = 'Text' | 'Alphanumeric' | 'List' | 'Date' | 'Number' | 'Decimal';
+type FieldType = 'Text' | 'Long Text' | 'Alphanumeric' | 'Email' | 'Phone' | 'Number' | 'Decimal' | 'Currency' | 'Percentage' | 'Date' | 'DateTime' | 'List' | 'Boolean' | 'File';
+type ConditionOperator = 'equals' | 'notEquals' | 'notEmpty' | 'empty' | 'greaterThan' | 'lessThan' | 'contains';
 
 interface ELField {
+  id: string;
   tag: string;
   label: string;
   description: string;
@@ -38,6 +43,14 @@ interface ELField {
   requirement: Requirement;
   validation: string;
   category: string;
+  catalogKey?: ELCodeMasterKey;
+  conditionField?: string;
+  conditionOperator?: ConditionOperator;
+  conditionValue?: string;
+  min?: string;
+  max?: string;
+  pattern?: string;
+  errorMessage?: string;
 }
 
 interface ELFlow {
@@ -52,7 +65,7 @@ interface ELFlow {
 }
 
 const f = (tag: string, label: string, description: string, type: FieldType, requirement: Requirement, validation: string, category: string): ELField => ({
-  tag, label, description, type, requirement, validation, category,
+  id: tag, tag, label, description, type, requirement, validation, category,
 });
 
 const fieldCatalogByTag: Partial<Record<string, ELCodeMasterKey>> = {
