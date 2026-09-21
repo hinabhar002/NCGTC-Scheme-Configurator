@@ -432,19 +432,21 @@ export default function ELGenerator() {
   const { schemes, addScheme, codeMasters, codeMasterStatus } = useStore();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const [generatorMode, setGeneratorMode] = useState<GeneratorMode>('chooser');
+  const [copySourceCode, setCopySourceCode] = useState('');
   const [form, setForm] = useState(defaultForm);
   const [activeFlow, setActiveFlow] = useState<FlowKey>('newCg');
   const [activeStep, setActiveStep] = useState<'identity' | 'fields' | 'preview'>('identity');
   const [search, setSearch] = useState('');
-  const [editableFlows, setEditableFlows] = useState<ELFlow[]>(() => flows.map((flow) => ({ ...flow, fields: flow.fields.map((field) => ({ ...field })) })));
+  const [editableFlows, setEditableFlows] = useState<ELFlow[]>(cloneBaselineFlows);
   const [editingField, setEditingField] = useState<ELField | null>(null);
   const [isFieldDialogOpen, setIsFieldDialogOpen] = useState(false);
-  const [enabledFields, setEnabledFields] = useState<Record<FlowKey, string[]>>(() =>
-    Object.fromEntries(flows.map((flow) => [flow.key, flow.fields.map((field) => field.tag)])) as Record<FlowKey, string[]>
-  );
+  const [enabledFields, setEnabledFields] = useState<Record<FlowKey, string[]>>(baselineEnabledFields);
   const [fieldValues, setFieldValues] = useState<Record<FlowKey, Record<string, string>>>(() =>
     Object.fromEntries(flows.map((flow) => [flow.key, {}])) as Record<FlowKey, Record<string, string>>
   );
+  const [copiedMasters, setCopiedMasters] = useState<Scheme['masters']>([]);
+  const [copiedMlis, setCopiedMlis] = useState<Scheme['mlis']>([]);
 
   const currentFlow = editableFlows.find((flow) => flow.key === activeFlow) || editableFlows[0];
   const selectedTags = enabledFields[activeFlow] || [];
@@ -454,6 +456,49 @@ export default function ELGenerator() {
   const currentValidationErrors = validateFlow(selectedFields, currentValues, codeMasters);
   const totalFields = Object.values(enabledFields).reduce((total, fields) => total + fields.length, 0);
   const existingCodes = useMemo(() => new Set(schemes.map((scheme) => scheme.code.toLowerCase())), [schemes]);
+  const copySource = schemes.find((scheme) => scheme.code === copySourceCode);
+
+  function resetToBaseline(nextMode: Exclude<GeneratorMode, 'chooser'> = 'new') {
+    setGeneratorMode(nextMode);
+    setForm({ ...defaultForm });
+    setEditableFlows(cloneBaselineFlows());
+    setEnabledFields(baselineEnabledFields());
+    setFieldValues(Object.fromEntries(flows.map((flow) => [flow.key, {}])) as Record<FlowKey, Record<string, string>>);
+    setCopiedMasters([]);
+    setCopiedMlis([]);
+    setActiveFlow('newCg');
+    setActiveStep('identity');
+    setSearch('');
+    setCopySourceCode('');
+  }
+
+  function startCopy(source: Scheme) {
+    const copiedFlows = flows.map((flow) => ({ ...flow, fields: fieldsForCopiedFlow(source, flow) }));
+    let copiedCode = `${source.code}COPY`;
+    let copyNumber = 2;
+    while (existingCodes.has(copiedCode.toLowerCase())) {
+      copiedCode = `${source.code}COPY${copyNumber}`;
+      copyNumber += 1;
+    }
+    setGeneratorMode('copy');
+    setCopySourceCode(source.code);
+    setForm({
+      code: copiedCode,
+      name: `${source.name} - Copy`,
+      shortDescription: source.shortDescription,
+      objective: source.objective,
+      effectiveFrom: source.effectiveFrom,
+      productGroup: source.productGroup,
+    });
+    setEditableFlows(copiedFlows);
+    setEnabledFields(Object.fromEntries(copiedFlows.map((flow) => [flow.key, flow.fields.map((field) => field.tag)])) as Record<FlowKey, string[]>);
+    setFieldValues(Object.fromEntries(flows.map((flow) => [flow.key, {}])) as Record<FlowKey, Record<string, string>>);
+    setCopiedMasters(source.masters ? structuredClone(source.masters) : []);
+    setCopiedMlis(source.mlis ? structuredClone(source.mlis) : []);
+    setActiveFlow('newCg');
+    setActiveStep('identity');
+    setSearch('');
+  }
 
   function toggleField(tag: string) {
     setEnabledFields((previous) => ({
@@ -567,7 +612,7 @@ export default function ELGenerator() {
       lastUpdated: new Date().toISOString(),
       sections: generatedSections,
       documents: editableFlows.map((flow) => ({ id: `doc-${flow.key}`, title: `${flow.label} XML template`, documentType: 'XML Layout', fileName: `${code}-${flow.key}.xml`, fileUrl: '' })),
-      mlis: [],
+       mlis: copiedMlis,
       fields: editableFlows.flatMap((flow) => flow.fields.map((field): SchemeFieldDefinition => ({
         id: `${flow.key}-${field.id}`,
         key: field.tag,
@@ -588,11 +633,11 @@ export default function ELGenerator() {
           errorMessage: field.errorMessage,
         },
       }))),
-      masters: [],
+       masters: copiedMasters,
       inputChannels: createDefaultSchemeInputChannels(),
     };
     addScheme(newScheme);
-    toast({ title: 'EL scheme generated', description: `${code} was created as a draft with six transaction layouts.` });
+     toast({ title: 'NCGTC scheme generated', description: `${code} was created as a draft with six transaction layouts.` });
     setLocation(`/admin/schemes/${code}/edit`);
   }
 
@@ -614,6 +659,71 @@ export default function ELGenerator() {
     toast({ title: 'XML copied', description: 'The selected transaction layout is on your clipboard.' });
   }
 
+  if (generatorMode === 'chooser') {
+    return (
+      <AdminLayout>
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-3">
+            <Button variant="ghost" size="icon" onClick={() => setLocation('/admin')} className="mt-1 text-muted-foreground"><ArrowLeft className="h-5 w-5" /></Button>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheme builder / NCGTC official baseline</p>
+                <Badge variant="outline" className="gap-1 text-[10px]"><ShieldCheck className="h-3 w-3" />Source mapped</Badge>
+              </div>
+              <h1 className="mt-2 flex items-center gap-3 text-3xl font-bold tracking-tight text-slate-950"><GraduationCap className="hidden h-8 w-8 text-primary sm:block" />NCGTC Scheme Generator</h1>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">Create a new NCGTC scheme from the official Education Loan baseline, or copy an existing scheme and refine its identity, fields, code masters and transaction layouts.</p>
+            </div>
+          </div>
+          <a href="https://surge.ncgtc.in/educationdownloadtemplates.html#nbb" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"><Info className="h-4 w-4" />Open official source page</a>
+        </div>
+
+        <div className={`mb-6 flex flex-col gap-2 rounded-xl border p-4 text-sm sm:flex-row sm:items-center sm:justify-between ${codeMasterStatus === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+          <div><p className="font-semibold">Official SURGE code master {codeMasterStatus === 'loading' ? 'loading' : codeMasterStatus === 'ready' ? 'loaded' : 'unavailable'}</p><p className="mt-1 text-xs opacity-80">Version date: {codeMasters.versionDate} · {codeMasters.sourceFile}</p></div>
+          <a href={codeMasters.sourceUrl} target="_blank" rel="noreferrer" className="text-xs font-semibold underline">View workbook source</a>
+        </div>
+
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="border-b bg-slate-50/70">
+            <CardTitle className="flex items-center gap-2 text-base"><LayoutTemplate className="h-4 w-4 text-primary" />Start a scheme</CardTitle>
+            <p className="text-sm leading-6 text-slate-500">Choose how to begin. Both options open the same NCGTC generator with editable identity, transaction fields, XML preview and validation.</p>
+          </CardHeader>
+          <CardContent className="space-y-6 p-5">
+            <div className="grid gap-4 md:grid-cols-2">
+              <button type="button" onClick={() => resetToBaseline('new')} className="group rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.03]">
+                <div className="flex items-start justify-between gap-4"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary"><Plus className="h-5 w-5" /></span><span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">Recommended for a new product</span></div>
+                <h2 className="mt-5 text-lg font-bold text-slate-900">Create new scheme</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">Start with the official NCGTC Education Loan transaction layouts and define a new scheme code, name, objective and field contract.</p>
+                <span className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-primary group-hover:underline">Start from official baseline <Check className="h-4 w-4" /></span>
+              </button>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <div className="flex items-start justify-between gap-4"><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-50 text-amber-700"><Clipboard className="h-5 w-5" /></span><span className="text-xs font-semibold uppercase tracking-[0.1em] text-slate-400">Preserves configured work</span></div>
+                <h2 className="mt-5 text-lg font-bold text-slate-900">Copy existing scheme</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">Bring an existing scheme’s identity, fields, master data and participating MLIs into the generator, then change the copy before saving it as a new draft.</p>
+                {schemes.length > 0 ? (
+                  <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                    <select value={copySourceCode} onChange={(event) => setCopySourceCode(event.target.value)} className="h-10 min-w-0 flex-1 rounded-md border border-input bg-white px-3 text-sm">
+                      <option value="">Select a scheme to copy</option>
+                      {schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</option>)}
+                    </select>
+                    <Button type="button" onClick={() => copySource && startCopy(copySource)} disabled={!copySource} className="gap-2"><Clipboard className="h-4 w-4" />Copy scheme</Button>
+                  </div>
+                ) : (
+                  <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">No existing schemes are available yet. Create the first scheme from the official baseline.</p>
+                )}
+              </div>
+            </div>
+            <div className="grid gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-4 text-xs leading-5 text-blue-900 sm:grid-cols-3">
+              <div><strong className="block text-blue-950">Official layouts</strong>New CG, continuity, update, first claim, recovery and final claim.</div>
+              <div><strong className="block text-blue-950">Safe copying</strong>The source scheme is not changed. A new code is required before saving.</div>
+              <div><strong className="block text-blue-950">Review before publish</strong>Every generated scheme opens as a draft for admin review.</div>
+            </div>
+          </CardContent>
+        </Card>
+      </AdminLayout>
+    );
+  }
+
   return (
     <AdminLayout>
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -621,15 +731,17 @@ export default function ELGenerator() {
           <Button variant="ghost" size="icon" onClick={() => setLocation('/admin')} className="mt-1 text-muted-foreground"><ArrowLeft className="h-5 w-5" /></Button>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheme builder / official EL baseline</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Scheme builder / NCGTC official baseline</p>
               <Badge variant="outline" className="gap-1 text-[10px]"><ShieldCheck className="h-3 w-3" />Source mapped</Badge>
             </div>
-            <h1 className="mt-2 flex items-center gap-3 text-3xl font-bold tracking-tight text-slate-950"><GraduationCap className="hidden h-8 w-8 text-primary sm:block" />EL scheme generator</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">Create the official Education Loan guarantee structure, or clone it into a new scheme with a different name, code and enabled field contract.</p>
+            <h1 className="mt-2 flex items-center gap-3 text-3xl font-bold tracking-tight text-slate-950"><GraduationCap className="hidden h-8 w-8 text-primary sm:block" />NCGTC Scheme Generator</h1>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">{generatorMode === 'copy' && copySource ? `Copying ${copySource.code} · ${copySource.name}. Review and customize the copy before saving it as a new draft.` : 'Create the official Education Loan guarantee structure with a new scheme identity, editable transaction layouts and a validated XML contract.'}</p>
           </div>
         </div>
         <a href="https://surge.ncgtc.in/educationdownloadtemplates.html#nbb" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"><Info className="h-4 w-4" />Open official source page</a>
       </div>
+
+      {generatorMode === 'copy' && copySource && <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><div><span className="font-semibold">Copy source:</span> {copySource.code} · {copySource.name}<span className="ml-2 text-xs text-amber-700">Identity, fields, masters and MLI assignments have been brought into this draft.</span></div><Button type="button" variant="outline" size="sm" onClick={() => resetToBaseline('new')} className="gap-2 border-amber-300 bg-white text-amber-900 hover:bg-amber-100"><Plus className="h-3.5 w-3.5" />Start a new scheme instead</Button></div>}
 
       <div className={`mb-6 flex flex-col gap-2 rounded-xl border p-4 text-sm sm:flex-row sm:items-center sm:justify-between ${codeMasterStatus === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
         <div><p className="font-semibold">Official SURGE code master {codeMasterStatus === 'loading' ? 'loading' : codeMasterStatus === 'ready' ? 'loaded' : 'unavailable'}</p><p className="mt-1 text-xs opacity-80">Version date: {codeMasters.versionDate} · {codeMasters.sourceFile}</p></div>
@@ -649,7 +761,7 @@ export default function ELGenerator() {
 
       {activeStep === 'identity' && (
         <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="border-b bg-slate-50/70"><CardTitle className="flex items-center gap-2 text-base"><LayoutTemplate className="h-4 w-4 text-primary" />Define the new scheme</CardTitle><p className="text-sm text-slate-500">These values become the public scheme identity. The operational XML field contracts remain based on the official EL layout unless you change the field selection in the next step.</p></CardHeader>
+          <CardHeader className="border-b bg-slate-50/70"><CardTitle className="flex items-center gap-2 text-base"><LayoutTemplate className="h-4 w-4 text-primary" />{generatorMode === 'copy' ? 'Review copied scheme identity' : 'Define the new scheme'}</CardTitle><p className="text-sm text-slate-500">These values become the public scheme identity. The operational XML field contracts remain based on the official NCGTC layout unless you change the field selection in the next step.</p></CardHeader>
           <CardContent>
             <form onSubmit={(event) => { event.preventDefault(); setActiveStep('fields'); }} className="grid max-w-5xl gap-6 py-2 md:grid-cols-2">
               <div className="space-y-4">
@@ -662,7 +774,7 @@ export default function ELGenerator() {
                 <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Directory description</span><Textarea value={form.shortDescription} onChange={(event) => setForm({ ...form, shortDescription: event.target.value })} className="min-h-[92px] resize-none" placeholder="Short description shown in the public directory." /></label>
                 <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Scheme objective</span><Textarea value={form.objective} onChange={(event) => setForm({ ...form, objective: event.target.value })} className="min-h-[132px] resize-none" placeholder="Explain what the scheme guarantees and who it serves." /></label>
               </div>
-              <div className="flex flex-wrap gap-3 border-t pt-5 md:col-span-2"><Button type="submit" className="gap-2">Continue to fields <Check className="h-4 w-4" /></Button><Button type="button" variant="outline" onClick={() => setForm(defaultForm)} className="gap-2"><RotateCcw className="h-4 w-4" />Reset to EL baseline</Button></div>
+              <div className="flex flex-wrap gap-3 border-t pt-5 md:col-span-2"><Button type="submit" className="gap-2">Continue to fields <Check className="h-4 w-4" /></Button><Button type="button" variant="outline" onClick={() => resetToBaseline('new')} className="gap-2"><RotateCcw className="h-4 w-4" />Reset to official baseline</Button></div>
             </form>
           </CardContent>
         </Card>

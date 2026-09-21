@@ -9,6 +9,7 @@ import ELGenerator from "@/pages/admin/el-generator"
 import SchemeLibrary from "@/pages/admin/scheme-library"
 import ApiCollection from "@/pages/admin/api-collection"
 import MliManagement from "@/pages/admin/mli-management"
+import MliModule from "@/pages/public/mli-module"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -20,6 +21,7 @@ export default function App() {
           <Switch>
             <Route path="/" component={Home} />
             <Route path="/schemes/:slug" component={SchemeDetail} />
+            <Route path="/mli/:schemeCode/:moduleId" component={MliModule} />
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/el-generator" component={ELGenerator} />

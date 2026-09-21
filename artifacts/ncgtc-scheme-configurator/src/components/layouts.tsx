@@ -46,7 +46,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const navItems = [
     { href: '/admin', label: 'Scheme catalogue', icon: BookOpen },
     { href: '/admin/new', label: 'New CG scheme', icon: Plus },
-    { href: '/admin/el-generator', label: 'EL scheme generator', icon: GraduationCap },
+    { href: '/admin/el-generator', label: 'NCGTC Scheme Generator', icon: GraduationCap },
     { href: '/admin/template-library', label: 'Scheme templates & changes', icon: Library },
     { href: '/admin/mli-management', label: 'MLI management', icon: Building2 },
     { href: '/admin/disbursement', label: 'Disbursement', icon: BadgeIndianRupee },

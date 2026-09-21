@@ -26,6 +26,7 @@ import {
   Copy,
   Clock3,
   FileJson,
+  ExternalLink,
   Globe2,
   History,
   KeyRound,
@@ -337,6 +338,12 @@ interface RequestHistoryItem {
 }
 
 const sandboxBaseUrl = '/api/sandbox';
+
+function mliModuleUrl(schemeCode: string, moduleId: string) {
+  const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const path = `${basePath}/mli/${encodeURIComponent(schemeCode)}/${encodeURIComponent(moduleId)}`;
+  return typeof window === 'undefined' ? path : `${window.location.origin}${path}`;
+}
 
 function resolveEndpointPath(endpoint: ApiEndpoint, schemeCode: string): string {
   return endpoint.path.replace(/\{([^}]+)\}/g, (_match, fieldName: string) => {
@@ -666,6 +673,18 @@ export default function ApiCollection() {
                     <div className="mt-1 font-medium text-slate-500">Source: live API server</div>
                   </div>
                 </div>
+                 {selectedModule?.status === 'published' && (
+                   <div className="mt-4 flex flex-col gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                     <div className="min-w-0">
+                       <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900"><ExternalLink className="h-3.5 w-3.5" />MLI module entry link ready</div>
+                       <p className="mt-1 truncate font-mono text-[11px] text-emerald-800">{mliModuleUrl(selectedSchemeCode, selectedModule.id)}</p>
+                     </div>
+                     <div className="flex shrink-0 gap-2">
+                       <Button variant="outline" size="sm" className="gap-1.5 border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100" onClick={() => copyText(mliModuleUrl(selectedSchemeCode, selectedModule.id), 'MLI module link')}><Clipboard className="h-3.5 w-3.5" />Copy link</Button>
+                       <a href={mliModuleUrl(selectedSchemeCode, selectedModule.id)} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-sm font-medium text-white hover:bg-emerald-800"><ExternalLink className="h-3.5 w-3.5" />Open</a>
+                     </div>
+                   </div>
+                 )}
                 <div className="mt-5 flex gap-2 overflow-x-auto pb-0.5">
                   {selectedModule?.endpoints.map((endpoint) => (
                     <button
