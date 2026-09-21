@@ -6,6 +6,7 @@ import Dashboard from "@/pages/admin/dashboard"
 import Configurator from "@/pages/admin/configurator"
 import OperationsPage from "@/pages/admin/operations"
 import ELGenerator from "@/pages/admin/el-generator"
+import SchemeLibrary from "@/pages/admin/scheme-library"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -20,6 +21,7 @@ export default function App() {
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/el-generator" component={ELGenerator} />
+            <Route path="/admin/template-library" component={SchemeLibrary} />
             <Route path="/admin/schemes/:code/edit" component={Configurator} />
             <Route path="/admin/disbursement" component={OperationsPage} />
             <Route path="/admin/npa-marking" component={OperationsPage} />
