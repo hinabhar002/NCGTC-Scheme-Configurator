@@ -26,6 +26,23 @@ export interface MLI {
   status: 'active' | 'inactive';
 }
 
+export type MLIUserRole = 'Admin' | 'Maker' | 'Checker' | 'Auditor' | 'Main Auditor';
+export type MLIUserStatus = 'active' | 'inactive';
+
+export interface MLIUser {
+  id: string;
+  name: string;
+  email: string;
+  role: MLIUserRole;
+  status: MLIUserStatus;
+  createdAt: string;
+}
+
+export interface ManagedMLI extends MLI {
+  mliCode: string;
+  users: MLIUser[];
+}
+
 export type SchemeFieldType = 'Text' | 'Long Text' | 'Alphanumeric' | 'Email' | 'Phone' | 'Number' | 'Decimal' | 'Currency' | 'Percentage' | 'Date' | 'DateTime' | 'List' | 'Boolean' | 'File';
 export type SchemeFieldRequirement = 'Mandatory' | 'Optional' | 'Conditional';
 export type SchemeConditionOperator = 'equals' | 'notEquals' | 'notEmpty' | 'empty' | 'greaterThan' | 'lessThan' | 'contains';
