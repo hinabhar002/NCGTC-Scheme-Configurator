@@ -74,8 +74,83 @@ export interface OpenApiDocument {
 }
 
 const UAT_BASE_URL = "https://uat-api.ncgtc.gov.in";
-const PUBLISHED_SCHEME_CODES = new Set(["CGFEL"]);
-const DRAFT_SCHEME_CODES = new Set(["CGFMU"]);
+
+interface SchemeApiProfile {
+  applicationName: string;
+  applicationShortName: string;
+  applicationDescription: string;
+  disbursementName: string;
+  disbursementShortName: string;
+  disbursementDescription: string;
+}
+
+const defaultSchemeApiProfile = (schemeCode: string): SchemeApiProfile => ({
+  applicationName: `${schemeCode} guarantee intake`,
+  applicationShortName: "Guarantee intake",
+  applicationDescription: `Application intake, validation and guarantee review for ${schemeCode}.`,
+  disbursementName: `${schemeCode} disbursement`,
+  disbursementShortName: "Disbursement",
+  disbursementDescription: `Disbursement capture and reconciliation lifecycle for ${schemeCode}.`,
+});
+
+const schemeApiProfiles: Record<string, SchemeApiProfile> = {
+  CGFEL: {
+    applicationName: "Education guarantee intake",
+    applicationShortName: "Education intake",
+    applicationDescription: "Education loan application intake, validation and guarantee review.",
+    disbursementName: "Education loan disbursement",
+    disbursementShortName: "Education disbursement",
+    disbursementDescription: "Education loan disbursement capture and reconciliation lifecycle.",
+  },
+  CGSE: {
+    applicationName: "Skill development guarantee intake",
+    applicationShortName: "Skill intake",
+    applicationDescription: "Skill development loan intake, validation and guarantee review.",
+    disbursementName: "Skill development disbursement",
+    disbursementShortName: "Skill disbursement",
+    disbursementDescription: "Skill development disbursement capture and reconciliation lifecycle.",
+  },
+  CGFMU: {
+    applicationName: "Micro unit guarantee intake",
+    applicationShortName: "Micro unit intake",
+    applicationDescription: "Micro unit loan intake, validation and guarantee review.",
+    disbursementName: "Micro unit disbursement",
+    disbursementShortName: "Micro unit disbursement",
+    disbursementDescription: "Micro unit disbursement capture and reconciliation lifecycle.",
+  },
+  ECLGS: {
+    applicationName: "ECLGS guarantee intake",
+    applicationShortName: "ECLGS intake",
+    applicationDescription: "Emergency credit guarantee application intake and validation.",
+    disbursementName: "ECLGS disbursement",
+    disbursementShortName: "ECLGS disbursement",
+    disbursementDescription: "Emergency credit disbursement capture and reconciliation lifecycle.",
+  },
+  ECLGS5: {
+    applicationName: "ECLGS 5.0 guarantee intake",
+    applicationShortName: "ECLGS 5.0 intake",
+    applicationDescription: "ECLGS 5.0 application intake, validation and guarantee review.",
+    disbursementName: "ECLGS 5.0 disbursement",
+    disbursementShortName: "ECLGS 5.0 disbursement",
+    disbursementDescription: "ECLGS 5.0 disbursement capture and reconciliation lifecycle.",
+  },
+  CGSS: {
+    applicationName: "Startup guarantee intake",
+    applicationShortName: "Startup intake",
+    applicationDescription: "Startup guarantee application intake, validation and review.",
+    disbursementName: "Startup disbursement",
+    disbursementShortName: "Startup disbursement",
+    disbursementDescription: "Startup disbursement capture and reconciliation lifecycle.",
+  },
+  CGFF: {
+    applicationName: "Factoring guarantee intake",
+    applicationShortName: "Factoring intake",
+    applicationDescription: "Factoring guarantee application intake, validation and review.",
+    disbursementName: "Factoring disbursement",
+    disbursementShortName: "Factoring disbursement",
+    disbursementDescription: "Factoring disbursement capture and reconciliation lifecycle.",
+  },
+};
 
 const applicationCreateFields: ApiRequestField[] = [
   {
