@@ -44,6 +44,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Browse reviewed templates for 14 NCGTC scheme families and create similar schemes with reusable workflow and document controls.
 - Record versioned changes to existing schemes with effective dates, affected workflows, and review status.
 - Add custom transaction fields and scheme-specific master-data lists from the scheme editor; field keys, types, requirements, workflows, validation rules, master references, values, sources, and version dates are saved with each scheme.
+- Configure form-based entry and bulk Excel upload independently for every scheme, including workflow coverage, strict/warn validation, Excel template name, sheet, header row, and upload row limit.
 - Capture disbursement records, mark and standardize NPAs, manage claims, track recovery/refunds, and review operational reports.
 
 ## User preferences
