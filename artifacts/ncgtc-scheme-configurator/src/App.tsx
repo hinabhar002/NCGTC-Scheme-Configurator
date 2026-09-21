@@ -7,6 +7,7 @@ import Configurator from "@/pages/admin/configurator"
 import OperationsPage from "@/pages/admin/operations"
 import ELGenerator from "@/pages/admin/el-generator"
 import SchemeLibrary from "@/pages/admin/scheme-library"
+import ApiCollection from "@/pages/admin/api-collection"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -30,6 +31,7 @@ export default function App() {
             <Route path="/admin/recovery" component={OperationsPage} />
             <Route path="/admin/reports" component={OperationsPage} />
             <Route path="/admin/submissions" component={OperationsPage} />
+            <Route path="/admin/api-collection" component={ApiCollection} />
             <Route>
               <div className="flex flex-col items-center justify-center min-h-screen text-center px-4">
                 <h1 className="text-4xl font-bold mb-2">404</h1>

@@ -51,7 +51,7 @@
 }
 
 :root {
-  --background: 210 20% 98%;
+  --background: 210 24% 97%;
   --foreground: 222 47% 11%;
   
   --card: 0 0% 100%;
@@ -62,10 +62,10 @@
   --popover-foreground: 222 47% 11%;
   --popover-border: 214.3 31.8% 91.4%;
   
-  --primary: 205 75% 33%;
+  --primary: 204 73% 31%;
   --primary-foreground: 210 40% 98%;
   
-  --secondary: 35 96% 54%;
+  --secondary: 37 88% 55%;
   --secondary-foreground: 222 47% 11%;
   
   --muted: 210 40% 96.1%;

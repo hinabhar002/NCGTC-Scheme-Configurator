@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'wouter';
 import { ReactNode } from 'react';
-import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck } from 'lucide-react';
+import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2 } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 
 export function PublicLayout({ children }: { children: ReactNode }) {
@@ -55,6 +55,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/recovery', label: 'Recovery / refund', icon: RefreshCcw },
     { href: '/admin/reports', label: 'Reports', icon: TrendingUp },
     { href: '/admin/submissions', label: 'Configured submissions', icon: ClipboardCheck },
+    { href: '/admin/api-collection', label: 'API collection', icon: Code2 },
   ];
 
   return (
