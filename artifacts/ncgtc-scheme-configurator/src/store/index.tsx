@@ -1,11 +1,13 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeSubmission } from './schema';
+import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, ManagedMLI, MLIUser, MLIUserRole, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeSubmission } from './schema';
 import { initialSchemes } from './seed';
+import { initialMlis } from './mli-seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 
 interface State {
   schemes: Scheme[];
+  mlis: ManagedMLI[];
   codeMasters: ELCodeMasterCatalog;
   codeMasterStatus: 'loading' | 'ready' | 'error';
   disbursements: Disbursement[];
@@ -17,6 +19,11 @@ interface State {
   addScheme: (scheme: Scheme) => void;
   updateScheme: (id: string, scheme: Scheme) => void;
   deleteScheme: (id: string) => void;
+  createMli: (input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => ManagedMLI;
+  updateMliStatus: (id: string, status: ManagedMLI['status']) => void;
+  upsertMliUser: (mliId: string, user: MLIUser) => { deactivatedAdmin?: MLIUser };
+  removeMliUser: (mliId: string, userId: string) => void;
+  updateMliUserStatus: (mliId: string, userId: string, status: MLIUser['status']) => void;
   addDisbursement: (record: Disbursement) => void;
   updateDisbursement: (id: string, record: Disbursement) => void;
   addNpaRecord: (record: NpaRecord) => void;
@@ -59,6 +66,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
     }));
   });
+  const [mlis, setMlis] = usePersistedState<ManagedMLI[]>('ncgtc-mlis', initialMlis);
   const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
   const [codeMasterStatus, setCodeMasterStatus] = useState<State['codeMasterStatus']>('loading');
   const [disbursements, setDisbursements] = usePersistedState<Disbursement[]>('ncgtc-disbursements', [
@@ -124,6 +132,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSchemes(prev => prev.filter(s => s.id !== id));
   }, []);
 
+  const createMli = useCallback((input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => {
+    let created: ManagedMLI;
+    setMlis((previous) => {
+      const usedCodes = new Set(previous.map((item) => Number(item.mliCode)));
+      let nextCode = 1000;
+      while (usedCodes.has(nextCode) && nextCode <= 9999) nextCode += 1;
+      if (nextCode > 9999) throw new Error('No four-digit MLI IDs are available.');
+      created = {
+        id: `mli-${nextCode}`,
+        mliCode: String(nextCode),
+        bankName: input.bankName.trim(),
+        bankSector: input.bankSector.trim(),
+        status: 'active',
+        users: [],
+      };
+      return [...previous, created];
+    });
+    return created!;
+  }, []);
+
+  const updateMliStatus = useCallback((id: string, status: ManagedMLI['status']) => {
+    setMlis((previous) => previous.map((mli) => mli.id === id ? { ...mli, status } : mli));
+  }, []);
+
+  const upsertMliUser = useCallback((mliId: string, user: MLIUser) => {
+    let deactivatedAdmin: MLIUser | undefined;
+    setMlis((previous) => previous.map((mli) => {
+      if (mli.id !== mliId) return mli;
+      let users = mli.users;
+      if (user.role === 'Admin' && user.status === 'active') {
+        users = users.map((existing) => {
+          if (existing.id === user.id || existing.role !== 'Admin' || existing.status !== 'active') return existing;
+          deactivatedAdmin = { ...existing, status: 'inactive' };
+          return { ...existing, status: 'inactive' };
+        });
+      }
+      return {
+        ...mli,
+        users: users.some((existing) => existing.id === user.id)
+          ? users.map((existing) => existing.id === user.id ? user : existing)
+          : [...users, user],
+      };
+    }));
+    return { deactivatedAdmin };
+  }, []);
+
+  const removeMliUser = useCallback((mliId: string, userId: string) => {
+    setMlis((previous) => previous.map((mli) => mli.id === mliId ? { ...mli, users: mli.users.filter((user) => user.id !== userId) } : mli));
+  }, []);
+
+  const updateMliUserStatus = useCallback((mliId: string, userId: string, status: MLIUser['status']) => {
+    setMlis((previous) => previous.map((mli) => mli.id === mliId ? { ...mli, users: mli.users.map((user) => user.id === userId ? { ...user, status } : user) } : mli));
+  }, []);
+
   const addDisbursement = useCallback((record: Disbursement) => setDisbursements(prev => [record, ...prev]), []);
   const updateDisbursement = useCallback((id: string, record: Disbursement) => setDisbursements(prev => prev.map(item => item.id === id ? record : item)), []);
   const addNpaRecord = useCallback((record: NpaRecord) => setNpaRecords(prev => [record, ...prev]), []);
@@ -140,8 +202,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return (
     <StoreContext.Provider value={{
-      schemes, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
+      schemes, mlis, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
+      createMli, updateMliStatus, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions,
       addReportSchedule, updateReportSchedule, deleteReportSchedule,

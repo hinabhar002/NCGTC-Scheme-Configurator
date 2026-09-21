@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'wouter';
 import { ReactNode } from 'react';
-import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2 } from 'lucide-react';
+import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2 } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 
 export function PublicLayout({ children }: { children: ReactNode }) {
@@ -48,6 +48,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/new', label: 'New CG scheme', icon: Plus },
     { href: '/admin/el-generator', label: 'EL scheme generator', icon: GraduationCap },
     { href: '/admin/template-library', label: 'Scheme templates & changes', icon: Library },
+    { href: '/admin/mli-management', label: 'MLI management', icon: Building2 },
     { href: '/admin/disbursement', label: 'Disbursement', icon: BadgeIndianRupee },
     { href: '/admin/npa-marking', label: 'NPA marking', icon: ShieldAlert },
     { href: '/admin/npa-standardization', label: 'NPA standardization', icon: SlidersHorizontal },

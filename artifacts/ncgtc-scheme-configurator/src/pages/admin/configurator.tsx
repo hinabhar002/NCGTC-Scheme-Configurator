@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { createDefaultSchemeInputChannels, Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
+import { createDefaultSchemeInputChannels, ManagedMLI, Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,14 +11,14 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
   const isNew = !params?.code;
-  const { schemes, addScheme, updateScheme } = useStore();
+  const { schemes, mlis, codeMasters, codeMasterStatus, addScheme, updateScheme } = useStore();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const schemeCode = params?.code;
@@ -51,6 +51,48 @@ export default function Configurator() {
   const [editingMaster, setEditingMaster] = useState<SchemeMasterDefinition | null>(null);
   const [isFieldDialogOpen, setIsFieldDialogOpen] = useState(false);
   const [isMasterDialogOpen, setIsMasterDialogOpen] = useState(false);
+  const [setupComplete, setSetupComplete] = useState(!isNew);
+  const [setupMode, setSetupMode] = useState<'new' | 'copy'>('new');
+  const [setupSourceCode, setSetupSourceCode] = useState('');
+  const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
+  const [selectedMliIds, setSelectedMliIds] = useState<string[]>([]);
+  const [uploadedMasterFileName, setUploadedMasterFileName] = useState('');
+  const [uploadedMasters, setUploadedMasters] = useState<SchemeMasterDefinition[]>([]);
+
+  const availableMasterOptions = useMemo(() => {
+    const byKey = new Map<string, SchemeMasterDefinition>();
+    schemes.forEach((scheme) => (scheme.masters || []).forEach((master) => {
+      if (!byKey.has(master.key)) byKey.set(master.key, master);
+    }));
+    const officialLabels: Record<string, string> = {
+      gender: 'Gender',
+      religion: 'Religion',
+      casteCategory: 'Caste category',
+      state: 'State',
+      district: 'District',
+      course: 'Course',
+      courseType: 'Course type',
+      courseCategory: 'Course category',
+      relationship: 'Relationship',
+      occupation: 'Occupation',
+      yesNo: 'Yes / No',
+      npa: 'NPA status',
+      closure: 'Closure reason',
+    };
+    Object.entries(codeMasters).forEach(([key, value]) => {
+      if (!Array.isArray(value) || value.length === 0 || byKey.has(key) || !(key in officialLabels)) return;
+      byKey.set(key, {
+        id: `official-${key}`,
+        key,
+        label: officialLabels[key],
+        description: `Official ${officialLabels[key].toLowerCase()} master data available in the workspace.`,
+        source: codeMasters.sourceFile,
+        versionDate: codeMasters.versionDate,
+        values: value.map((item) => ({ code: item.code, label: item.label, active: true })),
+      });
+    });
+    return Array.from(byKey.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [schemes, codeMasters]);
 
   useEffect(() => {
     if (!isNew && schemeCode) {
@@ -63,6 +105,77 @@ export default function Configurator() {
       }
     }
   }, [isNew, schemeCode, schemes]);
+
+  useEffect(() => {
+    if (!isNew || setupSourceCode || schemes.length === 0) return;
+    setSetupSourceCode(schemes[0].code);
+  }, [isNew, setupSourceCode, schemes]);
+
+  useEffect(() => {
+    if (setupMode !== 'copy') return;
+    const source = schemes.find((scheme) => scheme.code === setupSourceCode);
+    if (source?.masters?.length && selectedMasterKeys.length === 0) {
+      setSelectedMasterKeys(source.masters.map((master) => master.key));
+    }
+  }, [setupMode, setupSourceCode, schemes, selectedMasterKeys.length]);
+
+  const applySchemeSetup = async () => {
+    const source = setupMode === 'copy' ? schemes.find((scheme) => scheme.code === setupSourceCode) : undefined;
+    const selectedMasters = availableMasterOptions.filter((master) => selectedMasterKeys.includes(master.key));
+    const mergedMasters = [...selectedMasters];
+    uploadedMasters.forEach((master) => {
+      const index = mergedMasters.findIndex((item) => item.key === master.key);
+      if (index >= 0) mergedMasters[index] = master;
+      else mergedMasters.push(master);
+    });
+    const selectedMlis = mlis.filter((mli) => selectedMliIds.includes(mli.id));
+    const base = source ? {
+      ...source,
+      id: initialDraft.id,
+      code: '',
+      slug: '',
+      name: `${source.name} copy`,
+      status: 'draft' as const,
+      displayOrder: schemes.length + 1,
+      lastUpdated: new Date().toISOString(),
+      documents: [...source.documents],
+      sections: source.sections.map((section) => ({ ...section })),
+      fields: [...(source.fields || [])],
+      inputChannels: (source.inputChannels || createDefaultSchemeInputChannels()).map((channel) => ({ ...channel })),
+    } : initialDraft;
+    setDraft({
+      ...base,
+      masters: mergedMasters,
+      mlis: selectedMlis.map((mli) => ({ id: mli.id, bankName: mli.bankName, bankSector: mli.bankSector, status: mli.status })),
+    });
+    setSetupComplete(true);
+    toast({
+      title: setupMode === 'copy' ? 'Scheme copy setup applied' : 'Scheme setup ready',
+      description: `${mergedMasters.length} master lists and ${selectedMlis.length} MLIs selected. Complete the scheme details and save.`,
+    });
+  };
+
+  const handleAdditionalMasterUpload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const parsed = await parseMasterUpload(file);
+      setDraft((previous) => {
+        const existing = previous.masters || [];
+        const merged = [...existing];
+        parsed.forEach((master) => {
+          const index = merged.findIndex((item) => item.key === master.key);
+          if (index >= 0) merged[index] = master;
+          else merged.push(master);
+        });
+        return { ...previous, masters: merged };
+      });
+      setUploadedMasters(parsed);
+      setUploadedMasterFileName(file.name);
+      toast({ title: 'Additional master data loaded', description: `${parsed.length} master list${parsed.length === 1 ? '' : 's'} added from ${file.name}.` });
+    } catch (error) {
+      toast({ title: 'Master upload could not be read', description: error instanceof Error ? error.message : 'Use the documented JSON or CSV format.', variant: 'destructive' });
+    }
+  };
 
   const handleSave = (status: 'draft' | 'published') => {
     if (!draft.code || !draft.name) {
@@ -244,15 +357,38 @@ export default function Configurator() {
               </a>
             </Button>
           )}
-          <Button variant="outline" onClick={() => handleSave('draft')} className="gap-2">
-            <Save className="w-4 h-4" /> Save as Draft
-          </Button>
-          <Button onClick={() => handleSave('published')} className="gap-2 bg-primary">
-            <Check className="w-4 h-4" /> Publish
-          </Button>
+          {(!isNew || setupComplete) && (
+            <>
+              <Button variant="outline" onClick={() => handleSave('draft')} className="gap-2">
+                <Save className="w-4 h-4" /> Save as Draft
+              </Button>
+              <Button onClick={() => handleSave('published')} className="gap-2 bg-primary">
+                <Check className="w-4 h-4" /> Publish
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
+      {isNew && !setupComplete ? (
+        <SchemeSetupStep
+          schemes={schemes}
+          mlis={mlis}
+          masterOptions={availableMasterOptions}
+          codeMasterStatus={codeMasterStatus}
+          setupMode={setupMode}
+          setSetupMode={setSetupMode}
+          setupSourceCode={setupSourceCode}
+          setSetupSourceCode={setSetupSourceCode}
+          selectedMasterKeys={selectedMasterKeys}
+          setSelectedMasterKeys={setSelectedMasterKeys}
+          selectedMliIds={selectedMliIds}
+          setSelectedMliIds={setSelectedMliIds}
+          uploadedMasterFileName={uploadedMasterFileName}
+          onUpload={handleAdditionalMasterUpload}
+          onContinue={applySchemeSetup}
+        />
+      ) : (
       <div className="bg-white rounded-xl shadow-sm border">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <div className="border-b px-6 py-2 bg-muted/10">
@@ -484,6 +620,7 @@ export default function Configurator() {
           </TabsContent>
         </Tabs>
       </div>
+      )}
 
       <Dialog open={isSectionDialogOpen} onOpenChange={setIsSectionDialogOpen}>
         <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
@@ -653,4 +790,171 @@ export default function Configurator() {
       </Dialog>
     </AdminLayout>
   );
+}
+
+interface SchemeSetupStepProps {
+  schemes: Scheme[];
+  mlis: ManagedMLI[];
+  masterOptions: SchemeMasterDefinition[];
+  codeMasterStatus: 'loading' | 'ready' | 'error';
+  setupMode: 'new' | 'copy';
+  setSetupMode: (mode: 'new' | 'copy') => void;
+  setupSourceCode: string;
+  setSetupSourceCode: (code: string) => void;
+  selectedMasterKeys: string[];
+  setSelectedMasterKeys: (keys: string[]) => void;
+  selectedMliIds: string[];
+  setSelectedMliIds: (ids: string[]) => void;
+  uploadedMasterFileName: string;
+  onUpload: (file: File | undefined) => void;
+  onContinue: () => void;
+}
+
+function SchemeSetupStep({
+  schemes,
+  mlis,
+  masterOptions,
+  codeMasterStatus,
+  setupMode,
+  setSetupMode,
+  setupSourceCode,
+  setSetupSourceCode,
+  selectedMasterKeys,
+  setSelectedMasterKeys,
+  selectedMliIds,
+  setSelectedMliIds,
+  uploadedMasterFileName,
+  onUpload,
+  onContinue,
+}: SchemeSetupStepProps) {
+  const sourceScheme = schemes.find((scheme) => scheme.code === setupSourceCode);
+  const toggle = (items: string[], value: string, setter: (next: string[]) => void) => {
+    setter(items.includes(value) ? items.filter((item) => item !== value) : [...items, value]);
+  };
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b bg-slate-50/70 p-6">
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Step 1 of 2</p>
+        <h2 className="mt-2 text-xl font-bold text-slate-950">Prepare this scheme</h2>
+        <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">Choose whether to start from a blank scheme or copy an existing scheme. Reusable master data and participating MLIs are selected here before the scheme editor opens.</p>
+      </div>
+      <CardContent className="space-y-8 p-6">
+        <div>
+          <Label className="text-xs font-bold uppercase tracking-wider text-slate-500">Starting point</Label>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {[
+              { value: 'new' as const, title: 'Start a new scheme', description: 'Create the scheme details from a clean draft and select shared data below.' },
+              { value: 'copy' as const, title: 'Copy an existing scheme', description: 'Bring over its sections, fields, input settings, and selected master lists as a starting point.' },
+            ].map((option) => (
+              <button key={option.value} type="button" onClick={() => setSetupMode(option.value)} className={`rounded-xl border p-4 text-left transition-colors ${setupMode === option.value ? 'border-primary bg-primary/5 ring-1 ring-primary/20' : 'border-slate-200 hover:border-primary/40'}`}>
+                <p className="font-semibold text-slate-900">{option.title}</p>
+                <p className="mt-1 text-sm leading-5 text-slate-500">{option.description}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {setupMode === 'copy' && (
+          <div className="max-w-xl">
+            <Label htmlFor="copy-source">Scheme to copy</Label>
+            <Select value={setupSourceCode} onValueChange={setSetupSourceCode}>
+              <SelectTrigger id="copy-source" className="mt-1.5"><SelectValue placeholder="Choose an existing scheme" /></SelectTrigger>
+              <SelectContent>{schemes.map((scheme) => <SelectItem key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</SelectItem>)}</SelectContent>
+            </Select>
+            {sourceScheme && <p className="mt-2 text-xs text-slate-500">This copy currently contains {sourceScheme.masters?.length || 0} custom master lists, {sourceScheme.fields?.length || 0} fields, and {sourceScheme.mlis?.length || 0} scheme-linked MLIs.</p>}
+          </div>
+        )}
+
+        <div>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div><Label className="text-xs font-bold uppercase tracking-wider text-slate-500">Master data needed in this scheme</Label><p className="mt-1 text-sm text-slate-500">Select from official workspace masters and master lists already used by other schemes.</p></div>
+            <Badge variant="outline">{selectedMasterKeys.length} selected</Badge>
+          </div>
+          {codeMasterStatus === 'loading' ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Loading official master data…</p> : masterOptions.length === 0 ? <p className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">No reusable master lists are available yet. Upload additional master data below or create one in the scheme editor.</p> : (
+            <div className="mt-4 grid max-h-72 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+              {masterOptions.map((master) => (
+                <label key={master.key} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${selectedMasterKeys.includes(master.key) ? 'border-primary bg-primary/5' : 'border-slate-200'}`}>
+                  <input type="checkbox" checked={selectedMasterKeys.includes(master.key)} onChange={() => toggle(selectedMasterKeys, master.key, setSelectedMasterKeys)} className="mt-1 h-4 w-4 accent-primary" />
+                  <span><span className="block font-medium text-slate-800">{master.label}</span><span className="mt-1 block text-xs text-slate-500">{master.key} · {master.values.length} values · {master.source}</span></span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div><Label className="text-xs font-bold uppercase tracking-wider text-emerald-800">Upload additional master data</Label><p className="mt-1 max-w-2xl text-sm leading-5 text-emerald-900/70">Upload a JSON file containing an array of master objects, or a CSV with columns masterKey, masterLabel, code, label, and active. Uploaded lists are merged into this new scheme.</p></div>
+            <label className="inline-flex cursor-pointer items-center rounded-md border border-emerald-200 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"><span>Choose file</span><input type="file" accept=".json,.csv,application/json,text/csv" className="sr-only" onChange={(event) => onUpload(event.target.files?.[0])} /></label>
+          </div>
+          {uploadedMasterFileName && <p className="mt-3 text-xs font-medium text-emerald-800">Loaded: {uploadedMasterFileName}</p>}
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div><Label className="text-xs font-bold uppercase tracking-wider text-slate-500">MLIs for this scheme</Label><p className="mt-1 text-sm text-slate-500">Use existing MLIs from the central MLI registry. New MLIs can be created from MLI management.</p></div>
+            <Badge variant="outline">{selectedMliIds.length} selected</Badge>
+          </div>
+          <div className="mt-4 grid gap-2 md:grid-cols-2">
+            {mlis.map((mli) => (
+              <label key={mli.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${selectedMliIds.includes(mli.id) ? 'border-primary bg-primary/5' : 'border-slate-200'}`}>
+                <input type="checkbox" checked={selectedMliIds.includes(mli.id)} onChange={() => toggle(selectedMliIds, mli.id, setSelectedMliIds)} className="mt-1 h-4 w-4 accent-primary" />
+                <span><span className="block font-medium text-slate-800">{mli.bankName}</span><span className="mt-1 block text-xs text-slate-500">MLI ID {mli.mliCode} · {mli.bankSector} · {mli.status}</span></span>
+              </label>
+            ))}
+          </div>
+          {mlis.length === 0 && <p className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">No existing MLIs found. Continue without a mapping, then add lenders in MLI management.</p>}
+        </div>
+
+        <div className="flex justify-end border-t pt-5">
+          <Button onClick={onContinue} className="gap-2">Continue to scheme details <span aria-hidden>→</span></Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+async function parseMasterUpload(file: File): Promise<SchemeMasterDefinition[]> {
+  const text = await file.text();
+  if (file.name.toLowerCase().endsWith('.csv')) {
+    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.length < 2) throw new Error('The CSV needs a header row and at least one value row.');
+    const headers = lines[0].split(',').map((header) => header.trim().toLowerCase());
+    const index = (name: string) => headers.indexOf(name);
+    const keyIndex = index('masterkey');
+    const masterLabelIndex = index('masterlabel');
+    const codeIndex = index('code');
+    const labelIndex = index('label');
+    if ([keyIndex, masterLabelIndex, codeIndex, labelIndex].some((value) => value < 0)) throw new Error('CSV headers must include masterKey, masterLabel, code, and label.');
+    const groups = new Map<string, SchemeMasterDefinition>();
+    lines.slice(1).forEach((line, rowIndex) => {
+      const cells = line.split(',').map((cell) => cell.trim());
+      const key = cells[keyIndex];
+      const code = cells[codeIndex];
+      const label = cells[labelIndex];
+      if (!key || !code || !label) return;
+      const existing = groups.get(key) || { id: `upload-${key}`, key, label: cells[masterLabelIndex] || key, description: 'Uploaded additional scheme master data.', source: file.name, versionDate: new Date().toISOString().slice(0, 10), values: [] };
+      existing.values.push({ code, label, active: cells[index('active')]?.toLowerCase() !== 'false' });
+      groups.set(key, existing);
+      if (rowIndex === lines.length - 2 && groups.size === 0) throw new Error('No valid master rows were found.');
+    });
+    return Array.from(groups.values());
+  }
+  const parsed = JSON.parse(text) as unknown;
+  const masters = Array.isArray(parsed) ? parsed : (parsed as { masters?: unknown })?.masters;
+  if (!Array.isArray(masters) || masters.length === 0) throw new Error('JSON must contain an array of master objects or a masters array.');
+  return masters.map((item, index) => {
+    const master = item as Partial<SchemeMasterDefinition>;
+    if (!master.key || !master.label || !Array.isArray(master.values) || master.values.length === 0) throw new Error(`Master ${index + 1} needs key, label, and values.`);
+    return {
+      id: master.id || `upload-${master.key}`,
+      key: master.key,
+      label: master.label,
+      description: master.description || 'Uploaded additional scheme master data.',
+      source: master.source || file.name,
+      versionDate: master.versionDate || new Date().toISOString().slice(0, 10),
+      values: master.values.map((value) => ({ code: value.code, label: value.label, active: value.active !== false })),
+    };
+  });
 }

@@ -1,1 +1,2 @@
 - [API collection testing](api-collection-testing.md) — default interactive testing must use the local sandbox; UAT requests are explicit and user-provided.
+- [Frontend build environment](frontend-build-environment.md) — the scheme configurator Vite build requires PORT and BASE_PATH to be provided explicitly.
