@@ -1,0 +1,1 @@
+- [API collection testing](api-collection-testing.md) — default interactive testing must use the local sandbox; UAT requests are explicit and user-provided.

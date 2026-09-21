@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
 import { getApiCollectionConfig, ApiEndpoint, ApiModule } from '@/data/api-collection';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowDownToLine,
@@ -13,10 +15,15 @@ import {
   Clipboard,
   Code2,
   Copy,
+  Clock3,
   FileJson,
+  Globe2,
+  History,
   KeyRound,
   Layers3,
   PanelLeft,
+  Play,
+  RotateCcw,
   Server,
   ShieldCheck,
 } from 'lucide-react';
@@ -74,18 +81,98 @@ function ModuleItem({
   );
 }
 
+type TestEnvironment = 'sandbox' | 'uat';
+
+interface TestResponse {
+  status: number | 'ERR';
+  statusText: string;
+  duration: number;
+  body: string;
+}
+
+interface RequestHistoryItem {
+  method: ApiEndpoint['method'];
+  url: string;
+  status: number | 'ERR';
+  duration: number;
+}
+
+const sandboxBaseUrl = '/api/sandbox';
+
+function resolveEndpointPath(endpoint: ApiEndpoint, schemeCode: string): string {
+  return endpoint.path.replace(/\{([^}]+)\}/g, (_match, fieldName: string) => {
+    if (fieldName === 'schemeCode') return schemeCode;
+    return endpoint.requestFields.find((field) => field.name === fieldName)?.example ?? `{${fieldName}}`;
+  });
+}
+
+function exampleValue(field: ApiEndpoint['requestFields'][number]): string | number {
+  if (field.type === 'number') return Number(field.example);
+  if (field.type === 'integer') return Number.parseInt(field.example, 10);
+  return field.example;
+}
+
+function setNestedValue(target: Record<string, unknown>, fieldName: string, value: string | number) {
+  const parts = fieldName.split('.');
+  let current = target;
+  parts.forEach((part, index) => {
+    if (index === parts.length - 1) {
+      current[part] = value;
+      return;
+    }
+    const next = current[part];
+    if (!next || typeof next !== 'object' || Array.isArray(next)) current[part] = {};
+    current = current[part] as Record<string, unknown>;
+  });
+}
+
+function createRequestBody(endpoint: ApiEndpoint): string {
+  if (endpoint.method === 'GET') return '';
+
+  const body: Record<string, unknown> = {};
+  endpoint.requestFields
+    .filter((field) => !endpoint.path.includes(`{${field.name}}`))
+    .forEach((field) => setNestedValue(body, field.name, exampleValue(field)));
+  return JSON.stringify(body, null, 2);
+}
+
+function buildCurl(endpoint: ApiEndpoint, url: string, body: string, bearerToken: string): string {
+  const lines = [`curl --request ${endpoint.method}`, `  --url '${url}'`];
+  if (bearerToken.trim()) lines.push(`  --header 'Authorization: Bearer ${bearerToken.trim()}'`);
+  if (endpoint.method !== 'GET') {
+    lines.push(`  --header 'Content-Type: application/json'`);
+    lines.push(`  --data '${body.replaceAll("'", "'\\''")}'`);
+  }
+  return lines.join(' \\\n');
+}
+
 export default function ApiCollection() {
   const { schemes } = useStore();
   const { toast } = useToast();
   const [selectedSchemeCode, setSelectedSchemeCode] = useState(schemes[0]?.code ?? '');
   const [selectedModuleId, setSelectedModuleId] = useState('el-new-cg');
   const [selectedEndpointId, setSelectedEndpointId] = useState('new-cg-create');
+  const [testEnvironment, setTestEnvironment] = useState<TestEnvironment>('sandbox');
+  const [requestUrl, setRequestUrl] = useState('');
+  const [bearerToken, setBearerToken] = useState('');
+  const [requestBody, setRequestBody] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [response, setResponse] = useState<TestResponse | null>(null);
+  const [history, setHistory] = useState<RequestHistoryItem[]>([]);
 
   const scheme = useMemo(() => schemes.find((item) => item.code === selectedSchemeCode), [schemes, selectedSchemeCode]);
   const config = useMemo(() => getApiCollectionConfig(selectedSchemeCode), [selectedSchemeCode]);
   const selectedModule = config.modules.find((module) => module.id === selectedModuleId) ?? config.modules[0];
   const selectedEndpoint = selectedModule?.endpoints.find((endpoint) => endpoint.id === selectedEndpointId) ?? selectedModule?.endpoints[0];
   const totalEndpoints = config.modules.reduce((total, module) => total + module.endpoints.length, 0);
+
+  useEffect(() => {
+    if (!selectedEndpoint) return;
+    const baseUrl = testEnvironment === 'sandbox' ? sandboxBaseUrl : config.baseUrl;
+    setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
+    setRequestBody(createRequestBody(selectedEndpoint));
+    setResponse(null);
+  }, [config.baseUrl, selectedEndpoint?.id, selectedSchemeCode, testEnvironment]);
 
   const selectModule = (module: ApiModule) => {
     setSelectedModuleId(module.id);
@@ -104,6 +191,61 @@ export default function ApiCollection() {
       toast({ title: `${label} copied`, description: 'The contract snippet is ready to paste.' });
     } catch {
       toast({ title: 'Copy unavailable', description: 'Your browser did not grant clipboard access.', variant: 'destructive' });
+    }
+  };
+
+  const resetRequest = () => {
+    if (!selectedEndpoint) return;
+    const baseUrl = testEnvironment === 'sandbox' ? sandboxBaseUrl : config.baseUrl;
+    setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
+    setRequestBody(createRequestBody(selectedEndpoint));
+    setBearerToken('');
+    setResponse(null);
+  };
+
+  const sendRequest = async () => {
+    if (!selectedEndpoint || !requestUrl.trim()) return;
+
+    let parsedBody: string | undefined;
+    if (selectedEndpoint.method !== 'GET') {
+      try {
+        parsedBody = JSON.stringify(JSON.parse(requestBody));
+      } catch {
+        setResponse({ status: 'ERR', statusText: 'Invalid JSON', duration: 0, body: 'Request body is not valid JSON.' });
+        toast({ title: 'Request body is invalid', description: 'Fix the JSON body before sending.', variant: 'destructive' });
+        return;
+      }
+    }
+
+    setIsSending(true);
+    setResponse(null);
+    const startedAt = performance.now();
+    try {
+      const result = await fetch(requestUrl.trim(), {
+        method: selectedEndpoint.method,
+        headers: {
+          ...(selectedEndpoint.method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
+          ...(bearerToken.trim() ? { Authorization: `Bearer ${bearerToken.trim()}` } : {}),
+        },
+        body: parsedBody,
+      });
+      const rawBody = await result.text();
+      let formattedBody = rawBody;
+      try {
+        formattedBody = JSON.stringify(JSON.parse(rawBody), null, 2);
+      } catch {
+        // Keep non-JSON response bodies readable.
+      }
+      const duration = Math.round(performance.now() - startedAt);
+      setResponse({ status: result.status, statusText: result.statusText, duration, body: formattedBody });
+      setHistory((current) => [{ method: selectedEndpoint.method, url: requestUrl.trim(), status: result.status, duration }, ...current].slice(0, 5));
+    } catch (error) {
+      const duration = Math.round(performance.now() - startedAt);
+      const message = error instanceof Error ? error.message : 'The request could not be completed.';
+      setResponse({ status: 'ERR', statusText: 'Network error', duration, body: message });
+      setHistory((current) => [{ method: selectedEndpoint.method, url: requestUrl.trim(), status: 'ERR' as const, duration }, ...current].slice(0, 5));
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -269,9 +411,83 @@ export default function ApiCollection() {
                       <code className="break-all font-mono text-sm font-semibold text-slate-700">{selectedEndpoint.path}</code>
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-slate-400 hover:text-primary" onClick={() => copyText(selectedEndpoint.path, 'Endpoint path')} aria-label="Copy endpoint path"><Clipboard className="h-3.5 w-3.5" /></Button>
                     </div>
-                    <h3 className="mt-4 text-xl font-bold tracking-tight text-slate-900">{selectedEndpoint.name}</h3>
+                     <h3 className="mt-4 text-xl font-bold tracking-tight text-slate-900">{selectedEndpoint.name}</h3>
                     <p className="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">{selectedEndpoint.summary}</p>
                   </section>
+
+                   <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#172331] shadow-lg">
+                     <div className="flex flex-col gap-3 border-b border-slate-700/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+                       <div>
+                         <div className="flex items-center gap-2 text-sm font-bold text-white"><Play className="h-4 w-4 text-emerald-400" /> Try it</div>
+                         <p className="mt-1 text-xs text-slate-400">Send a real request from this collection. Sandbox calls are safe and need no credentials.</p>
+                       </div>
+                       <div className="flex items-center gap-2">
+                         <label htmlFor="test-environment" className="sr-only">Test environment</label>
+                         <Select value={testEnvironment} onValueChange={(value: TestEnvironment) => setTestEnvironment(value)}>
+                           <SelectTrigger id="test-environment" className="h-9 w-[145px] border-slate-600 bg-slate-800 text-xs text-slate-100"><Globe2 className="mr-1.5 h-3.5 w-3.5 text-emerald-400" /><SelectValue /></SelectTrigger>
+                           <SelectContent>
+                             <SelectItem value="sandbox">Local sandbox</SelectItem>
+                             <SelectItem value="uat">UAT gateway</SelectItem>
+                           </SelectContent>
+                         </Select>
+                         <Button variant="ghost" size="icon" className="h-9 w-9 text-slate-400 hover:bg-slate-700 hover:text-white" onClick={resetRequest} aria-label="Reset request"><RotateCcw className="h-4 w-4" /></Button>
+                       </div>
+                     </div>
+                     <div className="border-b border-slate-700/80 p-4">
+                       <div className="flex flex-col gap-2 sm:flex-row">
+                         <span className={`inline-flex h-10 items-center justify-center rounded-md border px-3 font-mono text-xs font-bold ${methodStyles[selectedEndpoint.method]}`}>{selectedEndpoint.method}</span>
+                         <Input value={requestUrl} onChange={(event) => setRequestUrl(event.target.value)} className="h-10 flex-1 border-slate-600 bg-slate-900 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:ring-emerald-500" aria-label="Request URL" />
+                         <Button onClick={sendRequest} disabled={isSending} className="h-10 gap-2 bg-emerald-600 px-5 text-white hover:bg-emerald-500">
+                           <Play className="h-3.5 w-3.5 fill-current" /> {isSending ? 'Sending…' : 'Send'}
+                         </Button>
+                       </div>
+                       <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-500">
+                         <span className="rounded bg-slate-800 px-2 py-1 text-slate-300">{testEnvironment === 'sandbox' ? 'SAFE SANDBOX' : 'UAT'}</span>
+                         <span>{testEnvironment === 'sandbox' ? 'Uses the project API server with sample responses.' : 'Uses the configured UAT gateway; credentials may be required.'}</span>
+                       </div>
+                     </div>
+                     <div className="grid gap-4 p-4 xl:grid-cols-[1fr_1fr]">
+                       <div>
+                         <div className="mb-2 flex items-center justify-between">
+                           <label htmlFor="request-body" className="text-xs font-semibold text-slate-300">Request body</label>
+                           {selectedEndpoint.method === 'GET' && <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">No body</span>}
+                         </div>
+                         {selectedEndpoint.method === 'GET' ? (
+                           <div className="flex min-h-[178px] items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-900/60 px-4 text-center text-xs text-slate-500">This GET request uses the values in the URL.</div>
+                         ) : (
+                           <Textarea id="request-body" value={requestBody} onChange={(event) => setRequestBody(event.target.value)} className="min-h-[178px] resize-y border-slate-700 bg-slate-900 font-mono text-xs leading-5 text-slate-200 focus-visible:ring-emerald-500" spellCheck={false} />
+                         )}
+                         <div className="mt-3">
+                           <form onSubmit={(event) => event.preventDefault()}>
+                             <label htmlFor="bearer-token" className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-300"><KeyRound className="h-3.5 w-3.5 text-slate-500" /> Bearer token <span className="font-normal text-slate-500">(optional in sandbox)</span></label>
+                             <Input id="bearer-token" type="password" value={bearerToken} onChange={(event) => setBearerToken(event.target.value)} placeholder="Paste token for UAT requests" className="border-slate-700 bg-slate-900 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus-visible:ring-emerald-500" />
+                           </form>
+                         </div>
+                       </div>
+                       <div>
+                         <div className="mb-2 flex items-center justify-between">
+                           <span className="text-xs font-semibold text-slate-300">Response</span>
+                           {response && <span className={`rounded px-2 py-1 font-mono text-[10px] font-bold ${response.status === 'ERR' || response.status >= 400 ? 'bg-red-500/15 text-red-300' : 'bg-emerald-500/15 text-emerald-300'}`}>{response.status} {response.statusText}</span>}
+                         </div>
+                         {response ? (
+                           <div className="relative min-h-[178px] overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
+                             <div className="flex items-center gap-3 border-b border-slate-800 px-3 py-2 text-[10px] text-slate-500"><span className="font-mono">application/json</span><span>{response.duration} ms</span><button type="button" className="ml-auto inline-flex items-center gap-1 hover:text-white" onClick={() => copyText(response.body, 'Response')}><Copy className="h-3 w-3" /> Copy</button></div>
+                             <pre className="max-h-[260px] overflow-auto p-3 text-[11px] leading-5 text-slate-200"><code>{response.body}</code></pre>
+                           </div>
+                         ) : (
+                           <div className="flex min-h-[178px] items-center justify-center rounded-lg border border-dashed border-slate-700 bg-slate-900/60 px-4 text-center text-xs text-slate-500"><span>Send the request to inspect the response here.</span></div>
+                         )}
+                       </div>
+                     </div>
+                     {history.length > 0 && (
+                       <div className="border-t border-slate-700/80 px-4 py-3">
+                         <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500"><History className="h-3 w-3" /> Recent requests</div>
+                         <div className="flex flex-wrap gap-2">
+                           {history.map((item, index) => <span key={`${item.url}-${index}`} className="inline-flex max-w-full items-center gap-2 rounded border border-slate-700 bg-slate-800 px-2 py-1 font-mono text-[10px] text-slate-400"><span className={item.method === 'GET' ? 'text-sky-300' : 'text-amber-300'}>{item.method}</span><span className="max-w-[280px] truncate">{item.url}</span><span className={item.status === 'ERR' || item.status >= 400 ? 'text-red-300' : 'text-emerald-300'}>{item.status}</span><span className="text-slate-600">{item.duration}ms</span></span>)}
+                         </div>
+                       </div>
+                     )}
+                   </section>
 
                   <section>
                     <div className="mb-3 flex items-center justify-between">
@@ -310,8 +526,8 @@ export default function ApiCollection() {
                   </div>
 
                   <section>
-                    <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">cURL example</h4><p className="mt-0.5 text-xs text-slate-400">Ready to run against the UAT gateway.</p></div><Button variant="outline" size="sm" className="h-8 gap-1.5 bg-white text-xs" onClick={() => copyText(selectedEndpoint.curlExample, 'cURL example')}><Copy className="h-3.5 w-3.5" /> Copy command</Button></div>
-                    <CodeBlock label="shell" onCopy={() => copyText(selectedEndpoint.curlExample, 'cURL example')}>{selectedEndpoint.curlExample}</CodeBlock>
+                     <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Generated cURL</h4><p className="mt-0.5 text-xs text-slate-400">Reflects the editable URL, body and token above.</p></div><Button variant="outline" size="sm" className="h-8 gap-1.5 bg-white text-xs" onClick={() => copyText(buildCurl(selectedEndpoint, requestUrl, requestBody, bearerToken), 'cURL example')}><Copy className="h-3.5 w-3.5" /> Copy command</Button></div>
+                     <CodeBlock label="shell" onCopy={() => copyText(buildCurl(selectedEndpoint, requestUrl, requestBody, bearerToken), 'cURL example')}>{buildCurl(selectedEndpoint, requestUrl, requestBody, bearerToken)}</CodeBlock>
                   </section>
 
                   <div className="flex flex-col gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between">

@@ -26,6 +26,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - `artifacts/ncgtc-scheme-configurator/src/pages/public/` — public scheme directory and detail pages
 - `artifacts/ncgtc-scheme-configurator/src/pages/admin/` — scheme management workspace, EL generator, source template library, change control, operations modules, and reports
 - `artifacts/ncgtc-scheme-configurator/src/pages/admin/api-collection.tsx` and `src/data/api-collection.ts` — Swagger-style scheme API collection with module/endpoint reference, cURL examples, and OpenAPI export.
+- `artifacts/api-server/src/routes/api-sandbox.ts` — safe local request targets used by the API Collection “Try it” console; UAT remains an explicitly selectable environment.
 - `artifacts/ncgtc-scheme-configurator/src/data/scheme-templates.ts` — reviewed official scheme-family profiles, workflows, source formats, and governance controls
 - `artifacts/ncgtc-scheme-configurator/src/store/` — scheme schema, seed catalogue, and local persistence
 - `artifacts/ncgtc-scheme-configurator/src/index.css` — NCGTC visual tokens and global styling
