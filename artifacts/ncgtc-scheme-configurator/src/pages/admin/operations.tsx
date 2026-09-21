@@ -1,19 +1,24 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   ArrowUpRight,
   BadgeIndianRupee,
+  CalendarClock,
   Check,
   ClipboardCheck,
   FileCheck2,
   FileWarning,
+  Mail,
   Landmark,
   Plus,
+  Play,
+  Pause,
   RefreshCcw,
   Search,
   ShieldAlert,
   SlidersHorizontal,
   TrendingUp,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -23,7 +28,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
-import { Claim, Disbursement, NpaRecord, Recovery } from '@/store/schema';
+import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
+import { getReportsForScheme } from '@/data/report-catalog';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
@@ -371,6 +377,255 @@ function RecoveryModule() {
             </tr>
           ))}
         </SimpleTable>
+      </Card>
+    </>
+  );
+}
+
+const frequencyLabels: Record<ReportScheduleFrequency, string> = {
+  daily: 'Every day',
+  weekly: 'Every week',
+  monthly: 'Every month',
+};
+
+const weekdayLabels = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function formatScheduleDate(value: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function nextScheduleRun(frequency: ReportScheduleFrequency, time: string, dayOfWeek: string, dayOfMonth: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  const now = new Date();
+  const candidate = new Date(now);
+  candidate.setHours(hours || 0, minutes || 0, 0, 0);
+
+  if (frequency === 'daily') {
+    if (candidate <= now) candidate.setDate(candidate.getDate() + 1);
+  } else if (frequency === 'weekly') {
+    const targetDay = Number(dayOfWeek);
+    let daysAhead = (targetDay - candidate.getDay() + 7) % 7;
+    if (daysAhead === 0 && candidate <= now) daysAhead = 7;
+    candidate.setDate(candidate.getDate() + daysAhead);
+  } else {
+    const requestedDay = Math.min(Math.max(Number(dayOfMonth) || 1, 1), 31);
+    const setToMonthDay = () => {
+      const daysInMonth = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0).getDate();
+      candidate.setDate(Math.min(requestedDay, daysInMonth));
+    };
+    setToMonthDay();
+    if (candidate <= now) {
+      candidate.setMonth(candidate.getMonth() + 1, 1);
+      setToMonthDay();
+    }
+  }
+
+  return candidate.toISOString();
+}
+
+function parseRecipientEmails(value: string) {
+  return value
+    .split(/[\n,;]+/)
+    .map((email) => email.trim())
+    .filter(Boolean);
+}
+
+function ReportSchedulesModule() {
+  const {
+    schemes,
+    reportSchedules,
+    addReportSchedule,
+    updateReportSchedule,
+    deleteReportSchedule,
+  } = useStore();
+  const defaultSchemeCode = schemes[0]?.code ?? '';
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    name: '',
+    emails: '',
+    frequency: 'monthly' as ReportScheduleFrequency,
+    time: '09:00',
+    dayOfWeek: '1',
+    dayOfMonth: '1',
+    schemeCode: defaultSchemeCode,
+    reportKey: getReportsForScheme(defaultSchemeCode)[0]?.key ?? '',
+  });
+
+  const reportOptions = useMemo(() => getReportsForScheme(form.schemeCode), [form.schemeCode]);
+  const selectedReport = reportOptions.find((report) => report.key === form.reportKey) ?? reportOptions[0];
+
+  useEffect(() => {
+    if (!reportOptions.some((report) => report.key === form.reportKey)) {
+      setForm((current) => ({ ...current, reportKey: reportOptions[0]?.key ?? '' }));
+    }
+  }, [form.reportKey, reportOptions]);
+
+  const updateForm = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setError('');
+  };
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const emails = parseRecipientEmails(form.emails);
+    const invalidEmail = emails.find((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+    if (!form.name.trim() || !emails.length || invalidEmail || !form.schemeCode || !selectedReport) {
+      setError(invalidEmail ? `${invalidEmail} is not a valid email address.` : 'Add a schedule name, at least one valid email, scheme and report.');
+      return;
+    }
+    if (form.frequency === 'weekly' && form.dayOfWeek === '') {
+      setError('Choose the weekday for a weekly schedule.');
+      return;
+    }
+    if (form.frequency === 'monthly' && form.dayOfMonth === '') {
+      setError('Choose the day of month for a monthly schedule.');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const schedule: ReportSchedule = {
+      id: `report-schedule-${Date.now()}`,
+      name: form.name.trim(),
+      recipientEmails: emails,
+      frequency: form.frequency,
+      time: form.time,
+      dayOfWeek: form.frequency === 'weekly' ? Number(form.dayOfWeek) : undefined,
+      dayOfMonth: form.frequency === 'monthly' ? Number(form.dayOfMonth) : undefined,
+      schemeCode: form.schemeCode,
+      reportKey: selectedReport.key,
+      reportName: selectedReport.name,
+      status: 'active',
+      nextRunAt: nextScheduleRun(form.frequency, form.time, form.dayOfWeek, form.dayOfMonth),
+      createdAt: now,
+      updatedAt: now,
+    };
+    addReportSchedule(schedule);
+    setForm((current) => ({ ...current, name: '', emails: '' }));
+    setNotice(`“${schedule.name}” was added to the report schedule.`);
+    setError('');
+  }
+
+  function toggleSchedule(schedule: ReportSchedule) {
+    const nextStatus = schedule.status === 'active' ? 'paused' : 'active';
+    updateReportSchedule(schedule.id, {
+      ...schedule,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+      nextRunAt: nextStatus === 'active'
+        ? nextScheduleRun(schedule.frequency, schedule.time, String(schedule.dayOfWeek ?? 1), String(schedule.dayOfMonth ?? 1))
+        : schedule.nextRunAt,
+    });
+  }
+
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">Scheduled report emails</h2>
+          <p className="mt-1 text-sm text-slate-500">Choose who receives which scheme report and when it should be prepared.</p>
+        </div>
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500">
+          <CalendarClock className="h-4 w-4 text-primary" />
+          <span><strong className="text-slate-700">{reportSchedules.filter((schedule) => schedule.status === 'active').length}</strong> active schedules</span>
+        </div>
+      </div>
+      <ActionNotice message={notice} onClose={() => setNotice('')} />
+      {error && <div className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>}
+
+      <Card className="mb-6 border-slate-200 shadow-sm">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base"><Mail className="h-4 w-4 text-primary" /> Add scheduled email</CardTitle>
+          <p className="text-sm text-slate-500">Recipients can be separated with commas, semicolons or new lines.</p>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={submit} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <Field label="Schedule name">
+              <Input value={form.name} onChange={(event) => updateForm('name', event.target.value)} placeholder="e.g. Monthly CGFEL review" />
+            </Field>
+            <Field label="Recipient emails" hint="Example: reports@bank.com, finance@bank.com">
+              <Input value={form.emails} onChange={(event) => updateForm('emails', event.target.value)} placeholder="Add email addresses" type="email" multiple />
+            </Field>
+            <Field label="Scheme">
+              <select value={form.schemeCode} onChange={(event) => {
+                const schemeCode = event.target.value;
+                updateForm('schemeCode', schemeCode);
+                updateForm('reportKey', getReportsForScheme(schemeCode)[0]?.key ?? '');
+              }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                <option value="">Select scheme</option>
+                {schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Scheme report">
+              <select value={form.reportKey} onChange={(event) => updateForm('reportKey', event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                {reportOptions.map((report) => <option key={report.key} value={report.key}>{report.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Repeat">
+              <select value={form.frequency} onChange={(event) => updateForm('frequency', event.target.value as ReportScheduleFrequency)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </Field>
+            {form.frequency === 'weekly' ? (
+              <Field label="Day of week">
+                <select value={form.dayOfWeek} onChange={(event) => updateForm('dayOfWeek', event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                  {weekdayLabels.map((day, index) => <option key={day} value={index}>{day}</option>)}
+                </select>
+              </Field>
+            ) : form.frequency === 'monthly' ? (
+              <Field label="Day of month">
+                <select value={form.dayOfMonth} onChange={(event) => updateForm('dayOfMonth', event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20">
+                  {Array.from({ length: 31 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}{index === 0 ? 'st' : index === 1 ? 'nd' : index === 2 ? 'rd' : 'th'}</option>)}
+                </select>
+              </Field>
+            ) : <div />}
+            <Field label="Send time" hint="Uses the administrator’s local timezone.">
+              <Input type="time" value={form.time} onChange={(event) => updateForm('time', event.target.value)} />
+            </Field>
+            <div className="flex items-end">
+              <Button type="submit" className="w-full gap-2"><Plus className="h-4 w-4" />Add schedule</Button>
+            </div>
+          </form>
+          {selectedReport && <p className="mt-4 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-500"><strong className="text-slate-700">{selectedReport.name}:</strong> {selectedReport.description}</p>}
+        </CardContent>
+      </Card>
+
+      <Card className="overflow-hidden border-slate-200 shadow-sm">
+        <CardHeader><CardTitle className="text-base">Saved schedules</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          {reportSchedules.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500">
+                  <tr><th className="px-5 py-3">Schedule</th><th className="px-5 py-3">Recipients</th><th className="px-5 py-3">Scheme / report</th><th className="px-5 py-3">Cadence</th><th className="px-5 py-3">Next run</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Actions</th></tr>
+                </thead>
+                <tbody className="text-slate-700">
+                  {reportSchedules.map((schedule) => (
+                    <tr key={schedule.id} className="border-t border-slate-100 align-top">
+                      <td className="px-5 py-4"><p className="font-semibold text-slate-900">{schedule.name}</p><p className="mt-1 text-xs text-slate-400">Added {formatScheduleDate(schedule.createdAt)}</p></td>
+                      <td className="max-w-[220px] px-5 py-4 text-xs leading-5">{schedule.recipientEmails.join(', ')}</td>
+                      <td className="px-5 py-4"><p className="font-semibold">{schedule.schemeCode}</p><p className="mt-1 text-xs text-slate-500">{schedule.reportName}</p></td>
+                      <td className="px-5 py-4"><p className="font-medium">{frequencyLabels[schedule.frequency]}</p><p className="mt-1 text-xs text-slate-500">{schedule.frequency === 'weekly' ? weekdayLabels[schedule.dayOfWeek ?? 1] : schedule.frequency === 'monthly' ? `Day ${schedule.dayOfMonth}` : 'Every day'} at {schedule.time}</p></td>
+                      <td className="whitespace-nowrap px-5 py-4 text-xs">{schedule.status === 'active' ? formatScheduleDate(schedule.nextRunAt) : 'Paused'}</td>
+                      <td className="px-5 py-4"><StatusPill tone={schedule.status === 'active' ? 'success' : 'neutral'}>{schedule.status}</StatusPill></td>
+                      <td className="px-5 py-4"><div className="flex justify-end gap-2"><Button variant="outline" size="sm" className="gap-1.5" onClick={() => toggleSchedule(schedule)}>{schedule.status === 'active' ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}{schedule.status === 'active' ? 'Pause' : 'Resume'}</Button><Button variant="ghost" size="icon" className="text-slate-400 hover:text-rose-600" onClick={() => deleteReportSchedule(schedule.id)} aria-label={`Delete ${schedule.name}`}><Trash2 className="h-4 w-4" /></Button></div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="p-12 text-center"><CalendarClock className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 font-medium text-slate-700">No scheduled emails yet</p><p className="mt-1 text-sm text-slate-500">Add a schedule above to automate a recurring scheme report.</p></div>
+          )}
+        </CardContent>
       </Card>
     </>
   );

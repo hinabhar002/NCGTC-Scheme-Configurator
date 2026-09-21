@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
-import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, Scheme, SchemeSubmission } from './schema';
+import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeSubmission } from './schema';
 import { initialSchemes } from './seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
@@ -13,6 +13,7 @@ interface State {
   claims: Claim[];
   recoveries: Recovery[];
   submissions: SchemeSubmission[];
+  reportSchedules: ReportSchedule[];
   addScheme: (scheme: Scheme) => void;
   updateScheme: (id: string, scheme: Scheme) => void;
   deleteScheme: (id: string) => void;
@@ -26,6 +27,9 @@ interface State {
   updateRecovery: (id: string, recovery: Recovery) => void;
   addSubmission: (submission: SchemeSubmission) => void;
   addSubmissions: (submissions: SchemeSubmission[]) => void;
+  addReportSchedule: (schedule: ReportSchedule) => void;
+  updateReportSchedule: (id: string, schedule: ReportSchedule) => void;
+  deleteReportSchedule: (id: string) => void;
 }
 
 const StoreContext = createContext<State | null>(null);
@@ -77,6 +81,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     { id: 'rec-2', referenceNumber: 'REF-2026-0067', schemeCode: 'CGFMU', mliName: 'Canara Bank', type: 'refund', amount: 28000, receivedOn: '2026-08-17', status: 'settled' },
   ]);
   const [submissions, setSubmissions] = usePersistedState<SchemeSubmission[]>('ncgtc-scheme-submissions', []);
+  const [reportSchedules, setReportSchedules] = usePersistedState<ReportSchedule[]>('ncgtc-report-schedules', []);
 
   useEffect(() => {
     localStorage.setItem('ncgtc-schemes', JSON.stringify(schemes));
@@ -129,13 +134,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const updateRecovery = useCallback((id: string, recovery: Recovery) => setRecoveries(prev => prev.map(item => item.id === id ? recovery : item)), []);
   const addSubmission = useCallback((submission: SchemeSubmission) => setSubmissions(prev => [submission, ...prev]), []);
   const addSubmissions = useCallback((nextSubmissions: SchemeSubmission[]) => setSubmissions(prev => [[...nextSubmissions].reverse(), ...prev].flat()), []);
+  const addReportSchedule = useCallback((schedule: ReportSchedule) => setReportSchedules(prev => [schedule, ...prev]), []);
+  const updateReportSchedule = useCallback((id: string, schedule: ReportSchedule) => setReportSchedules(prev => prev.map(item => item.id === id ? schedule : item)), []);
+  const deleteReportSchedule = useCallback((id: string) => setReportSchedules(prev => prev.filter(item => item.id !== id)), []);
 
   return (
     <StoreContext.Provider value={{
-      schemes, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions,
+      schemes, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions,
+      addReportSchedule, updateReportSchedule, deleteReportSchedule,
     }}>
       {children}
     </StoreContext.Provider>

@@ -211,3 +211,23 @@ export interface Recovery {
   receivedOn: string;
   status: 'initiated' | 'received' | 'settled';
 }
+
+export type ReportScheduleFrequency = 'daily' | 'weekly' | 'monthly';
+export type ReportScheduleStatus = 'active' | 'paused';
+
+export interface ReportSchedule {
+  id: string;
+  name: string;
+  recipientEmails: string[];
+  frequency: ReportScheduleFrequency;
+  time: string;
+  dayOfWeek?: number;
+  dayOfMonth?: number;
+  schemeCode: string;
+  reportKey: string;
+  reportName: string;
+  status: ReportScheduleStatus;
+  nextRunAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
