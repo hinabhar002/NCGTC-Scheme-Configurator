@@ -1,0 +1,731 @@
+export type ApiHttpMethod = "GET" | "POST" | "PATCH";
+export type ApiEndpointStatus = "published" | "draft" | "unavailable";
+export type ApiPublicationStatus = "published" | "draft" | "unavailable";
+
+export interface ApiRequestField {
+  name: string;
+  type: string;
+  required: boolean;
+  description: string;
+  example: string;
+}
+
+export interface ApiEndpoint {
+  id: string;
+  name: string;
+  summary: string;
+  method: ApiHttpMethod;
+  path: string;
+  auth: string;
+  requestFields: ApiRequestField[];
+  responseStatus: string;
+  responseExample: string;
+  curlExample: string;
+  status: ApiEndpointStatus;
+  statusReason?: string;
+}
+
+export interface ApiModule {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  version: string;
+  status: ApiEndpointStatus;
+  statusReason?: string;
+  endpoints: ApiEndpoint[];
+}
+
+export interface ApiCollectionConfig {
+  schemeCode: string;
+  baseUrl: string;
+  apiVersion: string;
+  publishedAt: string;
+  publicationStatus: ApiPublicationStatus;
+  source: "api-server";
+  openApiUrl: string;
+  contractCheckUrl: string;
+  modules: ApiModule[];
+}
+
+interface JsonSchema {
+  type: string;
+  format?: string;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  items?: JsonSchema;
+}
+
+export interface OpenApiDocument {
+  openapi: "3.0.3";
+  info: {
+    title: string;
+    version: string;
+    description: string;
+  };
+  servers: Array<{ url: string; description: string }>;
+  tags: Array<{ name: string; description: string }>;
+  paths: Record<string, Record<string, unknown>>;
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: "http"; scheme: "bearer" };
+    };
+  };
+}
+
+const UAT_BASE_URL = "https://uat-api.ncgtc.gov.in";
+const PUBLISHED_SCHEME_CODES = new Set(["CGFEL"]);
+const DRAFT_SCHEME_CODES = new Set(["CGFMU"]);
+
+const applicationCreateFields: ApiRequestField[] = [
+  {
+    name: "applicationId",
+    type: "string",
+    required: true,
+    description: "Unique application reference from the MLI.",
+    example: "SBI-EDU-2026-00418",
+  },
+  {
+    name: "borrower.pan",
+    type: "string",
+    required: true,
+    description: "Permanent Account Number of the primary borrower.",
+    example: "ABCPK4821Q",
+  },
+  {
+    name: "borrower.fullName",
+    type: "string",
+    required: true,
+    description: "Name as recorded in the loan account.",
+    example: "Riya Sharma",
+  },
+  {
+    name: "loan.sanctionedAmount",
+    type: "number",
+    required: true,
+    description: "Sanctioned loan amount in INR.",
+    example: "840000",
+  },
+  {
+    name: "loan.sanctionDate",
+    type: "date",
+    required: true,
+    description: "Date on which the loan was sanctioned.",
+    example: "2026-08-22",
+  },
+  {
+    name: "course.code",
+    type: "string",
+    required: false,
+    description: "Code from the current EL course master.",
+    example: "ENG-UG",
+  },
+];
+
+const applicationStatusFields: ApiRequestField[] = [
+  {
+    name: "schemeCode",
+    type: "string",
+    required: true,
+    description: "Published scheme identifier.",
+    example: "CGFEL",
+  },
+  {
+    name: "applicationId",
+    type: "string",
+    required: true,
+    description: "Application reference supplied during registration.",
+    example: "SBI-EDU-2026-00418",
+  },
+];
+
+const applicationSubmitFields: ApiRequestField[] = [
+  {
+    name: "applicationId",
+    type: "string",
+    required: true,
+    description: "Application reference to submit.",
+    example: "SBI-EDU-2026-00418",
+  },
+  {
+    name: "submissionNote",
+    type: "string",
+    required: false,
+    description: "Optional note for the review desk.",
+    example: "All supporting documents verified.",
+  },
+];
+
+const disbursementCreateFields: ApiRequestField[] = [
+  {
+    name: "disbursementId",
+    type: "string",
+    required: true,
+    description: "Idempotent disbursement reference from the MLI.",
+    example: "SBI-DIS-2026-01984",
+  },
+  {
+    name: "guaranteeReference",
+    type: "string",
+    required: true,
+    description: "NCGTC reference returned at application approval.",
+    example: "GRT-26-008413",
+  },
+  {
+    name: "amount",
+    type: "number",
+    required: true,
+    description: "Amount disbursed in INR.",
+    example: "420000",
+  },
+  {
+    name: "disbursedOn",
+    type: "date",
+    required: true,
+    description: "Value date of the disbursement.",
+    example: "2026-08-25",
+  },
+  {
+    name: "installmentNumber",
+    type: "integer",
+    required: false,
+    description: "Installment number in the approved repayment schedule.",
+    example: "1",
+  },
+];
+
+const disbursementStatusFields: ApiRequestField[] = [
+  {
+    name: "schemeCode",
+    type: "string",
+    required: true,
+    description: "Published scheme identifier.",
+    example: "CGFEL",
+  },
+  {
+    name: "disbursementId",
+    type: "string",
+    required: true,
+    description: "Disbursement reference supplied by the MLI.",
+    example: "SBI-DIS-2026-01984",
+  },
+];
+
+const disbursementConfirmFields: ApiRequestField[] = [
+  {
+    name: "disbursementId",
+    type: "string",
+    required: true,
+    description: "Disbursement reference to confirm.",
+    example: "SBI-DIS-2026-01984",
+  },
+  {
+    name: "confirmedBy",
+    type: "string",
+    required: true,
+    description: "Operator or service identity confirming the record.",
+    example: "sbi-recon-service",
+  },
+  {
+    name: "confirmationNote",
+    type: "string",
+    required: false,
+    description: "Optional reconciliation note.",
+    example: "Matched with core banking ledger.",
+  },
+];
+
+function endpoint(
+  schemeCode: string,
+  definition: Omit<ApiEndpoint, "curlExample" | "responseExample"> & {
+    curlExample: string;
+    responseExample: string;
+  },
+): ApiEndpoint {
+  return {
+    ...definition,
+    curlExample: definition.curlExample.replaceAll("CGFEL", schemeCode),
+    responseExample: definition.responseExample.replaceAll("CGFEL", schemeCode),
+  };
+}
+
+function createNewCgEndpoints(schemeCode: string, status: ApiEndpointStatus): ApiEndpoint[] {
+  const statusReason =
+    status === "published"
+      ? undefined
+      : status === "draft"
+        ? "This module is still in contract review for this scheme."
+        : "This module has not been published for this scheme.";
+  return [
+    endpoint(schemeCode, {
+      id: "new-cg-create",
+      name: "Create application",
+      summary: "Register a new education loan application for guarantee assessment.",
+      method: "POST",
+      path: "/v1/schemes/{schemeCode}/applications",
+      auth: "MLI service credential",
+      requestFields: applicationCreateFields,
+      responseStatus: "201 Created",
+      responseExample: `{
+  "applicationId": "SBI-EDU-2026-00418",
+  "schemeCode": "CGFEL",
+  "guaranteeReference": "GRT-26-008413",
+  "status": "submitted",
+  "receivedAt": "2026-08-22T14:12:09Z"
+}`,
+      curlExample: `curl --request POST \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/applications \\
+  --header 'Authorization: Bearer <token>' \\
+  --header 'Content-Type: application/json' \\
+  --data '{
+    "applicationId": "SBI-EDU-2026-00418",
+    "borrower": { "pan": "ABCPK4821Q", "fullName": "Riya Sharma" },
+    "loan": { "sanctionedAmount": 840000, "sanctionDate": "2026-08-22" }
+  }'`,
+      status,
+      statusReason,
+    }),
+    endpoint(schemeCode, {
+      id: "new-cg-status",
+      name: "Get application status",
+      summary: "Read the latest processing state and guarantee reference for an application.",
+      method: "GET",
+      path: "/v1/schemes/{schemeCode}/applications/{applicationId}",
+      auth: "MLI service credential",
+      requestFields: applicationStatusFields,
+      responseStatus: "200 OK",
+      responseExample: `{
+  "applicationId": "SBI-EDU-2026-00418",
+  "guaranteeReference": "GRT-26-008413",
+  "status": "approved",
+  "coveragePercentage": 75,
+  "lastUpdated": "2026-08-24T09:41:30Z"
+}`,
+      curlExample: `curl --request GET \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/applications/SBI-EDU-2026-00418 \\
+  --header 'Authorization: Bearer <token>'`,
+      status,
+      statusReason,
+    }),
+    endpoint(schemeCode, {
+      id: "new-cg-submit",
+      name: "Submit for review",
+      summary: "Move a validated application from draft intake to NCGTC review.",
+      method: "POST",
+      path: "/v1/schemes/{schemeCode}/applications/{applicationId}/submit",
+      auth: "MLI service credential",
+      requestFields: applicationSubmitFields,
+      responseStatus: "202 Accepted",
+      responseExample: `{
+  "applicationId": "SBI-EDU-2026-00418",
+  "status": "under_review",
+  "submittedAt": "2026-08-24T10:03:11Z"
+}`,
+      curlExample: `curl --request POST \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/applications/SBI-EDU-2026-00418/submit \\
+  --header 'Authorization: Bearer <token>' \\
+  --header 'Content-Type: application/json' \\
+  --data '{ "submissionNote": "All supporting documents verified." }'`,
+      status,
+      statusReason,
+    }),
+  ];
+}
+
+function createDisbursementEndpoints(schemeCode: string, status: ApiEndpointStatus): ApiEndpoint[] {
+  const statusReason =
+    status === "published"
+      ? undefined
+      : status === "draft"
+        ? "This module is still in contract review for this scheme."
+        : "This module has not been published for this scheme.";
+  return [
+    endpoint(schemeCode, {
+      id: "disbursement-create",
+      name: "Record disbursement",
+      summary: "Send a disbursement event against an approved guarantee account.",
+      method: "POST",
+      path: "/v1/schemes/{schemeCode}/disbursements",
+      auth: "MLI service credential",
+      requestFields: disbursementCreateFields,
+      responseStatus: "201 Created",
+      responseExample: `{
+  "disbursementId": "SBI-DIS-2026-01984",
+  "guaranteeReference": "GRT-26-008413",
+  "amount": 420000,
+  "status": "received",
+  "receivedAt": "2026-08-25T16:20:44Z"
+}`,
+      curlExample: `curl --request POST \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/disbursements \\
+  --header 'Authorization: Bearer <token>' \\
+  --header 'Content-Type: application/json' \\
+  --data '{
+    "disbursementId": "SBI-DIS-2026-01984",
+    "guaranteeReference": "GRT-26-008413",
+    "amount": 420000,
+    "disbursedOn": "2026-08-25"
+  }'`,
+      status,
+      statusReason,
+    }),
+    endpoint(schemeCode, {
+      id: "disbursement-status",
+      name: "Get disbursement status",
+      summary: "Retrieve the receipt and reconciliation state of a disbursement.",
+      method: "GET",
+      path: "/v1/schemes/{schemeCode}/disbursements/{disbursementId}",
+      auth: "MLI service credential",
+      requestFields: disbursementStatusFields,
+      responseStatus: "200 OK",
+      responseExample: `{
+  "disbursementId": "SBI-DIS-2026-01984",
+  "amount": 420000,
+  "status": "verified",
+  "verifiedAt": "2026-08-26T11:18:06Z",
+  "exceptions": []
+}`,
+      curlExample: `curl --request GET \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/disbursements/SBI-DIS-2026-01984 \\
+  --header 'Authorization: Bearer <token>'`,
+      status,
+      statusReason,
+    }),
+    endpoint(schemeCode, {
+      id: "disbursement-confirm",
+      name: "Confirm reconciliation",
+      summary: "Confirm that the lender has reconciled the received disbursement.",
+      method: "POST",
+      path: "/v1/schemes/{schemeCode}/disbursements/{disbursementId}/confirm",
+      auth: "MLI service credential",
+      requestFields: disbursementConfirmFields,
+      responseStatus: "200 OK",
+      responseExample: `{
+  "disbursementId": "SBI-DIS-2026-01984",
+  "status": "verified",
+  "confirmedAt": "2026-08-26T11:18:06Z"
+}`,
+      curlExample: `curl --request POST \\
+  --url https://uat-api.ncgtc.gov.in/v1/schemes/CGFEL/disbursements/SBI-DIS-2026-01984/confirm \\
+  --header 'Authorization: Bearer <token>' \\
+  --header 'Content-Type: application/json' \\
+  --data '{ "confirmedBy": "sbi-recon-service" }'`,
+      status,
+      statusReason,
+    }),
+  ];
+}
+
+function statusForScheme(schemeCode: string): ApiEndpointStatus {
+  if (PUBLISHED_SCHEME_CODES.has(schemeCode)) return "published";
+  if (DRAFT_SCHEME_CODES.has(schemeCode)) return "draft";
+  return "unavailable";
+}
+
+function moduleFor(
+  schemeCode: string,
+  id: string,
+  name: string,
+  shortName: string,
+  description: string,
+  version: string,
+  endpoints: ApiEndpoint[],
+): ApiModule {
+  const status = endpoints.some((item) => item.status === "published")
+    ? "published"
+    : endpoints.some((item) => item.status === "draft")
+      ? "draft"
+      : "unavailable";
+  return {
+    id,
+    name,
+    shortName,
+    description,
+    version,
+    status,
+    statusReason:
+      status === "published"
+        ? undefined
+        : status === "draft"
+          ? `The ${name} contract is not published for ${schemeCode} yet.`
+          : `The ${name} contract is unavailable for ${schemeCode}.`,
+    endpoints,
+  };
+}
+
+export function getSchemeApiContract(schemeCode: string): ApiCollectionConfig {
+  const normalizedCode = schemeCode.trim().toUpperCase();
+  const endpointStatus = statusForScheme(normalizedCode);
+  const modules = [
+    moduleFor(
+      normalizedCode,
+      "el-new-cg",
+      "EL New CG",
+      "New CG",
+      "Application intake, validation and guarantee review.",
+      "v1.4",
+      createNewCgEndpoints(normalizedCode, endpointStatus),
+    ),
+    moduleFor(
+      normalizedCode,
+      "el-disbursement",
+      "EL Disbursement",
+      "Disbursement",
+      "Disbursement capture and reconciliation lifecycle.",
+      "v1.2",
+      createDisbursementEndpoints(normalizedCode, endpointStatus),
+    ),
+  ];
+  const publicationStatus: ApiPublicationStatus =
+    endpointStatus === "published"
+      ? "published"
+      : endpointStatus === "draft"
+        ? "draft"
+        : "unavailable";
+  return {
+    schemeCode: normalizedCode,
+    baseUrl: UAT_BASE_URL,
+    apiVersion: "2026.08",
+    publishedAt: "2026-08-26T13:10:00Z",
+    publicationStatus,
+    source: "api-server",
+    openApiUrl: `/api/schemes/${encodeURIComponent(normalizedCode)}/openapi`,
+    contractCheckUrl: `/api/schemes/${encodeURIComponent(normalizedCode)}/contract-check`,
+    modules,
+  };
+}
+
+export function getEndpoint(
+  schemeCode: string,
+  endpointId: string,
+): ApiEndpoint | undefined {
+  return getSchemeApiContract(schemeCode).modules
+    .flatMap((module) => module.endpoints)
+    .find((endpointItem) => endpointItem.id === endpointId);
+}
+
+function fieldSchema(type: string): JsonSchema {
+  switch (type) {
+    case "number":
+      return { type: "number" };
+    case "integer":
+      return { type: "integer" };
+    case "date":
+      return { type: "string", format: "date" };
+    default:
+      return { type: "string" };
+  }
+}
+
+function schemaFromEndpoint(endpointItem: ApiEndpoint): JsonSchema {
+  if (endpointItem.id === "new-cg-create") {
+    return {
+      type: "object",
+      required: ["applicationId", "borrower", "loan"],
+      properties: {
+        applicationId: { type: "string" },
+        borrower: {
+          type: "object",
+          required: ["pan", "fullName"],
+          properties: {
+            pan: { type: "string" },
+            fullName: { type: "string" },
+          },
+        },
+        loan: {
+          type: "object",
+          required: ["sanctionedAmount", "sanctionDate"],
+          properties: {
+            sanctionedAmount: { type: "number" },
+            sanctionDate: { type: "string", format: "date" },
+          },
+        },
+        course: {
+          type: "object",
+          properties: { code: { type: "string" } },
+        },
+      },
+    };
+  }
+  return {
+    type: "object",
+    properties: Object.fromEntries(
+      endpointItem.requestFields
+        .filter((field) => !endpointItem.path.includes(`{${field.name}}`))
+        .map((field) => [field.name, fieldSchema(field.type)]),
+    ),
+    required: endpointItem.requestFields
+      .filter(
+        (field) =>
+          field.required && !endpointItem.path.includes(`{${field.name}}`),
+      )
+      .map((field) => field.name),
+  };
+}
+
+function responseSchema(example: string): JsonSchema {
+  const value = JSON.parse(example) as Record<string, unknown>;
+  const properties: Record<string, JsonSchema> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (Array.isArray(item)) {
+      properties[key] = { type: "array", items: { type: "string" } };
+    } else if (typeof item === "number") {
+      properties[key] = { type: "number" };
+    } else if (typeof item === "boolean") {
+      properties[key] = { type: "boolean" };
+    } else {
+      properties[key] = { type: "string" };
+    }
+  }
+  return { type: "object", properties };
+}
+
+function openApiOperation(endpointItem: ApiEndpoint, module: ApiModule): Record<string, unknown> {
+  const operation: Record<string, unknown> = {
+    operationId: endpointItem.id,
+    tags: [module.name],
+    summary: endpointItem.summary,
+    security: [{ bearerAuth: [] }],
+    responses: {
+      [endpointItem.responseStatus.split(" ")[0]]: {
+        description: endpointItem.responseStatus,
+        content: {
+          "application/json": {
+            schema: responseSchema(endpointItem.responseExample),
+            example: JSON.parse(endpointItem.responseExample),
+          },
+        },
+      },
+    },
+  };
+  const pathFields = endpointItem.requestFields.filter((field) =>
+    endpointItem.path.includes(`{${field.name}}`),
+  );
+  if (endpointItem.method === "GET") {
+    operation.parameters = pathFields.map((field) => ({
+      name: field.name,
+      in: "path",
+      required: true,
+      description: field.description,
+      schema: fieldSchema(field.type),
+      example: field.example,
+    }));
+  } else {
+    operation.requestBody = {
+      required: endpointItem.requestFields.some(
+        (field) =>
+          field.required && !endpointItem.path.includes(`{${field.name}}`),
+      ),
+      content: {
+        "application/json": {
+          schema: schemaFromEndpoint(endpointItem),
+          example: JSON.parse(
+            endpointItem.id === "new-cg-create"
+              ? `{
+  "applicationId": "SBI-EDU-2026-00418",
+  "borrower": { "pan": "ABCPK4821Q", "fullName": "Riya Sharma" },
+  "loan": { "sanctionedAmount": 840000, "sanctionDate": "2026-08-22" }
+}`
+              : endpointItem.id === "disbursement-create"
+                ? `{
+  "disbursementId": "SBI-DIS-2026-01984",
+  "guaranteeReference": "GRT-26-008413",
+  "amount": 420000,
+  "disbursedOn": "2026-08-25"
+}`
+                : endpointItem.id === "new-cg-submit"
+                  ? `{ "submissionNote": "All supporting documents verified." }`
+                  : `{ "confirmedBy": "sbi-recon-service" }`,
+          ),
+        },
+      },
+    };
+    operation.parameters = pathFields.map((field) => ({
+      name: field.name,
+      in: "path",
+      required: true,
+      description: field.description,
+      schema: fieldSchema(field.type),
+      example: field.example,
+    }));
+  }
+  return operation;
+}
+
+export function buildOpenApiDocument(
+  contract: ApiCollectionConfig,
+  moduleId?: string,
+): OpenApiDocument {
+  const modules = moduleId
+    ? contract.modules.filter((module) => module.id === moduleId)
+    : contract.modules;
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const module of modules) {
+    for (const endpointItem of module.endpoints) {
+      if (endpointItem.status !== "published") continue;
+      const path = endpointItem.path.replaceAll(
+        "{schemeCode}",
+        contract.schemeCode,
+      );
+      paths[path] ??= {};
+      paths[path][endpointItem.method.toLowerCase()] = openApiOperation(
+        endpointItem,
+        module,
+      );
+    }
+  }
+  return {
+    openapi: "3.0.3",
+    info: {
+      title: `${contract.schemeCode} scheme API`,
+      version: contract.apiVersion,
+      description:
+        "Live OpenAPI contract served by the NCGTC API server. Only published endpoints are included in paths.",
+    },
+    servers: [
+      { url: contract.baseUrl, description: "NCGTC UAT gateway" },
+    ],
+    tags: modules.map((module) => ({
+      name: module.name,
+      description: module.description,
+    })),
+    components: {
+      securitySchemes: {
+        bearerAuth: { type: "http", scheme: "bearer" },
+      },
+    },
+    paths,
+  };
+}
+
+export function validatePublishedContracts(): string[] {
+  const errors: string[] = [];
+  for (const schemeCode of PUBLISHED_SCHEME_CODES) {
+    const contract = getSchemeApiContract(schemeCode);
+    const openApi = buildOpenApiDocument(contract);
+    for (const module of contract.modules) {
+      for (const endpointItem of module.endpoints) {
+        try {
+          JSON.parse(endpointItem.responseExample);
+        } catch {
+          errors.push(`${endpointItem.id}: response example is not valid JSON`);
+        }
+        if (endpointItem.status !== "published") continue;
+        const concretePath = endpointItem.path.replaceAll(
+          "{schemeCode}",
+          schemeCode,
+        );
+        const operation =
+          openApi.paths[concretePath]?.[endpointItem.method.toLowerCase()];
+        if (!operation) {
+          errors.push(`${endpointItem.id}: missing from generated OpenAPI paths`);
+          continue;
+        }
+        if ((operation as { operationId?: string }).operationId !== endpointItem.id) {
+          errors.push(`${endpointItem.id}: operationId does not match registry`);
+        }
+      }
+    }
+  }
+  return errors;
+}

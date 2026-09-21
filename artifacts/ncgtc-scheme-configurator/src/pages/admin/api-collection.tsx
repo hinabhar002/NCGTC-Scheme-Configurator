@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { getApiCollectionConfig, ApiEndpoint, ApiModule } from '@/data/api-collection';
+import {
+  ApiCollectionConfig,
+  ApiEndpoint,
+  ApiModule,
+  fetchApiCollectionConfig,
+  fetchOpenApiDocument,
+  OpenApiDocument,
+} from '@/data/api-collection';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +17,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
   ArrowDownToLine,
-  Check,
   ChevronRight,
   Clipboard,
   Code2,
@@ -33,6 +39,20 @@ const methodStyles: Record<ApiEndpoint['method'], string> = {
   POST: 'bg-amber-50 text-amber-800 border-amber-200',
   PATCH: 'bg-violet-50 text-violet-700 border-violet-200',
 };
+
+const statusStyles: Record<ApiEndpoint['status'], string> = {
+  published: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  draft: 'bg-amber-50 text-amber-800 border-amber-200',
+  unavailable: 'bg-slate-100 text-slate-500 border-slate-200',
+};
+
+function StatusBadge({ status }: { status: ApiEndpoint['status'] }) {
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${statusStyles[status]}`}>
+      {status}
+    </span>
+  );
+}
 
 function CodeBlock({ children, label, onCopy }: { children: string; label: string; onCopy: () => void }) {
   return (
@@ -75,7 +95,8 @@ function ModuleItem({
       </div>
       <div className="mt-3 flex items-center gap-2">
         <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${active ? 'border-primary/20 bg-primary/10 text-primary' : 'border-slate-200 bg-white text-slate-500'}`}>{module.version}</span>
-        <span className="text-[11px] text-slate-400">{module.endpoints.length} endpoints</span>
+        <span className="text-[11px] text-slate-400">{module.endpoints.filter((endpoint) => endpoint.status === 'published').length} live / {module.endpoints.length} endpoints</span>
+        <StatusBadge status={module.status} />
       </div>
     </button>
   );
@@ -159,20 +180,53 @@ export default function ApiCollection() {
   const [isSending, setIsSending] = useState(false);
   const [response, setResponse] = useState<TestResponse | null>(null);
   const [history, setHistory] = useState<RequestHistoryItem[]>([]);
+  const [config, setConfig] = useState<ApiCollectionConfig | null>(null);
+  const [openApiDocument, setOpenApiDocument] = useState<OpenApiDocument | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const scheme = useMemo(() => schemes.find((item) => item.code === selectedSchemeCode), [schemes, selectedSchemeCode]);
-  const config = useMemo(() => getApiCollectionConfig(selectedSchemeCode), [selectedSchemeCode]);
-  const selectedModule = config.modules.find((module) => module.id === selectedModuleId) ?? config.modules[0];
+  const selectedModule = config?.modules.find((module) => module.id === selectedModuleId) ?? config?.modules[0];
   const selectedEndpoint = selectedModule?.endpoints.find((endpoint) => endpoint.id === selectedEndpointId) ?? selectedModule?.endpoints[0];
-  const totalEndpoints = config.modules.reduce((total, module) => total + module.endpoints.length, 0);
+  const totalEndpoints = config?.modules.reduce((total, module) => total + module.endpoints.length, 0) ?? 0;
 
   useEffect(() => {
-    if (!selectedEndpoint) return;
+    if (!selectedSchemeCode) return;
+    let active = true;
+    setIsLoading(true);
+    setLoadError(null);
+    setConfig(null);
+    setOpenApiDocument(null);
+    Promise.all([
+      fetchApiCollectionConfig(selectedSchemeCode),
+      fetchOpenApiDocument(selectedSchemeCode),
+    ])
+      .then(([nextConfig, nextOpenApi]) => {
+        if (!active) return;
+        setConfig(nextConfig);
+        setOpenApiDocument(nextOpenApi);
+        setSelectedModuleId(nextConfig.modules[0]?.id ?? '');
+        setSelectedEndpointId(nextConfig.modules[0]?.endpoints[0]?.id ?? '');
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setLoadError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSchemeCode]);
+
+  useEffect(() => {
+    if (!selectedEndpoint || !config) return;
     const baseUrl = testEnvironment === 'sandbox' ? sandboxBaseUrl : config.baseUrl;
     setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
     setRequestBody(createRequestBody(selectedEndpoint));
     setResponse(null);
-  }, [config.baseUrl, selectedEndpoint?.id, selectedSchemeCode, testEnvironment]);
+  }, [config?.baseUrl, selectedEndpoint?.id, selectedSchemeCode, testEnvironment]);
 
   const selectModule = (module: ApiModule) => {
     setSelectedModuleId(module.id);
@@ -181,8 +235,8 @@ export default function ApiCollection() {
 
   const selectScheme = (value: string) => {
     setSelectedSchemeCode(value);
-    setSelectedModuleId('el-new-cg');
-    setSelectedEndpointId('new-cg-create');
+    setSelectedModuleId('');
+    setSelectedEndpointId('');
   };
 
   const copyText = async (text: string, label: string) => {
@@ -195,7 +249,7 @@ export default function ApiCollection() {
   };
 
   const resetRequest = () => {
-    if (!selectedEndpoint) return;
+    if (!selectedEndpoint || !config) return;
     const baseUrl = testEnvironment === 'sandbox' ? sandboxBaseUrl : config.baseUrl;
     setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
     setRequestBody(createRequestBody(selectedEndpoint));
@@ -250,58 +304,15 @@ export default function ApiCollection() {
   };
 
   const exportOpenApi = () => {
-    if (!selectedEndpoint || !selectedModule) return;
-    const paths = Object.fromEntries(config.modules.flatMap((module) => module.endpoints.map((endpoint) => [
-      endpoint.path,
-      {
-        [endpoint.method.toLowerCase()]: {
-          operationId: endpoint.id,
-          summary: endpoint.summary,
-          security: [{ bearerAuth: [] }],
-          requestBody: endpoint.method === 'GET' ? undefined : {
-            required: endpoint.requestFields.some((field) => field.required),
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  properties: Object.fromEntries(endpoint.requestFields.map((field) => [field.name, { type: field.type === 'integer' ? 'integer' : field.type === 'number' ? 'number' : field.type }])),
-                  required: endpoint.requestFields.filter((field) => field.required).map((field) => field.name),
-                },
-              },
-            },
-          },
-          parameters: endpoint.method === 'GET' ? endpoint.requestFields.map((field) => ({
-            name: field.name,
-            in: endpoint.path.includes(`{${field.name}}`) ? 'path' : 'query',
-            required: field.required,
-            schema: { type: field.type === 'integer' ? 'integer' : field.type === 'number' ? 'number' : field.type },
-            description: field.description,
-          })) : undefined,
-          responses: {
-            [endpoint.responseStatus.split(' ')[0]]: {
-              description: endpoint.responseStatus,
-              content: { 'application/json': { example: JSON.parse(endpoint.responseExample) } },
-            },
-          },
-        },
-      },
-    ])));
-    const openApi = {
-      openapi: '3.0.3',
-      info: { title: `${scheme?.name ?? config.schemeCode} API collection`, version: config.apiVersion },
-      servers: [{ url: config.baseUrl }],
-      tags: config.modules.map((module) => ({ name: module.name, description: module.description })),
-      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } } },
-      paths,
-    };
-    const blob = new Blob([JSON.stringify(openApi, null, 2)], { type: 'application/json' });
+    if (!selectedEndpoint || !selectedModule || !openApiDocument || !config) return;
+    const blob = new Blob([JSON.stringify(openApiDocument, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = `${config.schemeCode}-api-collection.openapi.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-    toast({ title: 'OpenAPI file exported', description: `${selectedEndpoint.name} contract downloaded.` });
+    toast({ title: 'Live OpenAPI file exported', description: `${config.schemeCode} contract downloaded from the API server.` });
   };
 
   if (!scheme && schemes.length === 0) {
@@ -311,6 +322,31 @@ export default function ApiCollection() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><Layers3 className="h-5 w-5" /></div>
           <h1 className="mt-5 text-xl font-semibold text-slate-800">No schemes configured</h1>
           <p className="mt-2 text-sm text-slate-500">Add a scheme to inspect its integration contract.</p>
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <AdminLayout>
+        <div className="mx-auto max-w-5xl py-16 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><Server className="h-5 w-5" /></div>
+          <h1 className="mt-5 text-xl font-semibold text-slate-800">Live API contract unavailable</h1>
+          <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">{loadError}</p>
+          <p className="mt-3 text-xs text-slate-400">The local endpoint reference is intentionally not shown when the server cannot confirm it.</p>
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  if (isLoading || !config) {
+    return (
+      <AdminLayout>
+        <div className="mx-auto max-w-5xl py-16 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><Server className="h-5 w-5" /></div>
+          <h1 className="mt-5 text-xl font-semibold text-slate-800">Loading live API contract</h1>
+          <p className="mt-2 text-sm text-slate-500">Reading the published scheme endpoints from the API server.</p>
         </div>
       </AdminLayout>
     );
@@ -342,7 +378,7 @@ export default function ApiCollection() {
                 </SelectContent>
               </Select>
             </div>
-            <Button variant="outline" className="h-11 gap-2 bg-white" onClick={exportOpenApi}>
+            <Button variant="outline" className="h-11 gap-2 bg-white" onClick={exportOpenApi} disabled={config.publicationStatus !== 'published' || !openApiDocument}>
               <ArrowDownToLine className="h-4 w-4" /> Export OpenAPI
             </Button>
           </div>
@@ -355,7 +391,7 @@ export default function ApiCollection() {
           </div>
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500"><Layers3 className="h-4 w-4 text-amber-600" /> Published contract</div>
-            <div className="mt-2 flex items-center gap-2"><span className="font-mono text-sm font-semibold text-slate-700">{config.apiVersion}</span><Badge variant="success" className="gap-1"><Check className="h-3 w-3" /> Current</Badge></div>
+            <div className="mt-2 flex items-center gap-2"><span className="font-mono text-sm font-semibold text-slate-700">{config.apiVersion}</span><StatusBadge status={config.publicationStatus} /></div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500"><ShieldCheck className="h-4 w-4 text-emerald-600" /> Collection coverage</div>
@@ -386,7 +422,10 @@ export default function ApiCollection() {
                     <div className="flex items-center gap-2"><span className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{selectedModule?.shortName}</span><span className="text-slate-300">/</span><span className="text-xs text-slate-400">{selectedModule?.version}</span></div>
                     <h2 className="mt-1 text-lg font-bold text-slate-800">{selectedModule?.name}</h2>
                   </div>
-                  <div className="text-xs text-slate-400">Published {config.publishedAt}</div>
+                  <div className="text-right text-xs text-slate-400">
+                    <div>{config.publicationStatus === 'published' ? 'Published' : 'Contract status'} {new Date(config.publishedAt).toLocaleString()}</div>
+                    <div className="mt-1 font-medium text-slate-500">Source: live API server</div>
+                  </div>
                 </div>
                 <div className="mt-5 flex gap-2 overflow-x-auto pb-0.5">
                   {selectedModule?.endpoints.map((endpoint) => (
@@ -398,6 +437,7 @@ export default function ApiCollection() {
                     >
                       <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${endpoint.id === selectedEndpoint?.id ? methodStyles[endpoint.method] : 'border-slate-200 bg-slate-50 text-slate-500'}`}>{endpoint.method}</span>
                       <span>{endpoint.name}</span>
+                      <StatusBadge status={endpoint.status} />
                     </button>
                   ))}
                 </div>
@@ -413,6 +453,10 @@ export default function ApiCollection() {
                     </div>
                      <h3 className="mt-4 text-xl font-bold tracking-tight text-slate-900">{selectedEndpoint.name}</h3>
                     <p className="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">{selectedEndpoint.summary}</p>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <StatusBadge status={selectedEndpoint.status} />
+                      <span className="text-xs text-slate-400">{selectedEndpoint.statusReason ?? 'This route is implemented and included in the live OpenAPI document.'}</span>
+                    </div>
                   </section>
 
                    <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#172331] shadow-lg">
@@ -437,7 +481,7 @@ export default function ApiCollection() {
                        <div className="flex flex-col gap-2 sm:flex-row">
                          <span className={`inline-flex h-10 items-center justify-center rounded-md border px-3 font-mono text-xs font-bold ${methodStyles[selectedEndpoint.method]}`}>{selectedEndpoint.method}</span>
                          <Input value={requestUrl} onChange={(event) => setRequestUrl(event.target.value)} className="h-10 flex-1 border-slate-600 bg-slate-900 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:ring-emerald-500" aria-label="Request URL" />
-                         <Button onClick={sendRequest} disabled={isSending} className="h-10 gap-2 bg-emerald-600 px-5 text-white hover:bg-emerald-500">
+                         <Button onClick={sendRequest} disabled={isSending || selectedEndpoint.status === 'unavailable'} className="h-10 gap-2 bg-emerald-600 px-5 text-white hover:bg-emerald-500">
                            <Play className="h-3.5 w-3.5 fill-current" /> {isSending ? 'Sending…' : 'Send'}
                          </Button>
                        </div>
@@ -532,7 +576,7 @@ export default function ApiCollection() {
 
                   <div className="flex flex-col gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2 text-xs text-slate-500"><FileJson className="h-4 w-4 text-primary" /><span>Need the machine-readable contract?</span></div>
-                    <Button onClick={exportOpenApi} className="gap-2"><ArrowDownToLine className="h-4 w-4" /> Export this endpoint as OpenAPI</Button>
+                     <Button onClick={exportOpenApi} disabled={selectedEndpoint.status !== 'published' || !openApiDocument} className="gap-2"><ArrowDownToLine className="h-4 w-4" /> Export live OpenAPI</Button>
                   </div>
                 </div>
               )}
