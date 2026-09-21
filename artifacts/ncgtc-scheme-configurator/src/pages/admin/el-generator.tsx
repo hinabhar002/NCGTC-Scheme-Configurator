@@ -314,6 +314,47 @@ const defaultForm = {
   productGroup: 'Product I' as Scheme['productGroup'],
 };
 
+type GeneratorMode = 'chooser' | 'new' | 'copy';
+
+function cloneBaselineFlows() {
+  return flows.map((flow) => ({ ...flow, fields: flow.fields.map((field) => ({ ...field })) }));
+}
+
+function baselineEnabledFields() {
+  return Object.fromEntries(flows.map((flow) => [flow.key, flow.fields.map((field) => field.tag)])) as Record<FlowKey, string[]>;
+}
+
+function schemeFieldToELField(field: SchemeFieldDefinition): ELField {
+  return {
+    id: field.id || field.key,
+    tag: field.key,
+    label: field.label,
+    description: field.description,
+    type: field.type,
+    requirement: field.requirement,
+    validation: field.validation,
+    category: field.flow || 'Copied scheme field',
+    catalogKey: field.masterKey as ELCodeMasterKey | undefined,
+    conditionField: field.rules?.conditionField,
+    conditionOperator: field.rules?.conditionOperator,
+    conditionValue: field.rules?.conditionValue,
+    min: field.rules?.min,
+    max: field.rules?.max,
+    pattern: field.rules?.pattern,
+    errorMessage: field.rules?.errorMessage,
+  };
+}
+
+function fieldsForCopiedFlow(source: Scheme, flow: ELFlow) {
+  const sourceFields = source.fields || [];
+  const flowTerms = [flow.key, flow.shortLabel, flow.label].map((term) => term.toLowerCase());
+  const matchingFields = sourceFields.filter((field) => {
+    const sourceFlow = field.flow.toLowerCase();
+    return flowTerms.some((term) => sourceFlow.includes(term) || term.includes(sourceFlow));
+  });
+  return matchingFields.length ? matchingFields.map(schemeFieldToELField) : flow.fields.map((field) => ({ ...field }));
+}
+
 function escapeXml(value: string) {
   return value.replace(/[<>&'"]/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[character] || character));
 }
