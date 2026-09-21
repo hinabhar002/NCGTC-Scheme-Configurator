@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { Scheme, SchemeSection, SectionType } from '@/store/schema';
+import { Scheme, SchemeFieldDefinition, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Card } from '@/components/ui/card';
-import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 export default function Configurator() {
@@ -36,13 +36,19 @@ export default function Configurator() {
     lastUpdated: new Date().toISOString(),
     sections: [],
     documents: [],
-    mlis: []
+    mlis: [],
+    fields: [],
+    masters: [],
   };
 
   const [draft, setDraft] = useState<Scheme>(initialDraft);
   const [activeTab, setActiveTab] = useState('basic');
   const [editingSection, setEditingSection] = useState<SchemeSection | null>(null);
   const [isSectionDialogOpen, setIsSectionDialogOpen] = useState(false);
+  const [editingField, setEditingField] = useState<SchemeFieldDefinition | null>(null);
+  const [editingMaster, setEditingMaster] = useState<SchemeMasterDefinition | null>(null);
+  const [isFieldDialogOpen, setIsFieldDialogOpen] = useState(false);
+  const [isMasterDialogOpen, setIsMasterDialogOpen] = useState(false);
 
   useEffect(() => {
     if (!isNew && params?.code) {
@@ -133,6 +139,76 @@ export default function Configurator() {
     });
   };
 
+  const openNewField = () => {
+    setEditingField({
+      id: `field-${Math.random().toString(36).substr(2, 9)}`,
+      key: '',
+      label: '',
+      type: 'Text',
+      requirement: 'Optional',
+      description: '',
+      validation: '',
+      flow: '',
+    });
+    setIsFieldDialogOpen(true);
+  };
+
+  const saveField = () => {
+    if (!editingField?.key.trim() || !editingField.label.trim()) {
+      toast({ title: 'Validation Error', description: 'Field key and label are required.', variant: 'destructive' });
+      return;
+    }
+    const duplicate = (draft.fields || []).some((field) => field.id !== editingField.id && field.key.toLowerCase() === editingField.key.trim().toLowerCase());
+    if (duplicate) {
+      toast({ title: 'Field key already exists', description: 'Use a unique key for this scheme field.', variant: 'destructive' });
+      return;
+    }
+    const nextField = { ...editingField, key: editingField.key.trim(), label: editingField.label.trim() };
+    setDraft((previous) => {
+      const fields = previous.fields || [];
+      return { ...previous, fields: fields.some((field) => field.id === nextField.id) ? fields.map((field) => field.id === nextField.id ? nextField : field) : [...fields, nextField] };
+    });
+    setIsFieldDialogOpen(false);
+    setEditingField(null);
+  };
+
+  const openNewMaster = () => {
+    setEditingMaster({
+      id: `master-${Math.random().toString(36).substr(2, 9)}`,
+      key: '',
+      label: '',
+      description: '',
+      source: 'Custom scheme master',
+      versionDate: new Date().toISOString().slice(0, 10),
+      values: [{ code: '', label: '', active: true }],
+    });
+    setIsMasterDialogOpen(true);
+  };
+
+  const saveMaster = () => {
+    if (!editingMaster?.key.trim() || !editingMaster.label.trim()) {
+      toast({ title: 'Validation Error', description: 'Master key and label are required.', variant: 'destructive' });
+      return;
+    }
+    const values = editingMaster.values.filter((value) => value.code.trim() && value.label.trim()).map((value) => ({ ...value, code: value.code.trim(), label: value.label.trim() }));
+    if (values.length === 0) {
+      toast({ title: 'Add at least one master value', description: 'Each master must have a code and label before it can be saved.', variant: 'destructive' });
+      return;
+    }
+    const duplicate = (draft.masters || []).some((master) => master.id !== editingMaster.id && master.key.toLowerCase() === editingMaster.key.trim().toLowerCase());
+    if (duplicate) {
+      toast({ title: 'Master key already exists', description: 'Use a unique key for this master data list.', variant: 'destructive' });
+      return;
+    }
+    const nextMaster = { ...editingMaster, key: editingMaster.key.trim(), label: editingMaster.label.trim(), values };
+    setDraft((previous) => {
+      const masters = previous.masters || [];
+      return { ...previous, masters: masters.some((master) => master.id === nextMaster.id) ? masters.map((master) => master.id === nextMaster.id ? nextMaster : master) : [...masters, nextMaster] };
+    });
+    setIsMasterDialogOpen(false);
+    setEditingMaster(null);
+  };
+
   return (
     <AdminLayout>
       <div className="flex items-center gap-4 mb-6">
@@ -173,6 +249,7 @@ export default function Configurator() {
             <TabsList className="bg-transparent space-x-2">
               <TabsTrigger value="basic" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Basic Info</TabsTrigger>
               <TabsTrigger value="sections" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Sections & Content</TabsTrigger>
+              <TabsTrigger value="schema" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Fields & Masters</TabsTrigger>
               <TabsTrigger value="documents" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Documents</TabsTrigger>
               <TabsTrigger value="mlis" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">MLIs</TabsTrigger>
             </TabsList>
@@ -308,6 +385,54 @@ export default function Configurator() {
                 ))}
               </div>
             )}
+          </TabsContent>
+
+          <TabsContent value="schema" className="p-6 m-0 border-0 focus-visible:ring-0">
+            <div className="mb-6 rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm leading-6 text-blue-900">
+              <Database className="mr-2 inline h-4 w-4" />
+              Add scheme-specific fields and master values here. These definitions are saved with the scheme and can be used later to generate Excel/XML layouts without creating a new page.
+            </div>
+            <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
+              <Card className="overflow-hidden border-border/60">
+                <div className="flex items-center justify-between border-b bg-slate-50/70 p-4">
+                  <div><h3 className="font-semibold text-foreground">Transaction fields</h3><p className="mt-1 text-xs text-muted-foreground">Define fields once, then associate them with a workflow and optional master list.</p></div>
+                  <Button onClick={openNewField} size="sm" className="gap-2"><ListPlus className="h-4 w-4" />Add field</Button>
+                </div>
+                <div className="p-4">
+                  {(draft.fields || []).length === 0 ? (
+                    <div className="rounded-lg border-2 border-dashed py-12 text-center"><ListPlus className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 font-medium text-slate-700">No custom fields yet</p><p className="mt-1 text-sm text-muted-foreground">Add a field for New CG, disbursement, claims, recovery, reports, or any future workflow.</p><Button onClick={openNewField} variant="outline" size="sm" className="mt-4 gap-2"><Plus className="h-4 w-4" />Add first field</Button></div>
+                  ) : (
+                    <div className="space-y-3">
+                      {(draft.fields || []).map((field) => (
+                        <div key={field.id} className="flex items-start gap-3 rounded-lg border p-3">
+                          <div className="mt-0.5 rounded-md bg-primary/10 p-2 text-primary"><ListPlus className="h-4 w-4" /></div>
+                          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-slate-800">{field.label}</p><Badge variant="outline" className="text-[10px]">{field.requirement}</Badge><Badge variant="secondary" className="text-[10px]">{field.type}</Badge></div><p className="mt-1 text-xs text-slate-500"><code>{field.key}</code>{field.flow ? ` · ${field.flow}` : ''}{field.masterKey ? ` · master: ${field.masterKey}` : ''}</p>{field.description && <p className="mt-1 text-xs text-slate-500">{field.description}</p>}</div>
+                          <div className="flex gap-1"><Button variant="ghost" size="icon" onClick={() => { setEditingField(field); setIsFieldDialogOpen(true); }} aria-label={`Edit ${field.label}`}><Pencil className="h-4 w-4" /></Button><Button variant="ghost" size="icon" className="text-destructive" onClick={() => setDraft((previous) => ({ ...previous, fields: (previous.fields || []).filter((item) => item.id !== field.id) }))} aria-label={`Delete ${field.label}`}><Trash2 className="h-4 w-4" /></Button></div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              <Card className="overflow-hidden border-border/60">
+                <div className="flex items-center justify-between border-b bg-slate-50/70 p-4">
+                  <div><h3 className="font-semibold text-foreground">Master data</h3><p className="mt-1 text-xs text-muted-foreground">Create custom code lists and maintain their version date.</p></div>
+                  <Button onClick={openNewMaster} size="sm" className="gap-2"><Database className="h-4 w-4" />Add master</Button>
+                </div>
+                <div className="p-4">
+                  {(draft.masters || []).length === 0 ? (
+                    <div className="rounded-lg border-2 border-dashed py-12 text-center"><Database className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-3 font-medium text-slate-700">No custom masters yet</p><p className="mt-1 text-sm text-muted-foreground">Add values such as product type, borrower category, district, or status.</p><Button onClick={openNewMaster} variant="outline" size="sm" className="mt-4 gap-2"><Plus className="h-4 w-4" />Add first master</Button></div>
+                  ) : (
+                    <div className="space-y-3">
+                      {(draft.masters || []).map((master) => (
+                        <div key={master.id} className="rounded-lg border p-3"><div className="flex items-start gap-3"><div className="mt-0.5 rounded-md bg-emerald-50 p-2 text-emerald-600"><Database className="h-4 w-4" /></div><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-semibold text-slate-800">{master.label}</p><Badge variant="outline" className="text-[10px]">{master.values.length} values</Badge></div><p className="mt-1 text-xs text-slate-500"><code>{master.key}</code> · {master.source} · {master.versionDate}</p></div><div className="flex gap-1"><Button variant="ghost" size="icon" onClick={() => { setEditingMaster(master); setIsMasterDialogOpen(true); }} aria-label={`Edit ${master.label}`}><Pencil className="h-4 w-4" /></Button><Button variant="ghost" size="icon" className="text-destructive" onClick={() => setDraft((previous) => ({ ...previous, masters: (previous.masters || []).filter((item) => item.id !== master.id) }))} aria-label={`Delete ${master.label}`}><Trash2 className="h-4 w-4" /></Button></div></div><div className="mt-3 flex flex-wrap gap-1.5">{master.values.slice(0, 8).map((value) => <span key={value.code} className={`rounded bg-slate-50 px-2 py-1 text-[11px] ${value.active ? 'text-slate-600' : 'text-slate-400 line-through'}`}><code>{value.code}</code> · {value.label}</span>)}{master.values.length > 8 && <span className="px-2 py-1 text-[11px] text-slate-400">+{master.values.length - 8} more</span>}</div></div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </Card>
+            </div>
           </TabsContent>
 
           <TabsContent value="documents" className="p-6 m-0 border-0 focus-visible:ring-0">
@@ -459,6 +584,34 @@ export default function Configurator() {
             <Button variant="outline" onClick={() => setIsSectionDialogOpen(false)}>Cancel</Button>
             <Button onClick={handleSaveSection}>Save Section</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isFieldDialogOpen} onOpenChange={setIsFieldDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader><DialogTitle>{editingField?.id && (draft.fields || []).some((field) => field.id === editingField.id) ? 'Edit transaction field' : 'Add transaction field'}</DialogTitle></DialogHeader>
+          {editingField && <div className="grid gap-4 py-4">
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-key">Field key</Label><Input id="field-key" value={editingField.key} onChange={(event) => setEditingField({ ...editingField, key: event.target.value.replace(/\s/g, '').toLowerCase() })} placeholder="e.g. projecttype" className="mt-1.5" /><p className="mt-1 text-[11px] text-muted-foreground">Stable identifier used in generated layouts.</p></div><div><Label htmlFor="field-label">Display label</Label><Input id="field-label" value={editingField.label} onChange={(event) => setEditingField({ ...editingField, label: event.target.value })} placeholder="Project type" className="mt-1.5" /></div></div>
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label>Field type</Label><Select value={editingField.type} onValueChange={(value: SchemeFieldType) => setEditingField({ ...editingField, type: value, masterKey: value === 'List' ? editingField.masterKey : undefined })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Text', 'Alphanumeric', 'Number', 'Decimal', 'Date', 'List', 'Boolean'] as SchemeFieldType[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><div><Label>Requirement</Label><Select value={editingField.requirement} onValueChange={(value: SchemeFieldRequirement) => setEditingField({ ...editingField, requirement: value })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Mandatory', 'Optional', 'Conditional'] as SchemeFieldRequirement[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div></div>
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-flow">Workflow / layout</Label><Input id="field-flow" value={editingField.flow} onChange={(event) => setEditingField({ ...editingField, flow: event.target.value })} placeholder="New CG, Disbursement, Claims..." className="mt-1.5" /></div><div><Label>Master data source</Label><Select value={editingField.masterKey || 'none'} onValueChange={(value) => setEditingField({ ...editingField, masterKey: value === 'none' ? undefined : value })} disabled={editingField.type !== 'List'}><SelectTrigger className="mt-1.5"><SelectValue placeholder="No master" /></SelectTrigger><SelectContent><SelectItem value="none">No master</SelectItem>{(draft.masters || []).map((master) => <SelectItem key={master.key} value={master.key}>{master.label} ({master.key})</SelectItem>)}</SelectContent></Select></div></div>
+            <div><Label htmlFor="field-description">Description</Label><Textarea id="field-description" value={editingField.description} onChange={(event) => setEditingField({ ...editingField, description: event.target.value })} placeholder="What this field captures" className="mt-1.5 h-20" /></div>
+            <div><Label htmlFor="field-validation">Validation / condition</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or conditional rule" className="mt-1.5" /></div>
+          </div>}
+          <DialogFooter><Button variant="outline" onClick={() => setIsFieldDialogOpen(false)}>Cancel</Button><Button onClick={saveField}>Save field</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isMasterDialogOpen} onOpenChange={setIsMasterDialogOpen}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>{editingMaster?.id && (draft.masters || []).some((master) => master.id === editingMaster.id) ? 'Edit master data' : 'Add master data'}</DialogTitle></DialogHeader>
+          {editingMaster && <div className="grid gap-4 py-4">
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="master-key">Master key</Label><Input id="master-key" value={editingMaster.key} onChange={(event) => setEditingMaster({ ...editingMaster, key: event.target.value.replace(/\s/g, '').toLowerCase() })} placeholder="e.g. projecttype" className="mt-1.5" /></div><div><Label htmlFor="master-label">Master label</Label><Input id="master-label" value={editingMaster.label} onChange={(event) => setEditingMaster({ ...editingMaster, label: event.target.value })} placeholder="Project type" className="mt-1.5" /></div></div>
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="master-source">Source / owner</Label><Input id="master-source" value={editingMaster.source} onChange={(event) => setEditingMaster({ ...editingMaster, source: event.target.value })} placeholder="Custom scheme master or official workbook" className="mt-1.5" /></div><div><Label htmlFor="master-version">Version date</Label><Input id="master-version" type="date" value={editingMaster.versionDate} onChange={(event) => setEditingMaster({ ...editingMaster, versionDate: event.target.value })} className="mt-1.5" /></div></div>
+            <div><Label htmlFor="master-description">Description</Label><Textarea id="master-description" value={editingMaster.description} onChange={(event) => setEditingMaster({ ...editingMaster, description: event.target.value })} placeholder="When this master should be used" className="mt-1.5 h-20" /></div>
+            <div className="flex items-center justify-between border-b pb-2"><div><Label className="text-base">Master values</Label><p className="text-xs text-muted-foreground">Codes are stored with labels and can be deactivated without deleting historical values.</p></div><Button type="button" variant="outline" size="sm" onClick={() => setEditingMaster({ ...editingMaster, values: [...editingMaster.values, { code: '', label: '', active: true }] })}><Plus className="mr-2 h-4 w-4" />Add value</Button></div>
+            <div className="space-y-2">{editingMaster.values.map((value: SchemeMasterValue, index) => <div key={`${editingMaster.id}-${index}`} className="grid grid-cols-[0.7fr_1fr_auto_auto] items-center gap-2"><Input aria-label={`Code ${index + 1}`} value={value.code} onChange={(event) => { const values = [...editingMaster.values]; values[index] = { ...values[index], code: event.target.value }; setEditingMaster({ ...editingMaster, values }); }} placeholder="Code" /><Input aria-label={`Label ${index + 1}`} value={value.label} onChange={(event) => { const values = [...editingMaster.values]; values[index] = { ...values[index], label: event.target.value }; setEditingMaster({ ...editingMaster, values }); }} placeholder="Label" /><label className="flex items-center gap-1 text-xs text-slate-500"><input type="checkbox" checked={value.active} onChange={(event) => { const values = [...editingMaster.values]; values[index] = { ...values[index], active: event.target.checked }; setEditingMaster({ ...editingMaster, values }); }} />Active</label><Button type="button" variant="ghost" size="icon" className="text-destructive" onClick={() => setEditingMaster({ ...editingMaster, values: editingMaster.values.filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Remove value ${index + 1}`}><Trash2 className="h-4 w-4" /></Button></div>)}</div>
+          </div>}
+          <DialogFooter><Button variant="outline" onClick={() => setIsMasterDialogOpen(false)}>Cancel</Button><Button onClick={saveMaster}>Save master</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </AdminLayout>

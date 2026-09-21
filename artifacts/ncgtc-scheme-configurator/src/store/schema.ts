@@ -26,6 +26,37 @@ export interface MLI {
   status: 'active' | 'inactive';
 }
 
+export type SchemeFieldType = 'Text' | 'Alphanumeric' | 'Number' | 'Decimal' | 'Date' | 'List' | 'Boolean';
+export type SchemeFieldRequirement = 'Mandatory' | 'Optional' | 'Conditional';
+
+export interface SchemeFieldDefinition {
+  id: string;
+  key: string;
+  label: string;
+  type: SchemeFieldType;
+  requirement: SchemeFieldRequirement;
+  description: string;
+  validation: string;
+  flow: string;
+  masterKey?: string;
+}
+
+export interface SchemeMasterValue {
+  code: string;
+  label: string;
+  active: boolean;
+}
+
+export interface SchemeMasterDefinition {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  source: string;
+  versionDate: string;
+  values: SchemeMasterValue[];
+}
+
 export interface Scheme {
   id: string;
   code: string;
@@ -42,6 +73,8 @@ export interface Scheme {
   sections: SchemeSection[];
   documents: SchemeDocument[];
   mlis: MLI[];
+  fields?: SchemeFieldDefinition[];
+  masters?: SchemeMasterDefinition[];
 }
 
 export type ELCodeMasterKey =
