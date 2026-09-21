@@ -76,6 +76,13 @@ const modules = {
     description: 'Review scheme performance, exposure, claims movement and recovery outcomes in one place.',
     icon: TrendingUp,
   },
+  '/admin/submissions': {
+    key: 'submissions',
+    title: 'Configured submissions',
+    eyebrow: 'Operations / Intake review',
+    description: 'Review records submitted through each scheme’s configured form and Excel channels.',
+    icon: ClipboardCheck,
+  },
 } as const;
 
 type ModuleKey = keyof typeof modules;
@@ -420,6 +427,44 @@ function ReportsModule() {
   );
 }
 
+function SubmissionsModule() {
+  const { submissions, schemes } = useStore();
+  const [query, setQuery] = useState('');
+  const filtered = submissions.filter((item) => {
+    const scheme = schemes.find((candidate) => candidate.code === item.schemeCode);
+    return `${item.schemeCode} ${scheme?.name || ''} ${item.sourceName || ''} ${item.status}`.toLowerCase().includes(query.toLowerCase());
+  });
+
+  return (
+    <>
+      <div className="mb-6 grid gap-4 md:grid-cols-3">
+        <Metric label="Total submissions" value={submissions.length.toString()} detail="Saved through configured channels" icon={ClipboardCheck} />
+        <Metric label="Form entries" value={submissions.filter((item) => item.channelType === 'form').length.toString()} detail="One-record submissions" icon={FileCheck2} tone="green" />
+        <Metric label="Needs review" value={submissions.filter((item) => item.status === 'needs_review').length.toString()} detail="Warn-mode validation items" icon={FileWarning} tone="orange" />
+      </div>
+      <DataTableToolbar query={query} setQuery={setQuery} placeholder="Search scheme, file or status..." />
+      <Card className="mt-3 overflow-hidden border-slate-200 shadow-sm">
+        {filtered.length ? (
+          <SimpleTable headers={['Scheme', 'Channel', 'Source / row', 'Submitted', 'Status', 'Validation']}>
+            {filtered.map((item) => (
+              <tr key={item.id} className="border-t border-slate-100 align-top">
+                <td className="px-5 py-4"><p className="font-semibold">{item.schemeCode}</p><p className="text-xs text-slate-400">{schemes.find((scheme) => scheme.code === item.schemeCode)?.name}</p></td>
+                <td className="px-5 py-4 capitalize">{item.channelType === 'bulkExcel' ? 'Bulk Excel' : 'Form entry'}</td>
+                <td className="px-5 py-4">{item.sourceName || 'Guided form'}{item.rowNumber ? <span className="block text-xs text-slate-400">Row {item.rowNumber}</span> : null}</td>
+                <td className="px-5 py-4">{formatDate(item.submittedAt)}</td>
+                <td className="px-5 py-4"><StatusPill tone={item.status === 'submitted' ? 'success' : 'warning'}>{item.status}</StatusPill></td>
+                <td className="max-w-xs px-5 py-4 text-xs text-slate-500">{item.validationMessages.length ? item.validationMessages.join(' ') : 'Passed all configured rules.'}</td>
+              </tr>
+            ))}
+          </SimpleTable>
+        ) : (
+          <div className="p-10 text-center text-sm text-slate-500">No configured submissions match this search.</div>
+        )}
+      </Card>
+    </>
+  );
+}
+
 function ChecklistItem({ label, count, total }: { label: string; count: number; total: number }) {
   const percentage = total ? Math.round((count / total) * 100) : 0;
   return <div className="rounded-xl border border-slate-100 bg-slate-50 p-4"><div className="flex items-center justify-between text-sm"><span className="font-medium text-slate-700">{label}</span><span className="font-bold text-primary">{percentage}%</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percentage}%` }} /></div><p className="mt-2 text-xs text-slate-500">{count} of {total} records complete</p></div>;
@@ -445,6 +490,7 @@ export default function OperationsPage() {
     config.key === 'npa-standardization' ? <NpaModule standardization /> :
     config.key === 'claims' ? <ClaimsModule /> :
     config.key === 'recovery' ? <RecoveryModule /> :
+    config.key === 'submissions' ? <SubmissionsModule /> :
     <ReportsModule />;
 
   return <AdminLayout><ModuleHeader config={config} />{content}</AdminLayout>;

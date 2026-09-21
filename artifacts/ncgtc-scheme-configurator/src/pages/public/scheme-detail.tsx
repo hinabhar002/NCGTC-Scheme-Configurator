@@ -2,9 +2,10 @@ import { useRoute } from 'wouter';
 import { useStore } from '@/store';
 import { PublicLayout } from '@/components/layouts';
 import { Badge } from '@/components/ui/badge';
-import { ArrowLeft, CheckCircle2, FileText, Calendar, Building2, HelpCircle, ClipboardPenLine, FileSpreadsheet } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, FileText, Calendar, Building2, HelpCircle } from 'lucide-react';
 import { Link } from 'wouter';
 import { SchemeSection } from '@/store/schema';
+import { SchemeSubmissionPanel } from '@/components/scheme-submission';
 
 export default function SchemeDetail() {
   const [, params] = useRoute('/schemes/:slug');
@@ -169,24 +170,7 @@ export default function SchemeDetail() {
 
           <div className="bg-muted/30 rounded-xl p-6 border">
             <h4 className="font-bold text-foreground mb-4">Available submission options</h4>
-            <div className="space-y-3">
-              {(scheme.inputChannels || []).filter((channel) => channel.enabled).map((channel) => (
-                <div key={channel.id} className="rounded-lg border bg-white p-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    {channel.type === 'form' ? <ClipboardPenLine className="h-4 w-4 text-primary" /> : <FileSpreadsheet className="h-4 w-4 text-emerald-600" />}
-                    {channel.label}
-                  </div>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{channel.notes}</p>
-                  {channel.workflows && <p className="mt-2 text-[11px] font-medium text-primary">Workflows: {channel.workflows}</p>}
-                  {channel.type === 'bulkExcel' && (
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {channel.templateFileName || 'Excel template'} · {channel.sheetName || 'Sheet1'} · up to {channel.maxRows || 5000} rows
-                    </p>
-                  )}
-                </div>
-              ))}
-              {!(scheme.inputChannels || []).some((channel) => channel.enabled) && <p className="text-sm text-muted-foreground">Submission options are being configured.</p>}
-            </div>
+            <SchemeSubmissionPanel scheme={scheme} />
           </div>
 
           <div className="bg-muted/30 rounded-xl p-6 border">

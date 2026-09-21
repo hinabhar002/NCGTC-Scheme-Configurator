@@ -86,6 +86,20 @@ export interface SchemeInputChannel {
   notes: string;
 }
 
+export type SchemeSubmissionStatus = 'submitted' | 'needs_review';
+
+export interface SchemeSubmission {
+  id: string;
+  schemeCode: string;
+  channelType: SchemeInputChannelType;
+  sourceName?: string;
+  rowNumber?: number;
+  values: Record<string, unknown>;
+  validationMessages: string[];
+  status: SchemeSubmissionStatus;
+  submittedAt: string;
+}
+
 export function createDefaultSchemeInputChannels(): SchemeInputChannel[] {
   return [
     { id: 'form-entry', type: 'form', label: 'Form-based entry', enabled: true, workflows: '', validationMode: 'strict', notes: 'Capture one record at a time through a guided form.' },
