@@ -21,7 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AdminLayout } from '@/components/layouts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -33,6 +33,12 @@ import { getReportsForScheme } from '@/data/report-catalog';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
+
+const formatCompactAmount = (amount: number) => {
+  if (amount >= 10000000) return `₹${(amount / 10000000).toFixed(2)} Cr`;
+  if (amount >= 100000) return `₹${(amount / 100000).toFixed(2)} L`;
+  return formatCurrency(amount);
+};
 
 const formatDate = (value: string) =>
   new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value));
@@ -632,13 +638,50 @@ function ReportSchedulesModule() {
 }
 
 function ReportsModule() {
-  const { schemes, disbursements, npaRecords, claims, recoveries } = useStore();
+  const { schemes, disbursements, npaRecords, claims, recoveries, submissions } = useStore();
   const [activeTab, setActiveTab] = useState<'overview' | 'schedules'>('overview');
-  const schemeData = schemes.slice(0, 8).map((scheme) => ({
-    name: scheme.code,
-    disbursement: disbursements.filter((item) => item.schemeCode === scheme.code).reduce((sum, item) => sum + item.amount, 0) / 100000,
-    claims: claims.filter((item) => item.schemeCode === scheme.code).reduce((sum, item) => sum + item.claimAmount, 0) / 100000,
-  })).filter((item) => item.disbursement || item.claims);
+  const schemeStats = schemes.map((scheme) => {
+    const schemeDisbursements = disbursements.filter((item) => item.schemeCode === scheme.code);
+    const schemeClaims = claims.filter((item) => item.schemeCode === scheme.code);
+    const schemeRecoveries = recoveries.filter((item) => item.schemeCode === scheme.code);
+    const schemeNpa = npaRecords.filter((item) => item.schemeCode === scheme.code);
+    const schemeSubmissions = submissions.filter((item) => item.schemeCode === scheme.code);
+    const disbursement = schemeDisbursements.reduce((sum, item) => sum + item.amount, 0);
+    const claimsAmount = schemeClaims.reduce((sum, item) => sum + item.claimAmount, 0);
+    const recovery = schemeRecoveries.reduce((sum, item) => sum + item.amount, 0);
+    const npaOutstanding = schemeNpa.filter((item) => item.status === 'npa').reduce((sum, item) => sum + item.outstanding, 0);
+
+    return {
+      code: scheme.code,
+      name: scheme.name,
+      disbursement,
+      claims: claimsAmount,
+      recovery,
+      npaOutstanding,
+      borrowers: schemeDisbursements.reduce((sum, item) => sum + item.borrowerCount, 0),
+      submissions: schemeSubmissions.length,
+      totalMovement: disbursement + claimsAmount + recovery,
+    };
+  });
+  const schemeData = schemeStats
+    .filter((item) => item.totalMovement || item.npaOutstanding || item.submissions)
+    .sort((a, b) => b.totalMovement - a.totalMovement)
+    .slice(0, 8)
+    .map((item) => ({
+      name: item.code,
+      disbursement: item.disbursement / 100000,
+      claims: item.claims / 100000,
+      recovery: item.recovery / 100000,
+    }));
+  const schemeShareData = schemeStats
+    .filter((item) => item.disbursement > 0)
+    .sort((a, b) => b.disbursement - a.disbursement)
+    .slice(0, 6)
+    .map((item, index) => ({
+      name: item.code,
+      value: item.disbursement,
+      color: ['#155E93', '#0E7490', '#16A6A0', '#F59E0B', '#F97316', '#94A3B8'][index],
+    }));
   const statusData = [
     { name: 'Published', value: schemes.filter((scheme) => scheme.status === 'published').length, color: '#155E93' },
     { name: 'Draft', value: schemes.filter((scheme) => scheme.status === 'draft').length, color: '#FA9D1C' },
@@ -647,6 +690,13 @@ function ReportsModule() {
   const totalExposure = disbursements.reduce((sum, item) => sum + item.amount, 0);
   const totalClaims = claims.reduce((sum, item) => sum + item.claimAmount, 0);
   const totalRecovery = recoveries.reduce((sum, item) => sum + item.amount, 0);
+  const totalNpaOutstanding = npaRecords.filter((item) => item.status === 'npa').reduce((sum, item) => sum + item.outstanding, 0);
+  const totalBorrowers = disbursements.reduce((sum, item) => sum + item.borrowerCount, 0);
+  const totalMovement = totalExposure + totalClaims + totalRecovery;
+  const highestScheme = schemeStats.reduce<(typeof schemeStats)[number] | null>((highest, current) => (
+    !highest || current.totalMovement > highest.totalMovement ? current : highest
+  ), null);
+  const highestSchemeShare = totalExposure && highestScheme ? Math.round((highestScheme.disbursement / totalExposure) * 100) : 0;
 
   return (
     <>
@@ -676,35 +726,119 @@ function ReportsModule() {
       </div>
       {activeTab === 'schedules' ? <ReportSchedulesModule /> : (
         <>
+          <div className="mb-6 grid gap-5 xl:grid-cols-[1.35fr_0.65fr]">
+            <Card className="overflow-hidden border-0 bg-gradient-to-br from-primary via-sky-800 to-slate-950 text-white shadow-lg">
+              <CardContent className="relative p-6">
+                <div className="absolute -right-12 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl" />
+                <div className="relative">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-100">NCGTC portfolio movement</p>
+                      <h2 className="mt-3 text-3xl font-bold tracking-tight">{formatCompactAmount(totalMovement)}</h2>
+                      <p className="mt-2 max-w-lg text-sm leading-6 text-sky-100">Combined disbursements, claims and recovery/refund activity recorded across the configured schemes.</p>
+                    </div>
+                    <div className="hidden rounded-2xl border border-white/20 bg-white/10 p-3 sm:block"><BadgeIndianRupee className="h-7 w-7" /></div>
+                  </div>
+                  <div className="mt-7 grid grid-cols-3 gap-3 border-t border-white/15 pt-4">
+                    <div><p className="text-xs text-sky-100">Disbursed</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalExposure)}</p></div>
+                    <div><p className="text-xs text-sky-100">Claims</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalClaims)}</p></div>
+                    <div><p className="text-xs text-sky-100">Recovery</p><p className="mt-1 text-lg font-bold">{formatCompactAmount(totalRecovery)}</p></div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 bg-white shadow-sm">
+              <CardHeader><CardTitle className="text-base">Network data snapshot</CardTitle><p className="text-xs text-slate-500">Live totals from the current workspace</p></CardHeader>
+              <CardContent className="grid grid-cols-2 gap-3 pt-0">
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Schemes</p><p className="mt-1 text-xl font-bold text-slate-950">{schemes.length}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Borrowers</p><p className="mt-1 text-xl font-bold text-slate-950">{totalBorrowers.toLocaleString('en-IN')}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Submissions</p><p className="mt-1 text-xl font-bold text-slate-950">{submissions.length}</p></div>
+                <div className="rounded-xl bg-rose-50 p-3"><p className="text-xs text-rose-600">NPA exposure</p><p className="mt-1 text-xl font-bold text-rose-700">{formatCompactAmount(totalNpaOutstanding)}</p></div>
+              </CardContent>
+            </Card>
+          </div>
           <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Disbursements" value={formatCurrency(totalExposure)} detail="Captured fund flow" icon={BadgeIndianRupee} />
+            <Metric label="Total disbursed" value={formatCurrency(totalExposure)} detail="Across all NCGTC schemes" icon={BadgeIndianRupee} />
             <Metric label="Claims exposure" value={formatCurrency(totalClaims)} detail={`${claims.length} claims registered`} icon={FileCheck2} tone="orange" />
-            <Metric label="NPA accounts" value={npaRecords.filter((item) => item.status === 'npa').length.toString()} detail="Active NPA markers" icon={ShieldAlert} tone="red" />
-            <Metric label="Recovery / refund" value={formatCurrency(totalRecovery)} detail="Recorded post-claim flow" icon={TrendingUp} tone="green" />
+            <Metric label="NPA exposure" value={formatCurrency(totalNpaOutstanding)} detail={`${npaRecords.filter((item) => item.status === 'npa').length} active NPA markers`} icon={ShieldAlert} tone="red" />
+            <Metric label="Borrowers covered" value={totalBorrowers.toLocaleString('en-IN')} detail="Across disbursement files" icon={Landmark} tone="green" />
           </div>
-          <div className="grid gap-6 xl:grid-cols-[1.55fr_0.75fr]">
-            <Card className="border-slate-200 shadow-sm">
-              <CardHeader><div className="flex items-center justify-between"><div><CardTitle className="text-base">Disbursement vs claims</CardTitle><p className="mt-1 text-xs text-slate-500">Amounts shown in ₹ lakh for the current workspace records.</p></div><Button variant="outline" size="sm" className="gap-2"><ArrowUpRight className="h-4 w-4" />Export</Button></div></CardHeader>
-              <CardContent className="h-[320px]">
-                {schemeData.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={schemeData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" /><XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip formatter={(value) => [`₹${Number(value).toFixed(1)}L`, '']} /><Bar dataKey="disbursement" name="Disbursement" fill="#155E93" radius={[4, 4, 0, 0]} /><Bar dataKey="claims" name="Claims" fill="#FA9D1C" radius={[4, 4, 0, 0]} /></BarChart></ResponsiveContainer> : <EmptyState label="Add operational records to see the chart." />}
-              </CardContent>
-            </Card>
-            <Card className="border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Scheme catalogue</CardTitle></CardHeader>
-              <CardContent className="h-[320px]">
-                <ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={statusData} dataKey="value" nameKey="name" innerRadius={72} outerRadius={102} paddingAngle={4}>{statusData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer>
-                <div className="-mt-8 grid grid-cols-3 gap-2 text-center text-xs">{statusData.map((item) => <div key={item.name}><span className="font-bold text-slate-900">{item.value}</span><span className="ml-1 text-slate-500">{item.name}</span></div>)}</div>
-              </CardContent>
-            </Card>
-          </div>
-          <Card className="mt-6 border-slate-200 shadow-sm">
-            <CardHeader><CardTitle className="text-base">Operational checklist</CardTitle></CardHeader>
-            <CardContent className="grid gap-3 md:grid-cols-3">
-              <ChecklistItem label="Disbursement files verified" count={disbursements.filter((item) => item.status === 'verified').length} total={disbursements.length} />
-              <ChecklistItem label="NPA queue standardized" count={npaRecords.filter((item) => item.status === 'standard').length} total={npaRecords.length} />
-              <ChecklistItem label="Claims paid" count={claims.filter((item) => item.status === 'paid').length} total={claims.length} />
+          <Card className="border-slate-200 shadow-sm">
+            <CardHeader>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><CardTitle className="text-base">Scheme-wise amount comparison</CardTitle><p className="mt-1 text-xs text-slate-500">Values shown in ₹ lakh. Compare the NCGTC flow recorded for each scheme.</p></div>
+                <Button variant="outline" size="sm" className="gap-2"><ArrowUpRight className="h-4 w-4" />Export</Button>
+              </div>
+            </CardHeader>
+            <CardContent className="h-[380px]">
+              {schemeData.length ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={schemeData} barGap={8} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
+                    <XAxis dataKey="name" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => `${value}L`} />
+                    <Tooltip formatter={(value, name) => [`₹${Number(value).toFixed(1)}L`, name]} />
+                    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
+                    <Bar dataKey="disbursement" name="Disbursement" fill="#155E93" radius={[5, 5, 0, 0]} />
+                    <Bar dataKey="claims" name="Claims" fill="#F59E0B" radius={[5, 5, 0, 0]} />
+                    <Bar dataKey="recovery" name="Recovery / refund" fill="#16A6A0" radius={[5, 5, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : <EmptyState label="Add operational records to see scheme-wise amounts." />}
             </CardContent>
           </Card>
+          <div className="mt-6 grid gap-6 xl:grid-cols-[0.85fr_1.15fr]">
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Disbursement share by scheme</CardTitle><p className="text-xs text-slate-500">Contribution to the whole NCGTC disbursement value.</p></CardHeader>
+              <CardContent className="h-[330px]">
+                {schemeShareData.length ? (
+                  <>
+                    <ResponsiveContainer width="100%" height="78%">
+                      <PieChart>
+                        <Pie data={schemeShareData} dataKey="value" nameKey="name" innerRadius={62} outerRadius={98} paddingAngle={3}>
+                          {schemeShareData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}
+                        </Pie>
+                        <Tooltip formatter={(value) => formatCurrency(Number(value))} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                      {schemeShareData.map((item) => <div key={item.name}><span className="mx-auto mb-1 block h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} /><span className="font-semibold text-slate-700">{item.name}</span><span className="block text-slate-400">{totalExposure ? `${Math.round((item.value / totalExposure) * 100)}%` : '0%'}</span></div>)}
+                    </div>
+                  </>
+                ) : <EmptyState label="Add disbursements to see scheme contribution." />}
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Scheme-wise data stats</CardTitle><p className="text-xs text-slate-500">Ranked by total recorded movement, with portfolio coverage indicators.</p></CardHeader>
+              <CardContent className="space-y-4">
+                {schemeStats.filter((item) => item.totalMovement || item.npaOutstanding || item.submissions).sort((a, b) => b.totalMovement - a.totalMovement).slice(0, 5).map((item) => (
+                  <div key={item.code}>
+                    <div className="flex items-center justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{item.code}</p><p className="text-xs text-slate-400">{item.name}</p></div><p className="text-sm font-bold text-slate-900">{formatCompactAmount(item.totalMovement)}</p></div>
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-gradient-to-r from-primary to-cyan-400" style={{ width: `${highestScheme && highestScheme.totalMovement ? Math.max(5, Math.round((item.totalMovement / highestScheme.totalMovement) * 100)) : 0}%` }} /></div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.borrowers.toLocaleString('en-IN')} borrowers</span><span>{item.submissions} submissions</span><span>{formatCompactAmount(item.npaOutstanding)} NPA</span></div>
+                  </div>
+                ))}
+                {highestScheme && <div className="rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs text-sky-800"><strong>{highestScheme.code}</strong> currently contributes {highestSchemeShare}% of total disbursements and leads recorded scheme movement.</div>}
+              </CardContent>
+            </Card>
+          </div>
+          <div className="mt-6 grid gap-6 xl:grid-cols-[0.75fr_1.25fr]">
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Scheme catalogue status</CardTitle></CardHeader>
+              <CardContent className="h-[280px]">
+                <ResponsiveContainer width="100%" height="88%"><PieChart><Pie data={statusData} dataKey="value" nameKey="name" innerRadius={62} outerRadius={94} paddingAngle={4}>{statusData.map((entry) => <Cell key={entry.name} fill={entry.color} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer>
+                <div className="-mt-2 grid grid-cols-3 gap-2 text-center text-xs">{statusData.map((item) => <div key={item.name}><span className="font-bold text-slate-900">{item.value}</span><span className="ml-1 text-slate-500">{item.name}</span></div>)}</div>
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Operational checklist</CardTitle><p className="text-xs text-slate-500">Data quality and processing progress across the NCGTC workspace.</p></CardHeader>
+              <CardContent className="grid gap-3 md:grid-cols-3">
+                <ChecklistItem label="Disbursement files verified" count={disbursements.filter((item) => item.status === 'verified').length} total={disbursements.length} />
+                <ChecklistItem label="NPA queue standardized" count={npaRecords.filter((item) => item.status === 'standard').length} total={npaRecords.length} />
+                <ChecklistItem label="Claims paid" count={claims.filter((item) => item.status === 'paid').length} total={claims.length} />
+              </CardContent>
+            </Card>
+          </div>
         </>
       )}
     </>
