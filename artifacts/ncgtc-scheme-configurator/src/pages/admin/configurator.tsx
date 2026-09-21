@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
-import { Scheme, SchemeFieldDefinition, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
+import { Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputChannelType, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -15,12 +15,20 @@ import { Card } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
+function createDefaultInputChannels(): SchemeInputChannel[] {
+  return [
+    { id: 'form-entry', type: 'form', label: 'Form-based entry', enabled: true, workflows: '', validationMode: 'strict', notes: 'Capture one record at a time through a guided form.' },
+    { id: 'bulk-excel', type: 'bulkExcel', label: 'Bulk Excel upload', enabled: true, workflows: '', validationMode: 'strict', templateFileName: '', sheetName: 'Sheet1', headerRow: 1, maxRows: 5000, notes: 'Upload multiple records using the scheme Excel template.' },
+  ];
+}
+
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
   const isNew = !params?.code;
   const { schemes, addScheme, updateScheme } = useStore();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const schemeCode = params?.code;
 
   const initialDraft: Scheme = {
     id: `s-${Math.random().toString(36).substr(2, 9)}`,
@@ -39,6 +47,7 @@ export default function Configurator() {
     mlis: [],
     fields: [],
     masters: [],
+    inputChannels: createDefaultInputChannels(),
   };
 
   const [draft, setDraft] = useState<Scheme>(initialDraft);
@@ -51,16 +60,16 @@ export default function Configurator() {
   const [isMasterDialogOpen, setIsMasterDialogOpen] = useState(false);
 
   useEffect(() => {
-    if (!isNew && params?.code) {
-      const existing = schemes.find(s => s.code.toLowerCase() === params.code?.toLowerCase());
+    if (!isNew && schemeCode) {
+      const existing = schemes.find(s => s.code.toLowerCase() === schemeCode.toLowerCase());
       if (existing) {
-        setDraft({ ...existing });
+        setDraft({ ...existing, inputChannels: existing.inputChannels?.length ? existing.inputChannels : createDefaultInputChannels() });
       } else {
         toast({ title: 'Error', description: 'Scheme not found.', variant: 'destructive' });
         setLocation('/admin');
       }
     }
-  }, [isNew, params, schemes, setLocation, toast]);
+  }, [isNew, schemeCode, schemes]);
 
   const handleSave = (status: 'draft' | 'published') => {
     if (!draft.code || !draft.name) {
@@ -149,6 +158,7 @@ export default function Configurator() {
       description: '',
       validation: '',
       flow: '',
+      rules: {},
     });
     setIsFieldDialogOpen(true);
   };
@@ -209,6 +219,13 @@ export default function Configurator() {
     setEditingMaster(null);
   };
 
+  const updateInputChannel = (id: string, patch: Partial<SchemeInputChannel>) => {
+    setDraft((previous) => ({
+      ...previous,
+      inputChannels: (previous.inputChannels || createDefaultInputChannels()).map((channel) => channel.id === id ? { ...channel, ...patch } : channel),
+    }));
+  };
+
   return (
     <AdminLayout>
       <div className="flex items-center gap-4 mb-6">
@@ -250,6 +267,7 @@ export default function Configurator() {
               <TabsTrigger value="basic" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Basic Info</TabsTrigger>
               <TabsTrigger value="sections" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Sections & Content</TabsTrigger>
               <TabsTrigger value="schema" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Fields & Masters</TabsTrigger>
+              <TabsTrigger value="inputs" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Input Options</TabsTrigger>
               <TabsTrigger value="documents" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Documents</TabsTrigger>
               <TabsTrigger value="mlis" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">MLIs</TabsTrigger>
             </TabsList>
@@ -435,6 +453,31 @@ export default function Configurator() {
             </div>
           </TabsContent>
 
+          <TabsContent value="inputs" className="p-6 m-0 border-0 focus-visible:ring-0">
+            <div className="mb-6 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 text-sm leading-6 text-indigo-900">
+              <ListPlus className="mr-2 inline h-4 w-4" />
+              Choose how this scheme accepts each workflow. You can enable form-based entry, bulk Excel upload, or both for the same scheme. The settings are stored with the scheme and can be changed later.
+            </div>
+            <div className="grid gap-6 xl:grid-cols-2">
+              {(draft.inputChannels || createDefaultInputChannels()).map((channel) => (
+                <Card key={channel.id} className={`overflow-hidden border-2 ${channel.enabled ? 'border-primary/30' : 'border-slate-200'}`}>
+                  <div className="flex items-start justify-between gap-4 border-b bg-slate-50/70 p-5">
+                    <div className="flex items-start gap-3"><div className={`rounded-lg p-2.5 ${channel.type === 'form' ? 'bg-blue-50 text-primary' : 'bg-emerald-50 text-emerald-600'}`}><ListPlus className="h-5 w-5" /></div><div><h3 className="font-semibold text-slate-900">{channel.type === 'form' ? 'Form-based entry' : 'Bulk Excel upload'}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{channel.type === 'form' ? 'A guided screen for entering and validating one record at a time.' : 'An Excel template for validating and processing many records in one upload.'}</p></div></div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={channel.enabled} onChange={(event) => updateInputChannel(channel.id, { enabled: event.target.checked })} className="h-4 w-4 accent-primary" />Enabled</label>
+                  </div>
+                  <div className="space-y-4 p-5">
+                    <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor={`${channel.id}-label`}>Option label</Label><Input id={`${channel.id}-label`} value={channel.label} onChange={(event) => updateInputChannel(channel.id, { label: event.target.value })} placeholder={channel.type === 'form' ? 'Form-based entry' : 'Bulk Excel upload'} className="mt-1.5" /></div><div><Label htmlFor={`${channel.id}-workflows`}>Workflow coverage</Label><Input id={`${channel.id}-workflows`} value={channel.workflows} onChange={(event) => updateInputChannel(channel.id, { workflows: event.target.value })} placeholder="New CG, Disbursement, Claims" className="mt-1.5" /></div></div>
+                    {channel.type === 'bulkExcel' && <div className="grid gap-4 sm:grid-cols-3"><div><Label htmlFor={`${channel.id}-file`}>Template file name</Label><Input id={`${channel.id}-file`} value={channel.templateFileName || ''} onChange={(event) => updateInputChannel(channel.id, { templateFileName: event.target.value })} placeholder={`${draft.code || 'SCHEME'}_upload.xlsx`} className="mt-1.5" /></div><div><Label htmlFor={`${channel.id}-sheet`}>Sheet name</Label><Input id={`${channel.id}-sheet`} value={channel.sheetName || ''} onChange={(event) => updateInputChannel(channel.id, { sheetName: event.target.value })} placeholder="Sheet1" className="mt-1.5" /></div><div><Label htmlFor={`${channel.id}-header`}>Header row</Label><Input id={`${channel.id}-header`} type="number" min="1" value={channel.headerRow ?? 1} onChange={(event) => updateInputChannel(channel.id, { headerRow: Number(event.target.value) || 1 })} className="mt-1.5" /></div></div>}
+                    {channel.type === 'bulkExcel' && <div><Label htmlFor={`${channel.id}-maxrows`}>Maximum rows per upload</Label><Input id={`${channel.id}-maxrows`} type="number" min="1" value={channel.maxRows ?? 5000} onChange={(event) => updateInputChannel(channel.id, { maxRows: Number(event.target.value) || 1 })} className="mt-1.5 max-w-xs" /></div>}
+                    <div className="grid gap-4 sm:grid-cols-2"><div><Label>Validation behavior</Label><Select value={channel.validationMode} onValueChange={(value: SchemeInputValidationMode) => updateInputChannel(channel.id, { validationMode: value })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="strict">Strict · block invalid records</SelectItem><SelectItem value="warn">Warn · allow review before submit</SelectItem></SelectContent></Select></div><div><Label>Channel type</Label><div className="mt-1.5 flex h-10 items-center rounded-md border border-input bg-slate-50 px-3 text-sm text-slate-600">{channel.type === 'form' ? 'Form-based entry' : 'Bulk Excel upload'}</div></div></div>
+                    <div><Label htmlFor={`${channel.id}-notes`}>Instructions / notes</Label><Textarea id={`${channel.id}-notes`} value={channel.notes} onChange={(event) => updateInputChannel(channel.id, { notes: event.target.value })} placeholder="Explain who uses this option and what happens after submission." className="mt-1.5 min-h-[84px] resize-none" /></div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <div className="mt-6 rounded-lg border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500"><strong className="text-slate-700">Customizable per scheme:</strong> enable only the channels the scheme needs, assign different workflow coverage to each channel, and change the Excel template settings without changing application code.</div>
+          </TabsContent>
+
           <TabsContent value="documents" className="p-6 m-0 border-0 focus-visible:ring-0">
             <div className="text-center py-12 border-2 border-dashed rounded-lg bg-muted/10 max-w-4xl">
               <p className="text-muted-foreground">Document management is coming soon.</p>
@@ -592,10 +635,11 @@ export default function Configurator() {
           <DialogHeader><DialogTitle>{editingField?.id && (draft.fields || []).some((field) => field.id === editingField.id) ? 'Edit transaction field' : 'Add transaction field'}</DialogTitle></DialogHeader>
           {editingField && <div className="grid gap-4 py-4">
             <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-key">Field key</Label><Input id="field-key" value={editingField.key} onChange={(event) => setEditingField({ ...editingField, key: event.target.value.replace(/\s/g, '').toLowerCase() })} placeholder="e.g. projecttype" className="mt-1.5" /><p className="mt-1 text-[11px] text-muted-foreground">Stable identifier used in generated layouts.</p></div><div><Label htmlFor="field-label">Display label</Label><Input id="field-label" value={editingField.label} onChange={(event) => setEditingField({ ...editingField, label: event.target.value })} placeholder="Project type" className="mt-1.5" /></div></div>
-            <div className="grid gap-4 sm:grid-cols-2"><div><Label>Field type</Label><Select value={editingField.type} onValueChange={(value: SchemeFieldType) => setEditingField({ ...editingField, type: value, masterKey: value === 'List' ? editingField.masterKey : undefined })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Text', 'Alphanumeric', 'Number', 'Decimal', 'Date', 'List', 'Boolean'] as SchemeFieldType[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><div><Label>Requirement</Label><Select value={editingField.requirement} onValueChange={(value: SchemeFieldRequirement) => setEditingField({ ...editingField, requirement: value })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Mandatory', 'Optional', 'Conditional'] as SchemeFieldRequirement[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div></div>
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label>Data type</Label><Select value={editingField.type} onValueChange={(value: SchemeFieldType) => setEditingField({ ...editingField, type: value, masterKey: value === 'List' ? editingField.masterKey : undefined })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Text', 'Long Text', 'Alphanumeric', 'Email', 'Phone', 'Number', 'Decimal', 'Currency', 'Percentage', 'Date', 'DateTime', 'List', 'Boolean', 'File'] as SchemeFieldType[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><div><Label>Requirement rule</Label><Select value={editingField.requirement} onValueChange={(value: SchemeFieldRequirement) => setEditingField({ ...editingField, requirement: value })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Mandatory">Mandatory · always required</SelectItem><SelectItem value="Optional">Optional · may be blank</SelectItem><SelectItem value="Conditional">Conditional · required when a rule matches</SelectItem></SelectContent></Select></div></div>
             <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-flow">Workflow / layout</Label><Input id="field-flow" value={editingField.flow} onChange={(event) => setEditingField({ ...editingField, flow: event.target.value })} placeholder="New CG, Disbursement, Claims..." className="mt-1.5" /></div><div><Label>Master data source</Label><Select value={editingField.masterKey || 'none'} onValueChange={(value) => setEditingField({ ...editingField, masterKey: value === 'none' ? undefined : value })} disabled={editingField.type !== 'List'}><SelectTrigger className="mt-1.5"><SelectValue placeholder="No master" /></SelectTrigger><SelectContent><SelectItem value="none">No master</SelectItem>{(draft.masters || []).map((master) => <SelectItem key={master.key} value={master.key}>{master.label} ({master.key})</SelectItem>)}</SelectContent></Select></div></div>
+            {editingField.requirement === 'Conditional' && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-amber-800">Conditional requirement rule</p><p className="mt-1 text-xs leading-5 text-amber-700">This field becomes mandatory only when the selected condition is true.</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><div><Label htmlFor="condition-field">When field</Label><Input id="condition-field" value={editingField.rules?.conditionField || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionField: event.target.value } })} placeholder="e.g. accountstatus" className="mt-1.5 bg-white" /></div><div><Label>Operator</Label><Select value={editingField.rules?.conditionOperator || 'equals'} onValueChange={(value: SchemeConditionOperator) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionOperator: value } })}><SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger><SelectContent>{([['equals', 'equals'], ['notEquals', 'does not equal'], ['notEmpty', 'is not empty'], ['empty', 'is empty'], ['greaterThan', 'is greater than'], ['lessThan', 'is less than'], ['contains', 'contains']] as [SchemeConditionOperator, string][]).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div><Label htmlFor="condition-value">Expected value</Label><Input id="condition-value" value={editingField.rules?.conditionValue || ''} disabled={['notEmpty', 'empty'].includes(editingField.rules?.conditionOperator || '')} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionValue: event.target.value } })} placeholder="e.g. Y" className="mt-1.5 bg-white disabled:bg-slate-100" /></div></div></div>}
             <div><Label htmlFor="field-description">Description</Label><Textarea id="field-description" value={editingField.description} onChange={(event) => setEditingField({ ...editingField, description: event.target.value })} placeholder="What this field captures" className="mt-1.5 h-20" /></div>
-            <div><Label htmlFor="field-validation">Validation / condition</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or conditional rule" className="mt-1.5" /></div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Validation rules</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><Label htmlFor="field-min">Minimum</Label><Input id="field-min" value={editingField.rules?.min || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, min: event.target.value } })} placeholder="Length or numeric minimum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-max">Maximum</Label><Input id="field-max" value={editingField.rules?.max || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, max: event.target.value } })} placeholder="Length or numeric maximum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-pattern">Pattern / regular expression</Label><Input id="field-pattern" value={editingField.rules?.pattern || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, pattern: event.target.value } })} placeholder="Optional pattern, e.g. ^[A-Z]{5}" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-error">Validation error message</Label><Input id="field-error" value={editingField.rules?.errorMessage || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, errorMessage: event.target.value } })} placeholder="Shown when the value is invalid" className="mt-1.5 bg-white" /></div></div><div className="mt-3"><Label htmlFor="field-validation">Additional validation note</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or business rule" className="mt-1.5 bg-white" /></div></div>
           </div>}
           <DialogFooter><Button variant="outline" onClick={() => setIsFieldDialogOpen(false)}>Cancel</Button><Button onClick={saveField}>Save field</Button></DialogFooter>
         </DialogContent>

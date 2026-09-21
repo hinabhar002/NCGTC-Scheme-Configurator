@@ -26,8 +26,19 @@ export interface MLI {
   status: 'active' | 'inactive';
 }
 
-export type SchemeFieldType = 'Text' | 'Alphanumeric' | 'Number' | 'Decimal' | 'Date' | 'List' | 'Boolean';
+export type SchemeFieldType = 'Text' | 'Long Text' | 'Alphanumeric' | 'Email' | 'Phone' | 'Number' | 'Decimal' | 'Currency' | 'Percentage' | 'Date' | 'DateTime' | 'List' | 'Boolean' | 'File';
 export type SchemeFieldRequirement = 'Mandatory' | 'Optional' | 'Conditional';
+export type SchemeConditionOperator = 'equals' | 'notEquals' | 'notEmpty' | 'empty' | 'greaterThan' | 'lessThan' | 'contains';
+
+export interface SchemeFieldRules {
+  conditionField?: string;
+  conditionOperator?: SchemeConditionOperator;
+  conditionValue?: string;
+  min?: string;
+  max?: string;
+  pattern?: string;
+  errorMessage?: string;
+}
 
 export interface SchemeFieldDefinition {
   id: string;
@@ -39,6 +50,7 @@ export interface SchemeFieldDefinition {
   validation: string;
   flow: string;
   masterKey?: string;
+  rules?: SchemeFieldRules;
 }
 
 export interface SchemeMasterValue {
@@ -55,6 +67,23 @@ export interface SchemeMasterDefinition {
   source: string;
   versionDate: string;
   values: SchemeMasterValue[];
+}
+
+export type SchemeInputChannelType = 'form' | 'bulkExcel';
+export type SchemeInputValidationMode = 'strict' | 'warn';
+
+export interface SchemeInputChannel {
+  id: string;
+  type: SchemeInputChannelType;
+  label: string;
+  enabled: boolean;
+  workflows: string;
+  validationMode: SchemeInputValidationMode;
+  templateFileName?: string;
+  sheetName?: string;
+  headerRow?: number;
+  maxRows?: number;
+  notes: string;
 }
 
 export interface Scheme {
@@ -75,6 +104,7 @@ export interface Scheme {
   mlis: MLI[];
   fields?: SchemeFieldDefinition[];
   masters?: SchemeMasterDefinition[];
+  inputChannels?: SchemeInputChannel[];
 }
 
 export type ELCodeMasterKey =
