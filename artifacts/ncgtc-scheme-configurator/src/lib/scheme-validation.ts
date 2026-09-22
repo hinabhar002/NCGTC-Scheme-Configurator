@@ -261,7 +261,9 @@ export function downloadSchemeTemplate(scheme: Scheme, channel: SchemeInputChann
   const fields = scheme.fields || [];
   const headerRow = Math.max(1, channel.headerRow || 1);
   const matrix: unknown[][] = Array.from({ length: headerRow - 1 }, () => []);
-  matrix.push(fields.map((field) => field.key));
+  // Use the configured display labels in the user-facing workbook. The parser
+  // accepts both these labels and the internal keys for older templates.
+  matrix.push(fields.map((field) => field.label));
   const sheet = XLSX.utils.aoa_to_sheet(matrix);
   const workbook = XLSX.utils.book_new();
   const sheetName = channel.sheetName?.trim() || 'Sheet1';
@@ -271,7 +273,7 @@ export function downloadSchemeTemplate(scheme: Scheme, channel: SchemeInputChann
     ['Template', channel.templateFileName?.trim() || `${scheme.code}_upload.xlsx`],
     ['Instructions', 'Keep the header names unchanged. Enter one EL record per row. Remove this instructions sheet only if your upload process requires a single sheet.'],
     [],
-    ['Field key', 'Field label', 'Type', 'Requirement', 'Description', 'Validation'],
+    ['Internal field key', 'MLI column name', 'Type', 'Requirement', 'Description', 'Validation'],
     ...fields.map((field) => [field.key, field.label, field.type, field.requirement, field.description, field.validation]),
   ];
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(instructions), 'Instructions');
