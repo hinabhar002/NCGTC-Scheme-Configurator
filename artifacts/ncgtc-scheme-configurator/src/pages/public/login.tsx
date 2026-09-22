@@ -1,0 +1,99 @@
+import { FormEvent, useMemo, useState } from 'react';
+import { Link, useLocation, useRoute } from 'wouter';
+import { ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react';
+import ncgtcLogo from '@/assets/ncgtc-logo.webp';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { startStaffSession } from '@/lib/demo-auth';
+
+type PortalKey = 'eclgs' | 'mli' | 'ncgtc-staff';
+
+const portalCopy: Record<PortalKey, { label: string; title: string; description: string }> = {
+  eclgs: {
+    label: 'ECLGS Login',
+    title: 'ECLGS portal login',
+    description: 'Sign in to the Emergency Credit Line Guarantee Scheme portal.',
+  },
+  mli: {
+    label: 'MLI Login',
+    title: 'MLI portal login',
+    description: 'Sign in to access participating MLI services and submissions.',
+  },
+  'ncgtc-staff': {
+    label: 'NCGTC Staff Login',
+    title: 'NCGTC Staff Login',
+    description: 'Sign in to open the NCGTC internal scheme management portal.',
+  },
+};
+
+export default function Login() {
+  const [, params] = useRoute('/login/:portal');
+  const [, setLocation] = useLocation();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const portalParam = params?.portal;
+  const portal = portalParam && portalParam in portalCopy ? portalParam as PortalKey : 'ncgtc-staff';
+  const copy = useMemo(() => portalCopy[portal], [portal]);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+
+    if (portal === 'ncgtc-staff' && username.trim() === '123' && password === '123') {
+      startStaffSession();
+      setLocation('/admin');
+      return;
+    }
+
+    setError(
+      portal === 'ncgtc-staff'
+        ? 'Incorrect username or password. Use the demo credentials 123 / 123.'
+        : `${copy.label} is not connected in this workspace yet. Use NCGTC Staff Login to open the available portal.`,
+    );
+  }
+
+  return (
+    <div className="flex min-h-[100dvh] flex-col bg-[#e8f7fd]">
+      <main className="flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[380px]">
+          <div className="mb-4">
+            <Link href="/" className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 transition-colors hover:text-primary">
+              <ArrowLeft className="h-4 w-4" />Back to NCGTC directory
+            </Link>
+          </div>
+          <div className="border border-slate-200 bg-white px-8 py-8 shadow-sm sm:px-10">
+            <div className="flex justify-center">
+              <img src={ncgtcLogo} alt="NCGTC Logo" className="h-16 w-auto object-contain" />
+            </div>
+            <div className="mt-4 text-center">
+              <div className="mx-auto flex w-fit items-center gap-1.5 rounded-full bg-primary/5 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary"><ShieldCheck className="h-3.5 w-3.5" />Secure access</div>
+              <h1 className="mt-4 text-xl font-semibold text-slate-900">{copy.title}</h1>
+              <p className="mt-2 text-xs leading-5 text-slate-500">{copy.description}</p>
+            </div>
+
+            <form onSubmit={submit} className="mt-7 space-y-4">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600">Username</span>
+                <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" className="mt-1.5 h-10 rounded-none border-0 border-b border-slate-300 bg-transparent px-0 shadow-none focus-visible:border-primary focus-visible:ring-0" />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600">Password</span>
+                <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" className="mt-1.5 h-10 rounded-none border-0 border-b border-slate-300 bg-transparent px-0 shadow-none focus-visible:border-primary focus-visible:ring-0" />
+              </label>
+              {portal === 'ncgtc-staff' && <p className="text-[11px] leading-5 text-slate-500">Demo credentials: <strong className="text-slate-700">123</strong> username and <strong className="text-slate-700">123</strong> password.</p>}
+              {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
+              <Button type="submit" className="mt-2 h-11 w-full gap-2 rounded-none bg-sky-500 text-white hover:bg-sky-600"><LockKeyhole className="h-4 w-4" />Sign in</Button>
+            </form>
+            <button type="button" onClick={() => setError('Please contact the NCGTC helpdesk to reset access.')} className="mt-4 block w-full text-center text-xs text-sky-600 hover:underline">Forgot Password?</button>
+          </div>
+          <div className="mt-5 text-center text-[11px] leading-5 text-slate-600">
+            <p>Copyright © {new Date().getFullYear()} NCGTC Ltd.</p>
+            <p>This demo portal is best viewed in a current browser.</p>
+            <p className="mt-1 font-medium">IT Helpdesk · ithelpdesk@ncgtc.in · 0253 6636 594</p>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
