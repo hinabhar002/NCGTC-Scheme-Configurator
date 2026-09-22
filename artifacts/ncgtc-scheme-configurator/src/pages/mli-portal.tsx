@@ -37,6 +37,18 @@ function StatusPill({ children, tone = 'neutral' }: { children: ReactNode; tone?
   return <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${toneClasses[tone]}`}>{children}</span>;
 }
 
+function responseBodyForStatus(endpoint: ApiModule['endpoints'][number], status: { code: number; label: string; description?: string }): string {
+  if (status.code < 400) return endpoint.responseExample;
+  const errors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === status.code);
+  return JSON.stringify({
+    status: status.code,
+    error: status.label,
+    errors: errors.length > 0
+      ? errors.map((error) => ({ code: error.code, ...(error.field ? { field: error.field } : {}), message: error.message }))
+      : [{ code: `HTTP-${status.code}`, message: status.description || status.label }],
+  }, null, 2);
+}
+
 type PortalSection = 'submissions' | 'api-reference';
 
 function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavigate?: () => void; activeSection: PortalSection; onSectionChange: (section: PortalSection) => void }) {
@@ -154,42 +166,40 @@ function ApiReferenceSection({ modules }: { modules: ApiModule[] }) {
               <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#c77910]">{module.shortName} · {module.version}</p><h3 className="mt-1 text-base font-bold text-[#182b3f]">{module.name}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{module.description}</p></div>
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{module.endpoints.length} assigned</span>
             </div>
-            <div className="mt-4 space-y-3">
-              {module.endpoints.map((endpoint) => {
-                const statuses = endpoint.responseStatuses?.length
-                  ? endpoint.responseStatuses
-                  : [{ code: Number(endpoint.responseStatus.split(' ')[0]) || 200, label: endpoint.responseStatus.replace(/^\d+\s*/, '') || 'Response' }];
-                return (
-                  <div key={endpoint.id} className="rounded-md border border-slate-200 bg-[#fbfcfd] p-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-[#182b3f]">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
-                      <span className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${endpoint.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{endpoint.status}</span>
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {statuses.map((status) => <span key={status.code} title={status.description} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code} {status.label}</span>)}
-                    </div>
-                    {validationErrorsFor(endpoint).length > 0 && (
-                      <div className="mt-4 overflow-hidden rounded-md border border-rose-100 bg-rose-50/40">
-                        <div className="border-b border-rose-100 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-rose-700">Validation and error codes</div>
-                        <div className="divide-y divide-rose-100">
-                          {validationErrorsFor(endpoint).map((error) => (
-                            <div key={error.code} className="grid gap-1 px-3 py-2 text-xs sm:grid-cols-[90px_58px_1fr] sm:items-start sm:gap-3">
-                              <span className="font-mono font-bold text-rose-800">{error.code}</span>
-                              <span className="font-mono text-rose-700">{error.httpStatus}</span>
-                              <span className="text-slate-700"><strong>{error.field || 'Request'}</strong> · {error.message}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <div className="mt-4 space-y-3">{module.endpoints.map((endpoint) => <ApiReferenceEndpoint key={endpoint.id} endpoint={endpoint} />)}</div>
           </div>
         ))
       )}
     </section>
+  );
+}
+
+function ApiReferenceEndpoint({ endpoint }: { endpoint: ApiModule['endpoints'][number] }) {
+  const statuses = endpoint.responseStatuses?.length
+    ? endpoint.responseStatuses
+    : [{ code: Number(endpoint.responseStatus.split(' ')[0]) || 200, label: endpoint.responseStatus.replace(/^\d+\s*/, '') || 'Response' }];
+  const [selectedCode, setSelectedCode] = useState<number | null>(null);
+  const selectedStatus = statuses.find((status) => status.code === selectedCode) || statuses[0];
+  const selectedErrors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === selectedStatus?.code);
+
+  return (
+    <div className="rounded-md border border-slate-200 bg-[#fbfcfd] p-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-[#182b3f]">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
+        <span className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${endpoint.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{endpoint.status}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {statuses.map((status) => <button type="button" key={status.code} title={status.description} onClick={() => setSelectedCode(status.code)} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold transition-colors ${selectedStatus?.code === status.code ? 'ring-2 ring-[#1a628f]/25' : ''} ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}>{status.code} {status.label}</button>)}
+      </div>
+      {selectedStatus && (
+        <div className="mt-4 rounded-md border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h5 className="text-xs font-bold text-slate-800">Response for {selectedStatus.code} {selectedStatus.label}</h5><span className={`rounded-full px-2 py-1 font-mono text-[10px] font-semibold ${selectedStatus.code >= 400 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{selectedStatus.code}</span></div>
+          {selectedStatus.description && <p className="mt-2 text-xs leading-5 text-slate-500">{selectedStatus.description}</p>}
+          {selectedErrors.length > 0 && <div className="mt-3 overflow-hidden rounded border border-rose-100 bg-rose-50/40"><div className="border-b border-rose-100 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-rose-700">Error messages</div><div className="divide-y divide-rose-100">{selectedErrors.map((error) => <div key={error.code} className="grid gap-1 px-3 py-2 text-xs sm:grid-cols-[90px_1fr] sm:gap-3"><span className="font-mono font-bold text-rose-800">{error.code}</span><span className="text-slate-700"><strong>{error.field || 'Request'}</strong> · {error.message}</span></div>)}</div></div>}
+          <pre className="mt-3 overflow-auto rounded bg-[#172331] p-3 text-[11px] leading-5 text-slate-200"><code>{responseBodyForStatus(endpoint, selectedStatus)}</code></pre>
+        </div>
+      )}
+    </div>
   );
 }
 
