@@ -2,6 +2,12 @@ export type ApiHttpMethod = "GET" | "POST" | "PATCH";
 export type ApiEndpointStatus = "published" | "draft" | "unavailable";
 export type ApiPublicationStatus = "published" | "draft" | "unavailable";
 
+export interface ApiResponseStatus {
+  code: number;
+  label: string;
+  description?: string;
+}
+
 export interface ApiRequestField {
   name: string;
   type: string;
@@ -19,6 +25,7 @@ export interface ApiEndpoint {
   auth: string;
   requestFields: ApiRequestField[];
   responseStatus: string;
+  responseStatuses?: ApiResponseStatus[];
   responseExample: string;
   curlExample: string;
   status: ApiEndpointStatus;
@@ -64,6 +71,7 @@ export interface ApiCollectionConfig {
   openApiUrl: string;
   contractCheckUrl: string;
   modules: ApiModule[];
+  mliAssignments?: Record<string, string[]>;
 }
 
 interface JsonSchema {
@@ -335,8 +343,18 @@ function endpoint(
     responseExample: string;
   },
 ): ApiEndpoint {
+  const primaryCode = Number(definition.responseStatus.split(" ")[0]) || 200;
+  const defaultResponses: ApiResponseStatus[] = [
+    { code: primaryCode, label: definition.responseStatus.replace(/^\d+\s*/, "") || "Success", description: "Primary response for this endpoint." },
+    { code: 400, label: "Bad Request", description: "The request payload or parameters are invalid." },
+    { code: 401, label: "Unauthorized", description: "Bearer authorization is missing or invalid." },
+    { code: 403, label: "Forbidden", description: "The MLI is not permitted to use this endpoint." },
+    { code: 404, label: "Not Found", description: "The requested record or route was not found." },
+    { code: 500, label: "Internal Server Error", description: "The request could not be completed due to a server error." },
+  ];
   return {
     ...definition,
+    responseStatuses: definition.responseStatuses?.length ? definition.responseStatuses : defaultResponses,
     curlExample: definition.curlExample.replaceAll("CGFEL", schemeCode),
     responseExample: definition.responseExample.replaceAll("CGFEL", schemeCode),
   };
@@ -591,17 +609,18 @@ export function getSchemeApiContract(schemeCode: string): ApiCollectionConfig {
     openApiUrl: `/api/schemes/${encodeURIComponent(normalizedCode)}/openapi`,
     contractCheckUrl: `/api/schemes/${encodeURIComponent(normalizedCode)}/contract-check`,
     modules,
+    mliAssignments: undefined,
   };
 }
 
 export function saveSchemeApiContract(
   schemeCode: string,
-  input: { modules?: ApiModule[]; publicationStatus?: ApiPublicationStatus; definition?: SchemeApiDefinition },
+  input: { modules?: ApiModule[]; publicationStatus?: ApiPublicationStatus; mliAssignments?: Record<string, string[]>; definition?: SchemeApiDefinition },
 ): ApiCollectionConfig {
   const normalizedCode = schemeCode.trim().toUpperCase();
   if (!normalizedCode) throw new Error("Scheme code is required");
   const current = getSchemeApiContract(normalizedCode);
-  const sourceModules = input.modules?.length ? input.modules : input.definition ? generatedDefinitionModules({ ...input.definition, schemeCode: normalizedCode }) : [];
+  const sourceModules = input.modules?.length ? input.modules : input.definition ? generatedDefinitionModules({ ...input.definition, schemeCode: normalizedCode }) : current.modules;
   if (!sourceModules.length) throw new Error("At least one API module is required");
 
   const modules = sourceModules.map((module) => {
@@ -623,6 +642,11 @@ export function saveSchemeApiContract(
           description: field.description?.trim() || field.name,
           example: field.example ?? "",
         })),
+        responseStatuses: endpointItem.responseStatuses?.filter((status) => Number.isInteger(status.code) && status.code >= 100 && status.code <= 599).map((status) => ({
+          code: status.code,
+          label: status.label?.trim() || "Response",
+          description: status.description?.trim(),
+        })),
       };
     });
     const status: ApiEndpointStatus = module.status === "unavailable"
@@ -640,6 +664,9 @@ export function saveSchemeApiContract(
     publicationStatus: input.publicationStatus ?? (modules.some((module) => module.status === "published") ? "published" : "draft"),
     publishedAt: new Date().toISOString(),
     modules,
+    mliAssignments: input.mliAssignments
+      ? Object.fromEntries(Object.entries(input.mliAssignments).map(([mliId, endpointIds]) => [mliId, [...new Set(endpointIds.filter((endpointId) => typeof endpointId === "string" && endpointId.trim()))]]))
+      : current.mliAssignments,
   };
   schemeApiOverrides.set(normalizedCode, saved);
   return cloneContract(saved);
@@ -730,22 +757,28 @@ function responseSchema(example: string): JsonSchema {
 }
 
 function openApiOperation(endpointItem: ApiEndpoint, module: ApiModule): Record<string, unknown> {
+  const responseStatuses = endpointItem.responseStatuses?.length
+    ? endpointItem.responseStatuses
+    : [{ code: Number(endpointItem.responseStatus.split(" ")[0]) || 200, label: endpointItem.responseStatus.replace(/^\d+\s*/, "") || "Response", description: endpointItem.responseStatus }];
   const operation: Record<string, unknown> = {
     operationId: endpointItem.id,
     tags: [module.name],
     summary: endpointItem.summary,
     security: [{ bearerAuth: [] }],
-    responses: {
-      [endpointItem.responseStatus.split(" ")[0]]: {
-        description: endpointItem.responseStatus,
-        content: {
-          "application/json": {
-            schema: responseSchema(endpointItem.responseExample),
-            example: JSON.parse(endpointItem.responseExample),
+    responses: Object.fromEntries(responseStatuses.map((responseStatus) => [
+      String(responseStatus.code),
+      {
+        description: `${responseStatus.code} ${responseStatus.label}`,
+        ...(responseStatus.code < 400 ? {
+          content: {
+            "application/json": {
+              schema: responseSchema(endpointItem.responseExample),
+              example: JSON.parse(endpointItem.responseExample),
+            },
           },
-        },
+        } : {}),
       },
-    },
+    ])),
   };
   const pathFields = endpointItem.requestFields.filter((field) =>
     endpointItem.path.includes(`{${field.name}}`),
@@ -882,11 +915,15 @@ export function validatePublishedContracts(): string[] {
 function cloneContract(contract: ApiCollectionConfig): ApiCollectionConfig {
   return {
     ...contract,
+    mliAssignments: contract.mliAssignments
+      ? Object.fromEntries(Object.entries(contract.mliAssignments).map(([mliId, endpointIds]) => [mliId, [...endpointIds]]))
+      : undefined,
     modules: contract.modules.map((module) => ({
       ...module,
       endpoints: module.endpoints.map((endpointItem) => ({
         ...endpointItem,
         requestFields: endpointItem.requestFields.map((field) => ({ ...field })),
+        responseStatuses: endpointItem.responseStatuses?.map((status) => ({ ...status })),
       })),
     })),
   };

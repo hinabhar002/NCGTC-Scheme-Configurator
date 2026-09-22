@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { SchemeSubmissionPanel } from '@/components/scheme-submission';
-import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule } from '@/data/api-collection';
+import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule, isEndpointAssignedToMli } from '@/data/api-collection';
 import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
 import type { ELCodeMasterCatalog, ELCodeValue, Scheme } from '@/store/schema';
@@ -37,12 +37,14 @@ function StatusPill({ children, tone = 'neutral' }: { children: ReactNode; tone?
   return <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${toneClasses[tone]}`}>{children}</span>;
 }
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+type PortalSection = 'submissions' | 'api-reference';
+
+function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavigate?: () => void; activeSection: PortalSection; onSectionChange: (section: PortalSection) => void }) {
   const navItems = [
-    { label: 'Workspace overview', icon: Building2, active: false },
-    { label: 'Scheme submissions', icon: ClipboardCheck, active: true },
-    { label: 'Submission history', icon: FileBarChart2, active: false },
-    { label: 'API reference', icon: FileCode2, active: false },
+    { label: 'Workspace overview', icon: Building2, section: 'submissions' as const },
+    { label: 'Scheme submissions', icon: ClipboardCheck, section: 'submissions' as const },
+    { label: 'Submission history', icon: FileBarChart2, section: 'submissions' as const },
+    { label: 'API reference', icon: FileCode2, section: 'api-reference' as const },
   ];
 
   return (
@@ -64,15 +66,17 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
-              <div
+              <button
                 key={item.label}
+                type="button"
+                onClick={() => { onSectionChange(item.section); onNavigate?.(); }}
                 data-testid={`nav-${item.label.toLowerCase().replaceAll(' ', '-')}`}
-                className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-[13px] font-medium transition-colors ${item.active ? 'bg-[#f3a12a] text-[#172536] shadow-sm' : 'text-slate-400'}`}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' ? 'bg-[#f3a12a] text-[#172536] shadow-sm' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'}`}
               >
-                <Icon className="h-4 w-4" strokeWidth={item.active ? 2.2 : 1.8} />
+                <Icon className="h-4 w-4" strokeWidth={activeSection === item.section ? 2.2 : 1.8} />
                 <span>{item.label}</span>
-                {item.active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#172536]" />}
-              </div>
+                {activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#172536]" />}
+              </button>
             );
           })}
         </nav>
@@ -130,6 +134,48 @@ function ModuleCard({ module, selected, onSelect }: { module: ApiModule; selecte
       </span>
       <ArrowRight className={`mt-1 h-4 w-4 flex-none transition-transform ${selected ? 'translate-x-0.5 text-[#c77910]' : 'text-slate-300 group-hover:translate-x-0.5 group-hover:text-slate-500'}`} />
     </button>
+  );
+}
+
+function ApiReferenceSection({ modules }: { modules: ApiModule[] }) {
+  return (
+    <section className="mt-7 space-y-4" data-testid="section-mli-api-reference">
+      <div>
+        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Assigned integration access</p>
+        <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-[#182b3f]">API reference</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-500">Only APIs assigned to your institution are listed below. Response status codes are shown for each endpoint.</p>
+      </div>
+      {modules.length === 0 ? (
+        <EmptyState title="No APIs assigned" description="Your institution does not have any published API endpoints assigned yet. Contact your NCGTC administrator." />
+      ) : (
+        modules.map((module) => (
+          <div key={module.id} className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(22,40,58,0.04)] sm:p-5">
+            <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
+              <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#c77910]">{module.shortName} · {module.version}</p><h3 className="mt-1 text-base font-bold text-[#182b3f]">{module.name}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{module.description}</p></div>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{module.endpoints.length} assigned</span>
+            </div>
+            <div className="mt-4 space-y-3">
+              {module.endpoints.map((endpoint) => {
+                const statuses = endpoint.responseStatuses?.length
+                  ? endpoint.responseStatuses
+                  : [{ code: Number(endpoint.responseStatus.split(' ')[0]) || 200, label: endpoint.responseStatus.replace(/^\d+\s*/, '') || 'Response' }];
+                return (
+                  <div key={endpoint.id} className="rounded-md border border-slate-200 bg-[#fbfcfd] p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-[#182b3f]">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
+                      <span className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${endpoint.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{endpoint.status}</span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {statuses.map((status) => <span key={status.code} title={status.description} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code} {status.label}</span>)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))
+      )}
+    </section>
   );
 }
 
@@ -203,6 +249,7 @@ export default function MliPortal() {
   const [contractState, setContractState] = useState<ContractState>('idle');
   const [contractError, setContractError] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<PortalSection>('submissions');
 
   useEffect(() => {
     const currentSession = getMliSession();
@@ -220,8 +267,15 @@ export default function MliPortal() {
   );
   const selectedScheme = useMemo(() => assignedSchemes.find((scheme) => scheme.code === selectedSchemeCode) || assignedSchemes[0], [assignedSchemes, selectedSchemeCode]);
   const publishedModules = useMemo(
-    () => contract?.publicationStatus === 'published' ? contract.modules.filter((module) => module.status === 'published') : [],
-    [contract],
+    () => contract?.publicationStatus === 'published'
+      ? contract.modules
+        .map((module) => ({
+          ...module,
+          endpoints: module.endpoints.filter((endpoint) => endpoint.status === 'published' && currentMli && isEndpointAssignedToMli(contract, currentMli.id, endpoint.id)),
+        }))
+        .filter((module) => module.status === 'published' && module.endpoints.length > 0)
+      : [],
+    [contract, currentMli],
   );
   const selectedModule = useMemo(() => publishedModules.find((module) => module.id === selectedModuleId) || publishedModules[0], [publishedModules, selectedModuleId]);
   const schemeSubmissionCount = useMemo(
@@ -308,13 +362,13 @@ export default function MliPortal() {
 
       <div className="flex min-h-[calc(100dvh-2.75rem)]">
         <aside className="hidden w-[244px] flex-none flex-col bg-[#182b3f] md:flex">
-          <SidebarContent />
+           <SidebarContent activeSection={activeSection} onSectionChange={setActiveSection} />
         </aside>
         {mobileNavOpen && (
           <div className="fixed inset-0 top-11 z-30 md:hidden">
             <button type="button" className="absolute inset-0 bg-[#172536]/50" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} data-testid="button-close-navigation" />
             <aside className="relative flex h-full w-[min(82vw,280px)] flex-col bg-[#182b3f] shadow-xl">
-              <SidebarContent onNavigate={() => setMobileNavOpen(false)} />
+               <SidebarContent onNavigate={() => setMobileNavOpen(false)} activeSection={activeSection} onSectionChange={setActiveSection} />
             </aside>
           </div>
         )}
@@ -380,6 +434,10 @@ export default function MliPortal() {
                   </div>
                 </section>
 
+                {activeSection === 'api-reference' ? (
+                  <ApiReferenceSection modules={publishedModules} />
+                ) : (
+                <>
                 <section className="mt-8">
                   <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
                     <div>
@@ -438,6 +496,8 @@ export default function MliPortal() {
                      <SchemeSubmissionPanel scheme={entrySchemeForModule(selectedScheme, selectedModule, codeMasters)} moduleId={selectedModule.id} />
                     </div>
                   </section>
+                )}
+                </>
                 )}
               </>
             )}

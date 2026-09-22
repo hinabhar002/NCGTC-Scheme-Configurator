@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, useRoute } from 'wouter';
+import { Link, useLocation, useRoute } from 'wouter';
 import { ArrowLeft, Building2, ExternalLink, FileInput, Loader2 } from 'lucide-react';
 import { PublicLayout } from '@/components/layouts';
 import { Badge } from '@/components/ui/badge';
 import { SchemeSubmissionPanel } from '@/components/scheme-submission';
 import { useStore } from '@/store';
-import { ApiModule, fetchApiCollectionConfig } from '@/data/api-collection';
+import { ApiModule, fetchApiCollectionConfig, isEndpointAssignedToMli } from '@/data/api-collection';
+import { getMliSession } from '@/lib/mli-auth';
 
 function readableModuleName(moduleId: string) {
   return moduleId
@@ -38,20 +39,44 @@ function apiFieldsForEntry(module: ApiModule) {
 
 export default function MliModule() {
   const [, params] = useRoute('/mli/:schemeCode/:moduleId');
-  const { schemes } = useStore();
+  const [, setLocation] = useLocation();
+  const { mlis, schemes } = useStore();
   const scheme = schemes.find((item) => item.code === params?.schemeCode);
   const [module, setModule] = useState<ApiModule | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   useEffect(() => {
     if (!params?.schemeCode || !params.moduleId) {
       setIsLoading(false);
       return;
     }
+    const session = getMliSession();
+    if (!session) {
+      setLocation('/login/mli');
+      setIsLoading(false);
+      return;
+    }
+    const currentMli = mlis.find((item) => item.id === session.mliId);
+    const hasSchemeAccess = Boolean(currentMli?.status === 'active' && scheme?.status === 'published' && scheme.mlis?.some((item) => item.id === currentMli.id));
+    if (!currentMli || !hasSchemeAccess) {
+      setAccessDenied(true);
+      setIsLoading(false);
+      return;
+    }
+    setAccessDenied(false);
     let active = true;
     fetchApiCollectionConfig(params.schemeCode)
       .then((config) => {
-        if (active) setModule(config.modules.find((item) => item.id === params.moduleId) || null);
+        const nextModule = config.modules.find((item) => item.id === params.moduleId);
+        const hasEndpointAccess = Boolean(nextModule?.status === 'published' && nextModule.endpoints.some((endpoint) => endpoint.status === 'published' && isEndpointAssignedToMli(config, currentMli.id, endpoint.id)));
+        if (active) {
+          setAccessDenied(!hasEndpointAccess);
+          setModule(hasEndpointAccess && nextModule ? {
+            ...nextModule,
+            endpoints: nextModule.endpoints.filter((endpoint) => endpoint.status === 'published' && isEndpointAssignedToMli(config, currentMli.id, endpoint.id)),
+          } : null);
+        }
       })
       .catch(() => {
         if (active) setModule(null);
@@ -62,7 +87,7 @@ export default function MliModule() {
     return () => {
       active = false;
     };
-  }, [params?.moduleId, params?.schemeCode]);
+  }, [mlis, params?.moduleId, params?.schemeCode, scheme, setLocation]);
 
   if (!scheme) {
     return (
@@ -101,6 +126,8 @@ export default function MliModule() {
         <main className="space-y-6">
           {isLoading ? (
             <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading module configuration…</div>
+          ) : accessDenied ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm leading-6 text-rose-900">This module is not assigned to your MLI. Contact your NCGTC administrator if you need access.</div>
           ) : !moduleReady ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">This module does not have a published contract yet. The MLI entry form will become available when the administrator publishes the module.</div>
           ) : (

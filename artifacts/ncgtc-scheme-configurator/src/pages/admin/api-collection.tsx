@@ -4,14 +4,16 @@ import { useStore } from '@/store';
 import {
   ApiCollectionConfig,
   ApiEndpoint,
+  ApiResponseStatus,
   ApiRequestField,
   ApiModule,
   fetchApiCollectionConfig,
   fetchOpenApiDocument,
+  isEndpointAssignedToMli,
   OpenApiDocument,
   saveApiCollectionConfig,
 } from '@/data/api-collection';
-import { Scheme } from '@/store/schema';
+import { ManagedMLI, Scheme } from '@/store/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,6 +42,7 @@ import {
   Server,
   ShieldCheck,
   Trash2,
+  UserRound,
 } from 'lucide-react';
 
 const methodStyles: Record<ApiEndpoint['method'], string> = {
@@ -60,6 +63,26 @@ function StatusBadge({ status }: { status: ApiEndpoint['status'] }) {
       {status}
     </span>
   );
+}
+
+function responseStatusesFor(endpoint: ApiEndpoint): ApiResponseStatus[] {
+  if (endpoint.responseStatuses?.length) return endpoint.responseStatuses;
+  const code = Number(endpoint.responseStatus.split(' ')[0]) || 200;
+  return [{ code, label: endpoint.responseStatus.replace(/^\d+\s*/, '') || 'Response' }];
+}
+
+function responseStatusText(endpoint: ApiEndpoint): string {
+  return responseStatusesFor(endpoint).map((status) => `${status.code} ${status.label}`).join(', ');
+}
+
+function parseResponseStatusText(value: string): ApiResponseStatus[] {
+  return value.split(',').map((item) => item.trim()).filter(Boolean).map((item) => {
+    const match = item.match(/^(\d{3})\s*(.*)$/);
+    return {
+      code: match ? Number(match[1]) : 200,
+      label: match?.[2]?.trim() || 'Response',
+    };
+  }).filter((status, index, statuses) => statuses.findIndex((item) => item.code === status.code) === index);
 }
 
 function CodeBlock({ children, label, onCopy }: { children: string; label: string; onCopy: () => void }) {
@@ -307,6 +330,10 @@ function ContractEditor({
                   <label className="space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Path</span><Input value={endpoint.path} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { path: event.target.value })} /></label>
                 </div>
                 <label className="mt-3 block space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Summary</span><Input value={endpoint.summary} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { summary: event.target.value })} /></label>
+                 <label className="mt-3 block space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Response status codes</span><Input value={responseStatusText(endpoint)} onChange={(event) => {
+                   const responseStatuses = parseResponseStatusText(event.target.value);
+                   updateEndpoint(activeModule.id, endpoint.id, { responseStatuses, responseStatus: responseStatuses[0] ? `${responseStatuses[0].code} ${responseStatuses[0].label}` : endpoint.responseStatus });
+                 }} placeholder="201 Created, 400 Bad Request, 401 Unauthorized" /><span className="block text-[11px] text-slate-400">Comma-separated codes shown to MLIs and included in the OpenAPI contract.</span></label>
                 <div className="mt-4 flex items-center justify-between"><div><h5 className="text-xs font-bold text-slate-700">Request fields</h5><p className="mt-1 text-[11px] text-slate-400">{endpoint.requestFields.length} configured field{endpoint.requestFields.length === 1 ? '' : 's'}</p></div><Button variant="outline" size="sm" className="gap-1.5" onClick={() => applySchemeFields(activeModule, endpoint)} disabled={!scheme?.fields?.length}><RefreshCw className="h-3.5 w-3.5" />Use scheme fields</Button></div>
                 <div className="mt-2 space-y-2">
                   {endpoint.requestFields.map((field) => <div key={`${endpoint.id}-${field.name}`} className="grid gap-2 rounded-md bg-slate-50 p-2 sm:grid-cols-[1.1fr_0.7fr_auto_1.5fr_0.9fr_auto] sm:items-center"><Input aria-label="Field name" value={field.name} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { name: event.target.value })} /><Input aria-label="Field type" value={field.type} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { type: event.target.value })} /><label className="flex items-center gap-1 text-[11px] text-slate-600"><input type="checkbox" checked={field.required} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { required: event.target.checked })} />Required</label><Input aria-label="Field description" value={field.description} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { description: event.target.value })} /><Input aria-label="Field example" value={field.example} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { example: event.target.value })} /><button type="button" className="inline-flex justify-center text-slate-400 hover:text-rose-600" onClick={() => updateEndpoint(activeModule.id, endpoint.id, { requestFields: endpoint.requestFields.filter((item) => item.name !== field.name) })} aria-label={`Remove ${field.name}`}><Trash2 className="h-4 w-4" /></button></div>)}
@@ -318,6 +345,85 @@ function ContractEditor({
         </div>
       )}
     </div>
+  );
+}
+
+function MliApiAssignmentPanel({
+  config,
+  mlis,
+  mliId,
+  onSaved,
+}: {
+  config: ApiCollectionConfig;
+  mlis: ManagedMLI[];
+  mliId: string;
+  onSaved: (nextConfig: ApiCollectionConfig) => void;
+}) {
+  const { toast } = useToast();
+  const mli = mlis.find((item) => item.id === mliId);
+  const publishedEndpoints = config.modules.flatMap((module) => module.status === 'published'
+    ? module.endpoints.filter((endpoint) => endpoint.status === 'published').map((endpoint) => ({ module, endpoint }))
+    : []);
+  const allEndpointIds = publishedEndpoints.map(({ endpoint }) => endpoint.id);
+  const [selectedEndpointIds, setSelectedEndpointIds] = useState<string[]>(allEndpointIds);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setSelectedEndpointIds(config.mliAssignments?.[mliId] ?? allEndpointIds);
+  }, [config, mliId]);
+
+  if (!mli) return null;
+
+  const toggleEndpoint = (endpointId: string, assigned: boolean) => {
+    setSelectedEndpointIds((current) => assigned ? [...new Set([...current, endpointId])] : current.filter((id) => id !== endpointId));
+  };
+
+  const saveAssignments = async () => {
+    setIsSaving(true);
+    try {
+      const nextConfig = await saveApiCollectionConfig(config.schemeCode, {
+        mliAssignments: { ...config.mliAssignments, [mliId]: selectedEndpointIds },
+      });
+      onSaved(nextConfig);
+      toast({ title: 'MLI API access saved', description: `${mli.bankName} can now see ${selectedEndpointIds.length} of ${allEndpointIds.length} published APIs.` });
+    } catch (error) {
+      toast({ title: 'Could not save MLI API access', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-primary/20 bg-primary/[0.025] p-5" data-testid="mli-api-assignment-panel">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2"><UserRound className="h-4 w-4 text-primary" /><h2 className="text-base font-bold text-slate-900">{mli.bankName} API access</h2></div>
+          <p className="mt-1 text-xs leading-5 text-slate-500">Choose exactly which published endpoints this MLI can see in its API reference. Unchecked endpoints remain unavailable to this institution.</p>
+        </div>
+        <Button size="sm" className="gap-1.5" onClick={saveAssignments} disabled={isSaving}><Save className="h-3.5 w-3.5" />{isSaving ? 'Saving…' : 'Save access'}</Button>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Badge variant="outline">{selectedEndpointIds.length} assigned</Badge>
+        <Badge variant="outline">{allEndpointIds.length} published</Badge>
+        <Button type="button" variant="ghost" size="sm" className="ml-auto text-xs" onClick={() => setSelectedEndpointIds(allEndpointIds)}>Select all</Button>
+        <Button type="button" variant="ghost" size="sm" className="text-xs" onClick={() => setSelectedEndpointIds([])}>Clear all</Button>
+      </div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">
+        {config.modules.map((module) => module.endpoints.filter((endpoint) => endpoint.status === 'published').map((endpoint) => {
+          const assigned = selectedEndpointIds.includes(endpoint.id);
+          return (
+            <label key={endpoint.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${assigned ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white'}`}>
+              <input type="checkbox" checked={assigned} onChange={(event) => toggleEndpoint(endpoint.id, event.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800"><span>{endpoint.name}</span><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{endpoint.method}</span></span>
+                <span className="mt-1 block truncate font-mono text-[11px] text-slate-500">{endpoint.path}</span>
+                <span className="mt-2 flex flex-wrap gap-1">{responseStatusesFor(endpoint).map((status) => <span key={status.code} className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code}</span>)}</span>
+              </span>
+            </label>
+          );
+        }))}
+      </div>
+    </section>
   );
 }
 
@@ -393,9 +499,10 @@ function buildCurl(endpoint: ApiEndpoint, url: string, body: string, bearerToken
 }
 
 export default function ApiCollection() {
-  const { schemes } = useStore();
+  const { schemes, mlis } = useStore();
   const { toast } = useToast();
   const [selectedSchemeCode, setSelectedSchemeCode] = useState(schemes[0]?.code ?? '');
+  const [selectedMliId, setSelectedMliId] = useState('');
   const [selectedModuleId, setSelectedModuleId] = useState('el-new-cg');
   const [selectedEndpointId, setSelectedEndpointId] = useState('new-cg-create');
   const [testEnvironment, setTestEnvironment] = useState<TestEnvironment>('sandbox');
@@ -412,9 +519,18 @@ export default function ApiCollection() {
   const [isEditingContract, setIsEditingContract] = useState(false);
 
   const scheme = useMemo(() => schemes.find((item) => item.code === selectedSchemeCode), [schemes, selectedSchemeCode]);
-  const selectedModule = config?.modules.find((module) => module.id === selectedModuleId) ?? config?.modules[0];
+  const visibleModules = useMemo(() => {
+    if (!config || !selectedMliId) return config?.modules || [];
+    return config.modules
+      .map((module) => ({
+        ...module,
+        endpoints: module.endpoints.filter((endpoint) => endpoint.status === 'published' && isEndpointAssignedToMli(config, selectedMliId, endpoint.id)),
+      }))
+      .filter((module) => module.endpoints.length > 0);
+  }, [config, selectedMliId]);
+  const selectedModule = visibleModules.find((module) => module.id === selectedModuleId) ?? visibleModules[0];
   const selectedEndpoint = selectedModule?.endpoints.find((endpoint) => endpoint.id === selectedEndpointId) ?? selectedModule?.endpoints[0];
-  const totalEndpoints = config?.modules.reduce((total, module) => total + module.endpoints.length, 0) ?? 0;
+  const totalEndpoints = visibleModules.reduce((total, module) => total + module.endpoints.length, 0);
 
   useEffect(() => {
     if (!selectedSchemeCode) return;
@@ -469,6 +585,7 @@ export default function ApiCollection() {
     setSelectedSchemeCode(value);
     setSelectedModuleId('');
     setSelectedEndpointId('');
+    setSelectedMliId('');
   };
 
   const copyText = async (text: string, label: string) => {
@@ -550,8 +667,11 @@ export default function ApiCollection() {
   const handleSavedConfig = async (nextConfig: ApiCollectionConfig) => {
     setConfig(nextConfig);
     setOpenApiDocument(await fetchOpenApiDocument(nextConfig.schemeCode));
-    setSelectedModuleId(nextConfig.modules[0]?.id ?? '');
-    setSelectedEndpointId(nextConfig.modules[0]?.endpoints[0]?.id ?? '');
+    const nextVisibleModules = selectedMliId
+      ? nextConfig.modules.map((module) => ({ ...module, endpoints: module.endpoints.filter((endpoint) => endpoint.status === 'published' && isEndpointAssignedToMli(nextConfig, selectedMliId, endpoint.id)) })).filter((module) => module.endpoints.length > 0)
+      : nextConfig.modules;
+    setSelectedModuleId(nextVisibleModules[0]?.id ?? '');
+    setSelectedEndpointId(nextVisibleModules[0]?.endpoints[0]?.id ?? '');
     setIsEditingContract(false);
   };
 
@@ -629,6 +749,19 @@ export default function ApiCollection() {
         </div>
 
         {isEditingContract && <ContractEditor config={config} scheme={scheme} onSaved={handleSavedConfig} onCancel={() => setIsEditingContract(false)} />}
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm" data-testid="api-collection-mli-tabs">
+          <div className="flex min-w-max items-center gap-2">
+            <button type="button" onClick={() => setSelectedMliId('')} className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${!selectedMliId ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-50'}`}>All APIs</button>
+            {mlis.map((mli) => (
+              <button type="button" key={mli.id} onClick={() => setSelectedMliId(mli.id)} className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-xs font-semibold transition-colors ${selectedMliId === mli.id ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+                <UserRound className="h-3.5 w-3.5" />{mli.bankName}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {selectedMliId && <MliApiAssignmentPanel config={config} mlis={mlis} mliId={selectedMliId} onSaved={handleSavedConfig} />}
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm">
@@ -814,6 +947,7 @@ export default function ApiCollection() {
 
                   <div className="grid gap-6 xl:grid-cols-[1fr_1fr]">
                     <section>
+                      <div className="mb-3"><div className="flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response status codes</h4><p className="mt-0.5 text-xs text-slate-400">Codes visible to assigned MLIs for this API.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700">{selectedEndpoint.responseStatus}</span></div><div className="mt-3 flex flex-wrap gap-2">{responseStatusesFor(selectedEndpoint).map((status) => <span key={status.code} title={status.description} className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code} {status.label}</span>)}</div></div>
                       <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response example</h4><p className="mt-0.5 text-xs text-slate-400">Successful response contract.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700">{selectedEndpoint.responseStatus}</span></div>
                       <CodeBlock label="application/json" onCopy={() => copyText(selectedEndpoint.responseExample, 'Response example')}>{selectedEndpoint.responseExample}</CodeBlock>
                     </section>

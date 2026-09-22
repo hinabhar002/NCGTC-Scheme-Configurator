@@ -2,6 +2,12 @@ export type ApiHttpMethod = "GET" | "POST" | "PATCH";
 export type ApiEndpointStatus = "published" | "draft" | "unavailable";
 export type ApiPublicationStatus = "published" | "draft" | "unavailable";
 
+export interface ApiResponseStatus {
+  code: number;
+  label: string;
+  description?: string;
+}
+
 export interface ApiRequestField {
   name: string;
   type: string;
@@ -19,6 +25,7 @@ export interface ApiEndpoint {
   auth: string;
   requestFields: ApiRequestField[];
   responseStatus: string;
+  responseStatuses?: ApiResponseStatus[];
   responseExample: string;
   curlExample: string;
   status: ApiEndpointStatus;
@@ -65,6 +72,7 @@ export interface ApiCollectionConfig {
   openApiUrl: string;
   contractCheckUrl: string;
   modules: ApiModule[];
+  mliAssignments?: Record<string, string[]>;
 }
 
 export interface StoredSchemeSubmission {
@@ -122,7 +130,7 @@ export async function fetchOpenApiDocument(
 
 export async function saveApiCollectionConfig(
   schemeCode: string,
-  config: Partial<Pick<ApiCollectionConfig, 'modules' | 'publicationStatus'>> & { definition?: SchemeApiDefinition },
+  config: Partial<Pick<ApiCollectionConfig, 'modules' | 'publicationStatus' | 'mliAssignments'>> & { definition?: SchemeApiDefinition },
 ): Promise<ApiCollectionConfig> {
   const response = await fetch(
     `${API_BASE_PATH}/schemes/${encodeURIComponent(schemeCode)}/api-collection`,
@@ -137,6 +145,21 @@ export async function saveApiCollectionConfig(
     throw new Error(body?.error || `Saving API contract failed: ${response.status}`);
   }
   return (await response.json()) as ApiCollectionConfig;
+}
+
+export function isEndpointAssignedToMli(config: ApiCollectionConfig, mliId: string, endpointId: string): boolean {
+  const assignments = config.mliAssignments?.[mliId];
+  return !assignments || assignments.includes(endpointId);
+}
+
+export function assignedPublishedEndpointIds(config: ApiCollectionConfig, mliId: string): Set<string> {
+  return new Set(
+    config.modules.flatMap((module) =>
+      module.status === 'published'
+        ? module.endpoints.filter((endpoint) => endpoint.status === 'published' && isEndpointAssignedToMli(config, mliId, endpoint.id)).map((endpoint) => endpoint.id)
+        : [],
+    ),
+  );
 }
 
 export async function saveSchemeSubmission(

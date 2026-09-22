@@ -121,8 +121,8 @@ router.get("/schemes/:schemeCode/api-collection", (req, res): void => {
 
 router.put("/schemes/:schemeCode/api-collection", (req, res): void => {
   const schemeCode = param(req.params.schemeCode).toUpperCase();
-  if (!isRecord(req.body) || (!Array.isArray(req.body.modules) && !isRecord(req.body.definition))) {
-    res.status(400).json({ error: "modules or a scheme definition is required" });
+  if (!isRecord(req.body) || (!Array.isArray(req.body.modules) && !isRecord(req.body.definition) && !isRecord(req.body.mliAssignments))) {
+    res.status(400).json({ error: "modules, a scheme definition, or MLI assignments are required" });
     return;
   }
   try {
@@ -130,6 +130,9 @@ router.put("/schemes/:schemeCode/api-collection", (req, res): void => {
       modules: req.body.modules as ApiModule[],
       publicationStatus: typeof req.body.publicationStatus === "string"
         ? req.body.publicationStatus as ApiCollectionConfig["publicationStatus"]
+        : undefined,
+      mliAssignments: isRecord(req.body.mliAssignments)
+        ? Object.fromEntries(Object.entries(req.body.mliAssignments).map(([mliId, endpointIds]) => [mliId, Array.isArray(endpointIds) ? endpointIds.filter((endpointId): endpointId is string => typeof endpointId === "string") : []]))
         : undefined,
       definition: isRecord(req.body.definition)
         ? req.body.definition as unknown as SchemeApiDefinition
