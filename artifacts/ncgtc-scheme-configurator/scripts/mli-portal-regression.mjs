@@ -200,10 +200,10 @@ async function main() {
     await page.evaluate(`document.querySelector('[data-testid="button-module-el-new-cg"]')?.click()`);
     await waitFor(page, `document.querySelector('[data-testid="heading-selected-module"]')?.textContent?.includes("Education guarantee intake")`, "New CG workspace");
     await clickButtonContaining(page, "Open entry form");
-    await waitFor(page, `Boolean(document.querySelector('[role="dialog"] form'))`, "New CG form dialog");
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="submission-form"]'))`, "New CG inline form");
 
     const fields = await page.evaluate(`
-      [...document.querySelectorAll('[role="dialog"] form input, [role="dialog"] form select, [role="dialog"] form textarea')]
+      [...document.querySelectorAll('[data-testid="submission-form"] input, [data-testid="submission-form"] select, [data-testid="submission-form"] textarea')]
         .map((element) => ({
           id: element.id,
           type: element.type || element.tagName.toLowerCase(),
@@ -234,12 +234,12 @@ async function main() {
       await setField(page, `#${field.id}`, value);
     }
     const beforeCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
-    await page.evaluate(`document.querySelector('[role="dialog"] form button[type="submit"]')?.click()`);
+    await page.evaluate(`document.querySelector('[data-testid="submission-form"] button[type="submit"]')?.click()`);
     try {
-      await waitFor(page, `!document.querySelector('[role="dialog"]')`, "entry form to close after submit");
+      await waitFor(page, `!document.querySelector('[data-testid="submission-workspace"]')`, "entry form to close after submit");
     } catch (error) {
-      const dialogText = await page.evaluate(`document.querySelector('[role="dialog"]')?.innerText || "dialog not found"`);
-      throw new Error(`${error.message}; dialog: ${dialogText}`);
+      const workspaceText = await page.evaluate(`document.querySelector('[data-testid="submission-workspace"]')?.innerText || "workspace not found"`);
+      throw new Error(`${error.message}; workspace: ${workspaceText}`);
     }
     await waitFor(page, `document.body.innerText.includes("Entry submitted")`, "submission success toast");
     const afterSubmitCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));

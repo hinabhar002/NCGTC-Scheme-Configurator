@@ -1,7 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
-import { ClipboardPenLine, Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { ClipboardPenLine, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
@@ -235,16 +234,22 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
   }
 
   return (
-    <Dialog open={open} onOpenChange={closeDialog}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{channel.type === 'form' ? 'New scheme record' : 'Upload scheme records'}</DialogTitle>
-          <p className="text-sm leading-6 text-slate-500">{channel.notes || (channel.type === 'form' ? 'Complete the configured fields to submit one record.' : 'Upload the configured workbook to validate multiple records.')}</p>
-        </DialogHeader>
+    open ? (
+      <section data-testid="submission-workspace" className="mt-4 rounded-xl border border-slate-300 bg-white shadow-sm">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">{channel.type === 'form' ? 'New scheme record' : 'Upload scheme records'}</h3>
+            <p className="mt-1 text-sm leading-6 text-slate-500">{channel.notes || (channel.type === 'form' ? 'Complete the configured fields to submit one record.' : 'Upload the configured workbook to validate multiple records.')}</p>
+          </div>
+          <Button type="button" variant="ghost" size="sm" className="flex-none gap-1.5 text-slate-500" onClick={() => closeDialog(false)} disabled={isSaving}>
+            <X className="h-4 w-4" />Close
+          </Button>
+        </div>
+        <div className="p-5">
 
         {channel.type === 'form' ? (
           fields.length ? (
-            <form onSubmit={submitForm} className="space-y-4 py-2">
+            <form data-testid="submission-form" onSubmit={submitForm} className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
                 Validation mode: <strong className="text-slate-900">{channel.validationMode === 'strict' ? 'Strict — invalid entries are blocked' : 'Warn — entries with issues are saved for review'}</strong>
               </div>
@@ -252,7 +257,7 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
                 {fields.map((field) => <FieldEditor key={field.id} scheme={scheme} field={field} value={values[field.key]} issue={issueByField.get(field.key)} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />)}
               </div>
               {formIssues.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{channel.validationMode === 'strict' ? 'Resolve these validation items before submitting.' : 'Review these validation items. The warn policy will keep the record marked for review.'}<ul className="mt-2 list-disc space-y-1 pl-5">{formIssues.map((issue, index) => <li key={`${issue.fieldKey}-${index}`}>{issue.message}</li>)}</ul></div>}
-              <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : formIssues.length && channel.validationMode === 'warn' ? 'Submit with warnings' : 'Submit record'}</Button></DialogFooter>
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : formIssues.length && channel.validationMode === 'warn' ? 'Submit with warnings' : 'Submit record'}</Button></div>
             </form>
           ) : (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">This scheme has no custom fields configured yet.</div>
@@ -277,11 +282,12 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
                 {channel.validationMode === 'strict' && invalidUploadRows.length > 0 && <p className="mt-3 text-xs font-medium text-rose-700">Strict mode blocks this upload until every row passes.</p>}
               </div>
             )}
-             <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={isSaving || !uploadReview.length || uploadErrors.length > 0 || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>{isSaving ? 'Saving…' : 'Submit upload'}</Button></DialogFooter>
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={isSaving || !uploadReview.length || uploadErrors.length > 0 || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>{isSaving ? 'Saving…' : 'Submit upload'}</Button></div>
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+        </div>
+      </section>
+    ) : null
   );
 }
 
