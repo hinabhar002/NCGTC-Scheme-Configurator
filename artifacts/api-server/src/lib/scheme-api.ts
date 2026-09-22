@@ -8,6 +8,13 @@ export interface ApiResponseStatus {
   description?: string;
 }
 
+export interface ApiValidationError {
+  httpStatus: number;
+  code: string;
+  field?: string;
+  message: string;
+}
+
 export interface ApiRequestField {
   name: string;
   type: string;
@@ -26,6 +33,7 @@ export interface ApiEndpoint {
   requestFields: ApiRequestField[];
   responseStatus: string;
   responseStatuses?: ApiResponseStatus[];
+  validationErrors?: ApiValidationError[];
   responseExample: string;
   curlExample: string;
   status: ApiEndpointStatus;
@@ -350,11 +358,26 @@ function endpoint(
     { code: 401, label: "Unauthorized", description: "Bearer authorization is missing or invalid." },
     { code: 403, label: "Forbidden", description: "The MLI is not permitted to use this endpoint." },
     { code: 404, label: "Not Found", description: "The requested record or route was not found." },
+    { code: 409, label: "Conflict", description: "The request conflicts with an existing record or state." },
     { code: 500, label: "Internal Server Error", description: "The request could not be completed due to a server error." },
+  ];
+  const requiredFields = definition.requestFields.filter((field) => field.required).slice(0, 4);
+  const defaultValidationErrors: ApiValidationError[] = [
+    ...requiredFields.map((field, index) => ({
+      httpStatus: 400,
+      code: `VAL-${String(index + 1).padStart(3, "0")}`,
+      field: field.name,
+      message: `${field.name} is required.`,
+    })),
+    { httpStatus: 400, code: "VAL-INVALID", message: "One or more values do not match the field format or allowed range." },
+    { httpStatus: 401, code: "AUTH-001", message: "Bearer authorization is missing or invalid." },
+    { httpStatus: 403, code: "ACCESS-001", message: "This API has not been assigned to the requesting MLI." },
+    { httpStatus: 409, code: "STATE-001", message: "The request cannot be processed in the current record state." },
   ];
   return {
     ...definition,
     responseStatuses: definition.responseStatuses?.length ? definition.responseStatuses : defaultResponses,
+    validationErrors: definition.validationErrors?.length ? definition.validationErrors : defaultValidationErrors,
     curlExample: definition.curlExample.replaceAll("CGFEL", schemeCode),
     responseExample: definition.responseExample.replaceAll("CGFEL", schemeCode),
   };
@@ -647,6 +670,12 @@ export function saveSchemeApiContract(
           label: status.label?.trim() || "Response",
           description: status.description?.trim(),
         })),
+        validationErrors: endpointItem.validationErrors?.filter((error) => error.code?.trim() && error.message?.trim()).map((error) => ({
+          httpStatus: Number.isInteger(error.httpStatus) && error.httpStatus >= 400 && error.httpStatus <= 599 ? error.httpStatus : 400,
+          code: error.code.trim(),
+          field: error.field?.trim() || undefined,
+          message: error.message.trim(),
+        })),
       };
     });
     const status: ApiEndpointStatus = module.status === "unavailable"
@@ -779,6 +808,7 @@ function openApiOperation(endpointItem: ApiEndpoint, module: ApiModule): Record<
         } : {}),
       },
     ])),
+    "x-ncgtc-validation-errors": endpointItem.validationErrors || [],
   };
   const pathFields = endpointItem.requestFields.filter((field) =>
     endpointItem.path.includes(`{${field.name}}`),
@@ -924,6 +954,7 @@ function cloneContract(contract: ApiCollectionConfig): ApiCollectionConfig {
         ...endpointItem,
         requestFields: endpointItem.requestFields.map((field) => ({ ...field })),
         responseStatuses: endpointItem.responseStatuses?.map((status) => ({ ...status })),
+        validationErrors: endpointItem.validationErrors?.map((error) => ({ ...error })),
       })),
     })),
   };

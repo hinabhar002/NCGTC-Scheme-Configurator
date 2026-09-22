@@ -8,6 +8,13 @@ export interface ApiResponseStatus {
   description?: string;
 }
 
+export interface ApiValidationError {
+  httpStatus: number;
+  code: string;
+  field?: string;
+  message: string;
+}
+
 export interface ApiRequestField {
   name: string;
   type: string;
@@ -26,6 +33,7 @@ export interface ApiEndpoint {
   requestFields: ApiRequestField[];
   responseStatus: string;
   responseStatuses?: ApiResponseStatus[];
+  validationErrors?: ApiValidationError[];
   responseExample: string;
   curlExample: string;
   status: ApiEndpointStatus;
@@ -160,6 +168,10 @@ export function assignedPublishedEndpointIds(config: ApiCollectionConfig, mliId:
         : [],
     ),
   );
+}
+
+export function validationErrorsFor(endpoint: ApiEndpoint): ApiValidationError[] {
+  return endpoint.validationErrors || [];
 }
 
 export async function saveSchemeSubmission(
