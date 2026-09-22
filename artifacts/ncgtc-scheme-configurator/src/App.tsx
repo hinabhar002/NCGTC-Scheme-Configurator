@@ -11,6 +11,7 @@ import ApiCollection from "@/pages/admin/api-collection"
 import MliManagement from "@/pages/admin/mli-management"
 import MliModule from "@/pages/public/mli-module"
 import Login from "@/pages/public/login"
+import MliPortal from "@/pages/mli-portal"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -24,6 +25,7 @@ export default function App() {
             <Route path="/schemes/:slug" component={SchemeDetail} />
             <Route path="/mli/:schemeCode/:moduleId" component={MliModule} />
             <Route path="/login/:portal" component={Login} />
+            <Route path="/mli-portal" component={MliPortal} />
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/el-generator" component={ELGenerator} />

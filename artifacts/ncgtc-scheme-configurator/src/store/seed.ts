@@ -1,4 +1,11 @@
 import { Scheme } from './schema';
+import { initialMlis } from './mli-seed';
+
+function seededMli(id: string) {
+  const mli = initialMlis.find((item) => item.id === id);
+  if (!mli) throw new Error(`Seed MLI ${id} is not registered.`);
+  return { id: mli.id, bankName: mli.bankName, bankSector: mli.bankSector, status: mli.status };
+}
 
 export const initialSchemes: Scheme[] = [
   {
@@ -14,7 +21,7 @@ export const initialSchemes: Scheme[] = [
     displayOrder: 1,
     lastUpdated: new Date().toISOString(),
     documents: [],
-    mlis: [],
+    mlis: [seededMli('mli-1001'), seededMli('mli-1002')],
     sections: [
       {
         id: 'sec-1',
@@ -64,7 +71,7 @@ export const initialSchemes: Scheme[] = [
     displayOrder: 2,
     lastUpdated: new Date().toISOString(),
     documents: [],
-    mlis: [],
+    mlis: [seededMli('mli-1001')],
     sections: [
       {
         id: 'sec-cgse-1',

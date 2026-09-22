@@ -1,0 +1,396 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'wouter';
+import {
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
+  ClipboardCheck,
+  FileBarChart2,
+  FileCode2,
+  FileText,
+  LogOut,
+  Menu,
+  RefreshCw,
+  ShieldCheck,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import ncgtcLogo from '@/assets/ncgtc-logo.webp';
+import { SchemeSubmissionPanel } from '@/components/scheme-submission';
+import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule } from '@/data/api-collection';
+import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
+import { useStore } from '@/store';
+import type { Scheme } from '@/store/schema';
+
+type ContractState = 'idle' | 'loading' | 'ready' | 'error';
+
+function StatusPill({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'success' | 'warning' }) {
+  const toneClasses = {
+    neutral: 'border-slate-200 bg-slate-50 text-slate-600',
+    success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+    warning: 'border-amber-200 bg-amber-50 text-amber-800',
+  };
+
+  return <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${toneClasses[tone]}`}>{children}</span>;
+}
+
+function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+  const navItems = [
+    { label: 'Workspace overview', icon: Building2, active: false },
+    { label: 'Scheme submissions', icon: ClipboardCheck, active: true },
+    { label: 'Submission history', icon: FileBarChart2, active: false },
+    { label: 'API reference', icon: FileCode2, active: false },
+  ];
+
+  return (
+    <>
+      <div className="flex h-[72px] items-center border-b border-slate-700/80 px-5">
+          <Link href="/mli-portal" onClick={onNavigate} className="flex items-center gap-3" data-testid="link-mli-home">
+          <div className="grid h-9 w-9 place-items-center rounded-md bg-white p-1.5">
+            <img src={ncgtcLogo} alt="NCGTC" className="max-h-full max-w-full object-contain" />
+          </div>
+          <div>
+            <p className="text-[13px] font-bold tracking-[0.08em] text-white">NCGTC</p>
+            <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">MLI portal</p>
+          </div>
+        </Link>
+      </div>
+      <div className="px-3 py-6">
+        <p className="px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Work console</p>
+        <nav className="mt-3 space-y-1" aria-label="MLI workspace navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.label}
+                data-testid={`nav-${item.label.toLowerCase().replaceAll(' ', '-')}`}
+                className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-[13px] font-medium transition-colors ${item.active ? 'bg-[#f3a12a] text-[#172536] shadow-sm' : 'text-slate-400'}`}
+              >
+                <Icon className="h-4 w-4" strokeWidth={item.active ? 2.2 : 1.8} />
+                <span>{item.label}</span>
+                {item.active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#172536]" />}
+              </div>
+            );
+          })}
+        </nav>
+      </div>
+      <div className="mt-auto border-t border-slate-700/80 p-4">
+        <div className="rounded-md border border-slate-700 bg-slate-800/60 p-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="mt-0.5 h-4 w-4 text-[#f3a12a]" />
+            <div>
+              <p className="text-xs font-semibold text-slate-200">Secure workspace</p>
+              <p className="mt-1 text-[11px] leading-4 text-slate-500">Use this console for authorised scheme submissions only.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function EmptyState({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+  return (
+    <div className="flex min-h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-[#fbfcfd] px-6 py-12 text-center">
+      <div className="grid h-12 w-12 place-items-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm">
+        <FileText className="h-5 w-5" />
+      </div>
+      <h2 className="mt-4 text-base font-bold text-[#182b3f]" data-testid="empty-state-title">{title}</h2>
+      <p className="mt-2 max-w-md text-sm leading-6 text-slate-500" data-testid="empty-state-description">{description}</p>
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}
+
+function ModuleCard({ module, selected, onSelect }: { module: ApiModule; selected: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      data-testid={`button-module-${module.id}`}
+      className={`group flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-all duration-200 ${selected ? 'border-[#e69a2c] bg-[#fff8ed] shadow-[0_8px_24px_rgba(190,119,25,0.08)]' : 'border-slate-200 bg-white hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm'}`}
+    >
+      <span className={`mt-0.5 grid h-9 w-9 flex-none place-items-center rounded-md ${selected ? 'bg-[#f3a12a] text-[#172536]' : 'bg-slate-100 text-slate-500'}`}>
+        {module.id.toLowerCase().includes('disbursement') ? <UploadCloud className="h-4 w-4" /> : <ClipboardCheck className="h-4 w-4" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-sm font-bold text-[#182b3f]">{module.name}</span>
+          {selected && <CheckCircle2 className="h-4 w-4 flex-none text-[#c77910]" />}
+        </span>
+        <span className="mt-1 block text-xs leading-5 text-slate-500">{module.description || 'Configured submission workflow.'}</span>
+        <span className="mt-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
+          <span>{module.shortName || module.id}</span>
+          <span className="h-1 w-1 rounded-full bg-slate-300" />
+          <span>v{module.version}</span>
+        </span>
+      </span>
+      <ArrowRight className={`mt-1 h-4 w-4 flex-none transition-transform ${selected ? 'translate-x-0.5 text-[#c77910]' : 'text-slate-300 group-hover:translate-x-0.5 group-hover:text-slate-500'}`} />
+    </button>
+  );
+}
+
+function entrySchemeForModule(scheme: Scheme, module: ApiModule): Scheme {
+  if (scheme.fields?.length) return scheme;
+  const endpoint = module.endpoints.find((item) => item.method !== 'GET') || module.endpoints[0];
+  const fields = (endpoint?.requestFields || []).filter((field, index, all) => field.name !== 'schemeCode' && all.findIndex((item) => item.name === field.name) === index).map((field, index) => ({
+    id: `${module.id}-${field.name}-${index}`,
+    key: field.name,
+    label: field.name.split('.').map((part) => part.replace(/([A-Z])/g, ' $1')).join(' · ').replace(/\b\w/g, (character) => character.toUpperCase()),
+    type: field.type === 'number' || field.type === 'integer' ? 'Number' : field.type === 'date' ? 'Date' : field.type === 'boolean' ? 'Boolean' : 'Text',
+    requirement: field.required ? 'Mandatory' : 'Optional',
+    description: field.description,
+    validation: field.example ? `Example: ${field.example}` : 'Use the value defined by the module contract.',
+    flow: module.shortName || module.name,
+  } as NonNullable<Scheme['fields']>[number]));
+  return { ...scheme, fields };
+}
+
+export default function MliPortal() {
+  const [, setLocation] = useLocation();
+  const { mlis, schemes, submissions } = useStore();
+  const [session, setSession] = useState<MliSession | null>(() => getMliSession());
+  const [selectedSchemeCode, setSelectedSchemeCode] = useState('');
+  const [selectedModuleId, setSelectedModuleId] = useState('');
+  const [contract, setContract] = useState<ApiCollectionConfig | null>(null);
+  const [contractState, setContractState] = useState<ContractState>('idle');
+  const [contractError, setContractError] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    const currentSession = getMliSession();
+    if (!currentSession) {
+      setLocation('/login/mli');
+      return;
+    }
+    setSession(currentSession);
+  }, [setLocation]);
+
+  const currentMli = useMemo(() => mlis.find((mli) => mli.id === session?.mliId), [mlis, session?.mliId]);
+  const assignedSchemes = useMemo(
+    () => schemes.filter((scheme) => currentMli?.status === 'active' && scheme.status === 'published' && scheme.mlis?.some((mli) => mli.id === session?.mliId)),
+    [currentMli, schemes, session?.mliId],
+  );
+  const selectedScheme = useMemo(() => assignedSchemes.find((scheme) => scheme.code === selectedSchemeCode) || assignedSchemes[0], [assignedSchemes, selectedSchemeCode]);
+  const publishedModules = useMemo(
+    () => contract?.publicationStatus === 'published' ? contract.modules.filter((module) => module.status === 'published') : [],
+    [contract],
+  );
+  const selectedModule = useMemo(() => publishedModules.find((module) => module.id === selectedModuleId) || publishedModules[0], [publishedModules, selectedModuleId]);
+  const schemeSubmissionCount = useMemo(
+    () => selectedScheme ? submissions.filter((submission) => submission.schemeCode === selectedScheme.code).length : 0,
+    [selectedScheme, submissions],
+  );
+
+  useEffect(() => {
+    if (!selectedSchemeCode || !assignedSchemes.some((scheme) => scheme.code === selectedSchemeCode)) {
+      setSelectedSchemeCode(assignedSchemes[0]?.code || '');
+    }
+  }, [assignedSchemes, selectedSchemeCode]);
+
+  useEffect(() => {
+    setSelectedModuleId('');
+    setContract(null);
+    setContractError('');
+    if (!selectedScheme?.code) {
+      setContractState('idle');
+      return;
+    }
+    let cancelled = false;
+    setContractState('loading');
+    fetchApiCollectionConfig(selectedScheme.code)
+      .then((nextContract) => {
+        if (cancelled) return;
+        setContract(nextContract);
+        setContractState('ready');
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setContractState('error');
+        setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedScheme?.code]);
+
+  function handleLogout() {
+    endMliSession();
+    setSession(null);
+    setLocation('/login/mli');
+  }
+
+  function reloadContract() {
+    if (!selectedScheme?.code) return;
+    setContract(null);
+    setContractError('');
+    setContractState('loading');
+    fetchApiCollectionConfig(selectedScheme.code)
+      .then((nextContract) => {
+        setContract(nextContract);
+        setContractState('ready');
+      })
+      .catch((error: unknown) => {
+        setContractState('error');
+        setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+      });
+  }
+
+  if (!session) return null;
+
+  return (
+    <div className="min-h-[100dvh] bg-[#f4f6f8] text-[#182b3f]">
+      <header className="sticky top-0 z-40 flex h-11 items-center justify-between bg-[#e98f1b] px-4 text-[#182b3f] shadow-sm sm:px-6">
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => setMobileNavOpen((open) => !open)} className="rounded p-1.5 transition-colors hover:bg-black/10 md:hidden" aria-label="Toggle navigation" data-testid="button-toggle-navigation">
+            {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
+          <span className="hidden text-[10px] font-bold uppercase tracking-[0.2em] sm:inline">National Credit Guarantee Trustee Company</span>
+          <span className="text-[11px] font-bold uppercase tracking-[0.18em] sm:hidden">NCGTC portal</span>
+        </div>
+        <div className="flex items-center gap-3 text-xs font-semibold">
+          <span className="hidden border-r border-black/15 pr-3 sm:inline">MLI workspace</span>
+          <span className="rounded bg-black/10 px-2 py-1" data-testid="status-session-role">{session.role}</span>
+          <button type="button" onClick={handleLogout} className="inline-flex items-center gap-1.5 rounded px-2 py-1.5 transition-colors hover:bg-black/10" data-testid="button-logout">
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-[calc(100dvh-2.75rem)]">
+        <aside className="hidden w-[244px] flex-none flex-col bg-[#182b3f] md:flex">
+          <SidebarContent />
+        </aside>
+        {mobileNavOpen && (
+          <div className="fixed inset-0 top-11 z-30 md:hidden">
+            <button type="button" className="absolute inset-0 bg-[#172536]/50" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} data-testid="button-close-navigation" />
+            <aside className="relative flex h-full w-[min(82vw,280px)] flex-col bg-[#182b3f] shadow-xl">
+              <SidebarContent onNavigate={() => setMobileNavOpen(false)} />
+            </aside>
+          </div>
+        )}
+
+        <main className="min-w-0 flex-1">
+          <div className="mx-auto max-w-[1420px] px-4 py-6 sm:px-7 sm:py-8 lg:px-10">
+            <div className="flex flex-col justify-between gap-5 border-b border-slate-200 pb-6 sm:flex-row sm:items-end">
+              <div>
+                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                  <span>MLI portal</span>
+                  <span className="h-1 w-1 rounded-full bg-slate-300" />
+                  <span>Operational console</span>
+                </div>
+                <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-[#182b3f] sm:text-3xl" data-testid="heading-mli-portal">Scheme submissions</h1>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Submit records against the live scheme contract assigned to your institution.</p>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Session active
+                {currentMli && <span className="border-l border-slate-300 pl-2 font-semibold text-slate-700">{currentMli.bankName}</span>}
+              </div>
+            </div>
+
+            {!currentMli || assignedSchemes.length === 0 ? (
+              <div className="mt-7">
+                <EmptyState title="No active schemes assigned" description="Your institution does not have an active scheme assignment yet. Contact your NCGTC administrator when a scheme should be made available in this workspace." />
+              </div>
+            ) : (
+              <>
+                <section className="mt-7 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+                  <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(22,40,58,0.04)] sm:p-5">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                      <div>
+                        <label htmlFor="mli-scheme-select" className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Active scheme</label>
+                        <div className="relative mt-2 max-w-xl">
+                          <select
+                            id="mli-scheme-select"
+                            value={selectedScheme?.code || ''}
+                            onChange={(event) => setSelectedSchemeCode(event.target.value)}
+                            className="h-12 w-full appearance-none rounded-md border border-slate-300 bg-[#fbfcfd] px-4 pr-10 text-sm font-bold text-[#182b3f] outline-none transition-colors focus:border-[#d88a19] focus:ring-2 focus:ring-[#f3a12a]/20"
+                            data-testid="select-active-scheme"
+                          >
+                            {assignedSchemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} — {scheme.name}</option>)}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                        </div>
+                      </div>
+                      <StatusPill tone="success"><CheckCircle2 className="h-3 w-3" /> Active assignment</StatusPill>
+                    </div>
+                    {selectedScheme && <p className="mt-3 max-w-2xl text-xs leading-5 text-slate-500" data-testid="text-selected-scheme-description">{selectedScheme.shortDescription || selectedScheme.objective}</p>}
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-[#edf3f6] p-5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Submission record</p>
+                      <FileBarChart2 className="h-4 w-4 text-slate-400" />
+                    </div>
+                    <p className="mt-2 text-2xl font-bold tracking-[-0.03em] text-[#182b3f]" data-testid="text-submission-count">{schemeSubmissionCount}</p>
+                    <p className="mt-1 text-xs text-slate-500">records submitted for this scheme</p>
+                  </div>
+                </section>
+
+                <section className="mt-8">
+                  <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Choose a workflow</p>
+                      <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-[#182b3f]">Published modules</h2>
+                    </div>
+                    {contractState === 'ready' && contract?.publishedAt && <p className="text-[11px] text-slate-400">Contract published {new Date(contract.publishedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>}
+                  </div>
+
+                  {contractState === 'loading' && (
+                    <div className="mt-4 grid gap-3 md:grid-cols-2" data-testid="state-contract-loading">
+                      {[0, 1].map((item) => <div key={item} className="h-[132px] animate-pulse rounded-lg border border-slate-200 bg-white p-4"><div className="h-9 w-9 rounded-md bg-slate-100" /><div className="mt-3 h-3 w-2/3 rounded bg-slate-100" /><div className="mt-2 h-2 w-5/6 rounded bg-slate-100" /></div>)}
+                    </div>
+                  )}
+                  {contractState === 'error' && (
+                    <div className="mt-4 flex flex-col items-start gap-3 rounded-lg border border-rose-200 bg-rose-50/70 p-5 sm:flex-row sm:items-center sm:justify-between" data-testid="state-contract-error">
+                      <div>
+                        <p className="text-sm font-bold text-rose-900">Live contract unavailable</p>
+                        <p className="mt-1 text-xs leading-5 text-rose-700">{contractError}</p>
+                      </div>
+                      <button type="button" onClick={reloadContract} className="inline-flex items-center gap-2 rounded-md border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-50" data-testid="button-retry-contract"><RefreshCw className="h-3.5 w-3.5" />Try again</button>
+                    </div>
+                  )}
+                  {contractState === 'ready' && publishedModules.length === 0 && (
+                    <div className="mt-4">
+                      <EmptyState title="No published modules available" description="This scheme is assigned to your institution, but no workflow has been published for MLI submission yet. Check back after the scheme administrator publishes a module." />
+                    </div>
+                  )}
+                  {contractState === 'ready' && publishedModules.length > 0 && (
+                    <div className="mt-4 grid gap-3 md:grid-cols-2" data-testid="list-published-modules">
+                      {publishedModules.map((module) => <ModuleCard key={module.id} module={module} selected={module.id === selectedModule?.id} onSelect={() => setSelectedModuleId(module.id)} />)}
+                    </div>
+                  )}
+                </section>
+
+                {selectedScheme && selectedModule && contractState === 'ready' && (
+                  <section className="mt-8 rounded-lg border border-slate-200 bg-[#eef3f5] p-4 sm:p-6" data-testid="section-submission-workspace">
+                    <div className="flex flex-col gap-4 border-b border-slate-200/90 pb-5 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusPill tone="success"><CheckCircle2 className="h-3 w-3" /> Published</StatusPill>
+                          <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{selectedModule.shortName || selectedModule.id}</span>
+                        </div>
+                        <h2 className="mt-3 text-xl font-bold tracking-[-0.025em] text-[#182b3f]" data-testid="heading-selected-module">{selectedModule.name}</h2>
+                        <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">{selectedModule.description || 'Use one of the configured channels below to submit scheme records.'}</p>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                        <CircleHelp className="h-4 w-4 text-slate-400" />
+                        <span>Configured channels</span>
+                      </div>
+                    </div>
+                    <div className="mt-5">
+                     <SchemeSubmissionPanel scheme={entrySchemeForModule(selectedScheme, selectedModule)} moduleId={selectedModule.id} />
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

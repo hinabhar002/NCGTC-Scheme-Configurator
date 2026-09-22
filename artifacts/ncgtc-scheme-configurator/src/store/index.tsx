@@ -21,6 +21,7 @@ interface State {
   deleteScheme: (id: string) => void;
   createMli: (input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => ManagedMLI;
   updateMliStatus: (id: string, status: ManagedMLI['status']) => void;
+  setMliSchemeAccess: (schemeId: string, mliId: string, assigned: boolean) => void;
   upsertMliUser: (mliId: string, user: MLIUser) => { deactivatedAdmin?: MLIUser };
   removeMliUser: (mliId: string, userId: string) => void;
   updateMliUserStatus: (mliId: string, userId: string, status: MLIUser['status']) => void;
@@ -41,6 +42,18 @@ interface State {
 
 const StoreContext = createContext<State | null>(null);
 
+function normalizeSchemes(value: Scheme[]) {
+  const normalized = value.map((scheme) => ({
+    ...scheme,
+    fields: scheme.fields || [],
+    masters: scheme.masters || [],
+    inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
+  }));
+  if (normalized.some((scheme) => scheme.mlis?.length)) return normalized;
+  const seededAssignments = new Map(initialSchemes.filter((scheme) => scheme.mlis.length).map((scheme) => [scheme.code, scheme.mlis]));
+  return normalized.map((scheme) => seededAssignments.has(scheme.code) ? { ...scheme, mlis: seededAssignments.get(scheme.code) || [] } : scheme);
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [schemes, setSchemes] = useState<Scheme[]>(() => {
     try {
@@ -48,23 +61,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((scheme: Scheme) => ({
-            ...scheme,
-            fields: scheme.fields || [],
-            masters: scheme.masters || [],
-            inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
-          }));
+          return normalizeSchemes(parsed as Scheme[]);
         }
       }
     } catch (e) {
       console.error("Failed to parse schemes from local storage", e);
     }
-    return initialSchemes.map((scheme) => ({
-      ...scheme,
-      fields: scheme.fields || [],
-      masters: scheme.masters || [],
-      inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : createDefaultSchemeInputChannels(),
-    }));
+    return normalizeSchemes(initialSchemes);
   });
   const [mlis, setMlis] = usePersistedState<ManagedMLI[]>('ncgtc-mlis', initialMlis);
   const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
@@ -156,6 +159,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setMlis((previous) => previous.map((mli) => mli.id === id ? { ...mli, status } : mli));
   }, []);
 
+  const setMliSchemeAccess = useCallback((schemeId: string, mliId: string, assigned: boolean) => {
+    setSchemes((previous) => previous.map((scheme) => {
+      if (scheme.id !== schemeId) return scheme;
+      const registryMli = mlis.find((mli) => mli.id === mliId);
+      if (!registryMli) return scheme;
+      const existing = scheme.mlis || [];
+      if (assigned) {
+        if (existing.some((mli) => mli.id === mliId)) return scheme;
+        return {
+          ...scheme,
+          mlis: [...existing, {
+            id: registryMli.id,
+            bankName: registryMli.bankName,
+            bankSector: registryMli.bankSector,
+            status: registryMli.status,
+          }],
+        };
+      }
+      return { ...scheme, mlis: existing.filter((mli) => mli.id !== mliId) };
+    }));
+  }, [mlis]);
+
   const upsertMliUser = useCallback((mliId: string, user: MLIUser) => {
     let deactivatedAdmin: MLIUser | undefined;
     setMlis((previous) => previous.map((mli) => {
@@ -204,7 +229,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     <StoreContext.Provider value={{
       schemes, mlis, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
-      createMli, updateMliStatus, upsertMliUser, removeMliUser, updateMliUserStatus,
+      createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions,
       addReportSchedule, updateReportSchedule, deleteReportSchedule,

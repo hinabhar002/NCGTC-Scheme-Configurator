@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Building2, CheckCircle2, CircleUserRound, Plus, ShieldCheck, Trash2, UserRoundPlus, UserRoundX } from 'lucide-react';
+import { Building2, CheckCircle2, CircleUserRound, FileCheck2, Plus, ShieldCheck, Trash2, UserRoundPlus, UserRoundX } from 'lucide-react';
 
 const roles: Array<{ value: MLIUserRole; label: string }> = [
   { value: 'Admin', label: 'Admin' },
@@ -21,7 +21,7 @@ const roles: Array<{ value: MLIUserRole; label: string }> = [
 ];
 
 export default function MliManagement() {
-  const { mlis, createMli, updateMliStatus, upsertMliUser, removeMliUser, updateMliUserStatus } = useStore();
+  const { mlis, schemes, createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus } = useStore();
   const { toast } = useToast();
   const [selectedMliId, setSelectedMliId] = useState(mlis[0]?.id ?? '');
   const [isMliDialogOpen, setIsMliDialogOpen] = useState(false);
@@ -149,6 +149,38 @@ export default function MliManagement() {
                 </div>
               )}
               <div className="mt-6 flex items-start gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-4 text-sm text-blue-900"><ShieldCheck className="mt-0.5 h-5 w-5 flex-none" /><p>Admin changes are enforced per MLI. If a new Admin is created, the previous active Admin is automatically deactivated after confirmation.</p></div>
+               <div className="mt-6 border-t pt-6">
+                 <div className="flex flex-wrap items-start justify-between gap-3">
+                   <div>
+                     <h2 className="flex items-center gap-2 font-semibold text-slate-900"><FileCheck2 className="h-4 w-4 text-primary" />Scheme access</h2>
+                     <p className="mt-1 text-sm text-slate-500">Choose which published or draft schemes this MLI can access after login.</p>
+                   </div>
+                   <Badge variant="outline">{schemes.filter((scheme) => scheme.mlis?.some((mli) => mli.id === selectedMli.id)).length} assigned</Badge>
+                 </div>
+                 <div className="mt-4 grid gap-3 md:grid-cols-2">
+                   {schemes.map((scheme) => {
+                     const assigned = scheme.mlis?.some((mli) => mli.id === selectedMli.id) || false;
+                     return (
+                       <label key={scheme.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${assigned ? 'border-primary bg-primary/5' : 'border-slate-200 hover:border-slate-300'}`}>
+                         <input
+                           type="checkbox"
+                           checked={assigned}
+                           onChange={(event) => setMliSchemeAccess(scheme.id, selectedMli.id, event.target.checked)}
+                           className="mt-1 h-4 w-4 accent-primary"
+                         />
+                         <span className="min-w-0">
+                           <span className="flex flex-wrap items-center gap-2 font-medium text-slate-800">
+                             {scheme.name}
+                             <Badge variant={scheme.status === 'published' ? 'success' : 'warning'} className="text-[10px] uppercase">{scheme.status}</Badge>
+                           </span>
+                           <span className="mt-1 block text-xs text-slate-500">{scheme.code} · {scheme.inputChannels?.filter((channel) => channel.enabled).length || 0} enabled input options</span>
+                         </span>
+                       </label>
+                     );
+                   })}
+                 </div>
+                 {schemes.length === 0 && <p className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">Create a scheme first, then assign it here.</p>}
+               </div>
             </CardContent>
           </Card>
         ) : (

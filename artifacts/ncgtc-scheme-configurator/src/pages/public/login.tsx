@@ -5,6 +5,8 @@ import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { startStaffSession } from '@/lib/demo-auth';
+import { startMliSession } from '@/lib/mli-auth';
+import { useStore } from '@/store';
 
 type PortalKey = 'eclgs' | 'mli' | 'ncgtc-staff';
 
@@ -29,8 +31,10 @@ const portalCopy: Record<PortalKey, { label: string; title: string; description:
 export default function Login() {
   const [, params] = useRoute('/login/:portal');
   const [, setLocation] = useLocation();
+  const { mlis } = useStore();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [mliRole, setMliRole] = useState<'Creator' | 'Approver'>('Creator');
   const [error, setError] = useState('');
   const portalParam = params?.portal;
   const portal = portalParam && portalParam in portalCopy ? portalParam as PortalKey : 'ncgtc-staff';
@@ -46,9 +50,20 @@ export default function Login() {
       return;
     }
 
+    if (portal === 'mli') {
+      const mli = mlis.find((item) => item.status === 'active' && item.mliCode === username.trim());
+      if (mli && password === '123') {
+        startMliSession(mli.id, mliRole);
+        setLocation('/mli-portal');
+        return;
+      }
+    }
+
     setError(
       portal === 'ncgtc-staff'
         ? 'Incorrect username or password. Use the demo credentials 123 / 123.'
+        : portal === 'mli'
+          ? 'MLI access could not be verified. Use an active MLI ID and the demo password shown below.'
         : `${copy.label} is not connected in this workspace yet. Use NCGTC Staff Login to open the available portal.`,
     );
   }
@@ -73,7 +88,16 @@ export default function Login() {
             </div>
 
             <form onSubmit={submit} className="mt-7 space-y-4">
-              <label className="block">
+               {portal === 'mli' && (
+                 <label className="block">
+                   <span className="text-xs font-medium text-slate-600">Portal role</span>
+                   <select value={mliRole} onChange={(event) => setMliRole(event.target.value as 'Creator' | 'Approver')} className="mt-1.5 h-10 w-full border-0 border-b border-slate-300 bg-transparent px-0 text-sm text-slate-800 outline-none focus:border-primary">
+                     <option value="Creator">MLI Creator</option>
+                     <option value="Approver">MLI Approver</option>
+                   </select>
+                 </label>
+               )}
+               <label className="block">
                 <span className="text-xs font-medium text-slate-600">Username</span>
                 <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" className="mt-1.5 h-10 rounded-none border-0 border-b border-slate-300 bg-transparent px-0 shadow-none focus-visible:border-primary focus-visible:ring-0" />
               </label>
@@ -81,7 +105,8 @@ export default function Login() {
                 <span className="text-xs font-medium text-slate-600">Password</span>
                 <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" className="mt-1.5 h-10 rounded-none border-0 border-b border-slate-300 bg-transparent px-0 shadow-none focus-visible:border-primary focus-visible:ring-0" />
               </label>
-              {portal === 'ncgtc-staff' && <p className="text-[11px] leading-5 text-slate-500">Demo credentials: <strong className="text-slate-700">123</strong> username and <strong className="text-slate-700">123</strong> password.</p>}
+               {portal === 'ncgtc-staff' && <p className="text-[11px] leading-5 text-slate-500">Demo credentials: <strong className="text-slate-700">123</strong> username and <strong className="text-slate-700">123</strong> password.</p>}
+               {portal === 'mli' && <p className="text-[11px] leading-5 text-slate-500">Demo access: MLI ID <strong className="text-slate-700">{mlis[0]?.mliCode || '1001'}</strong> and password <strong className="text-slate-700">123</strong>.</p>}
               {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
               <Button type="submit" className="mt-2 h-11 w-full gap-2 rounded-none bg-sky-500 text-white hover:bg-sky-600"><LockKeyhole className="h-4 w-4" />Sign in</Button>
             </form>
