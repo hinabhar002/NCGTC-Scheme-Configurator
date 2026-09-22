@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { request } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const APP_URL = "http://localhost:80/login/mli";
+const CDP_PORT = 9223;
+const CHROMIUM = "/repl/tools/bin/chromium";
+
+function getJson(url, options = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, options, (response) => {
+      let body = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { body += chunk; });
+      response.on("end", () => {
+        if ((response.statusCode || 500) >= 400) {
+          reject(new Error(`GET ${url} returned ${response.statusCode}: ${body}`));
+          return;
+        }
+        try {
+          resolve(JSON.parse(body));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function waitForJson(url, timeoutMs = 10_000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      return await getJson(url);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+class CdpPage {
+  #socket;
+  #nextId = 1;
+  #pending = new Map();
+
+  constructor(socket) {
+    this.#socket = socket;
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (!message.id) return;
+      const pending = this.#pending.get(message.id);
+      if (!pending) return;
+      this.#pending.delete(message.id);
+      if (message.error) pending.reject(new Error(message.error.message));
+      else pending.resolve(message.result);
+    });
+  }
+
+  send(method, params = {}) {
+    const id = this.#nextId++;
+    return new Promise((resolve, reject) => {
+      this.#pending.set(id, { resolve, reject });
+      this.#socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async evaluate(expression) {
+    const result = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description || "Browser evaluation failed");
+    }
+    return result.result?.value;
+  }
+
+  close() {
+    this.#socket.close();
+  }
+}
+
+async function connectToPage(webSocketUrl) {
+  const socket = new WebSocket(webSocketUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  return new CdpPage(socket);
+}
+
+async function waitFor(page, expression, description, timeoutMs = 10_000) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await page.evaluate(expression)) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out waiting for ${description}`);
+}
+
+async function setField(page, selector, value) {
+  const serializedValue = JSON.stringify(String(value));
+  await page.evaluate(`
+    (() => {
+      const selector = ${JSON.stringify(selector)};
+      const element = selector.startsWith("#")
+        ? document.getElementById(selector.slice(1))
+        : document.querySelector(selector);
+      if (!element) throw new Error("Field not found: " + ${JSON.stringify(selector)});
+      const prototype = element instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : element instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+      setter?.call(element, ${serializedValue});
+      element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    })()
+  `);
+}
+
+async function clickButtonContaining(page, text) {
+  const clicked = await page.evaluate(`
+    (() => {
+      const button = [...document.querySelectorAll("button")]
+        .find((candidate) => candidate.textContent?.trim().includes(${JSON.stringify(text)}));
+      if (!button) return false;
+      button.click();
+      return true;
+    })()
+  `);
+  assert.equal(clicked, true, `Expected a button containing "${text}"`);
+}
+
+async function main() {
+  assert.equal(typeof WebSocket, "function", "Node must provide a WebSocket implementation");
+  const profileDir = await mkdtemp(join(tmpdir(), "ncgtc-mli-regression-"));
+  const browser = spawn(CHROMIUM, [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--remote-allow-origins=*",
+    `--remote-debugging-port=${CDP_PORT}`,
+    `--user-data-dir=${profileDir}`,
+    "about:blank",
+  ], { stdio: "ignore" });
+
+  let page;
+  try {
+    const version = await waitForJson(`http://127.0.0.1:${CDP_PORT}/json/version`);
+    const target = await getJson(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(APP_URL)}`, { method: "PUT" });
+    page = await connectToPage(target.webSocketDebuggerUrl || version.webSocketDebuggerUrl);
+    await page.send("Runtime.enable");
+    await page.send("Page.enable");
+    await page.evaluate(`window.location.href = ${JSON.stringify(APP_URL)}`);
+
+    await waitFor(page, `location.pathname.endsWith("/login/mli")`, "MLI login page");
+    await waitFor(page, `Boolean(document.querySelector('input[autocomplete="username"]'))`, "MLI login form");
+    const originalSubmissions = await page.evaluate(`localStorage.getItem("ncgtc-scheme-submissions")`);
+
+    const loginInputs = await page.evaluate(`[...document.querySelectorAll("input")].map((input) => input.type)`);
+    assert.deepEqual(loginInputs, ["text", "password"], "MLI login should render username and password fields");
+    await setField(page, 'input[autocomplete="username"]', "1001");
+    await setField(page, 'input[autocomplete="current-password"]', "123");
+    await clickButtonContaining(page, "Sign in");
+    await waitFor(page, `location.pathname.endsWith("/mli-portal")`, "MLI portal after login");
+    await waitFor(page, `document.querySelector('[data-testid="heading-mli-portal"]')?.textContent?.includes("Scheme submissions")`, "MLI portal heading");
+
+    const schemeOptions = await page.evaluate(`
+      [...document.querySelectorAll('[data-testid="select-active-scheme"] option')]
+        .map((option) => ({ value: option.value, label: option.textContent?.trim() }))
+    `);
+    assert.deepEqual(
+      schemeOptions.map((option) => option.value),
+      ["CGFEL", "CGSE"],
+      "MLI 1001 should see only its assigned published schemes",
+    );
+    assert.equal(schemeOptions.some((option) => option.value === "CGFMU"), false, "Unassigned CGFMU must not be exposed");
+
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="list-published-modules"]'))`, "published module list");
+    const moduleButtons = await page.evaluate(`
+      [...document.querySelectorAll('[data-testid^="button-module-"]')].map((button) => ({
+        id: button.getAttribute("data-testid"),
+        text: button.textContent?.trim(),
+      }))
+    `);
+    assert.equal(moduleButtons.some((button) => button.id === "button-module-el-new-cg" && button.text.includes("Education guarantee intake")), true, "Published New CG module should load");
+    assert.equal(moduleButtons.some((button) => button.id === "button-module-el-disbursement" && button.text.includes("Education loan disbursement")), true, "Published Disbursement module should load");
+
+    await page.evaluate(`document.querySelector('[data-testid="button-module-el-new-cg"]')?.click()`);
+    await waitFor(page, `document.querySelector('[data-testid="heading-selected-module"]')?.textContent?.includes("Education guarantee intake")`, "New CG workspace");
+    await clickButtonContaining(page, "Open entry form");
+    await waitFor(page, `Boolean(document.querySelector('[role="dialog"] form'))`, "New CG form dialog");
+
+    const fields = await page.evaluate(`
+      [...document.querySelectorAll('[role="dialog"] form input, [role="dialog"] form select, [role="dialog"] form textarea')]
+        .map((element) => ({
+          id: element.id,
+          type: element.type || element.tagName.toLowerCase(),
+          label: document.querySelector('label[for="' + element.id + '"]')?.textContent?.trim() || "",
+          options: [...(element.options || [])].map((option) => option.value).filter(Boolean),
+        }))
+    `);
+    assert.ok(fields.length > 0, "New CG entry form should contain contract fields");
+    for (const field of fields) {
+      const label = field.label.toLowerCase();
+      const value = field.type === "number"
+        ? "250000"
+        : field.type === "date"
+          ? "2026-09-22"
+          : field.type === "select-one"
+            ? field.options[0]
+            : label.includes("pan")
+              ? "ABCDE1234F"
+              : label.includes("name")
+                ? "Automated Regression Borrower"
+                : "Regression-MLI-1001";
+      await setField(page, `#${field.id}`, value);
+    }
+    const beforeCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
+    await page.evaluate(`document.querySelector('[role="dialog"] form button[type="submit"]')?.click()`);
+    await waitFor(page, `!document.querySelector('[role="dialog"]')`, "entry form to close after submit");
+    await waitFor(page, `document.body.innerText.includes("Entry submitted")`, "submission success toast");
+    const afterSubmitCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
+    assert.equal(afterSubmitCount, beforeCount + 1, "Submitting the form should increment the submission record count");
+
+    await page.evaluate(`window.location.reload()`);
+    await waitFor(page, `location.pathname.endsWith("/mli-portal")`, "MLI portal after reload");
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="text-submission-count"]'))`, "submission count after reload");
+    const afterReloadCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
+    assert.equal(afterReloadCount, afterSubmitCount, "Submission should persist through the existing localStorage path after reload");
+
+    await page.evaluate(`
+      (() => {
+        const original = ${JSON.stringify(originalSubmissions)};
+        if (original === null) localStorage.removeItem("ncgtc-scheme-submissions");
+        else localStorage.setItem("ncgtc-scheme-submissions", original);
+      })()
+    `);
+    console.log(`MLI portal regression passed: ${schemeOptions.map((option) => option.value).join(", ")} visible; ${moduleButtons.length} published modules loaded; submission count ${beforeCount} -> ${afterReloadCount} after reload.`);
+  } finally {
+    page?.close();
+    browser.kill("SIGTERM");
+    await new Promise((resolve) => browser.once("exit", resolve));
+    await rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+main().catch((error) => {
+  console.error(`MLI portal regression failed: ${error.stack || error.message}`);
+  process.exitCode = 1;
+});
