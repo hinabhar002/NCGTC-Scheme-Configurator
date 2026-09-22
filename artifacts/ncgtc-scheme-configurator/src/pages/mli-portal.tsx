@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { SchemeSubmissionPanel } from '@/components/scheme-submission';
-import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule, isEndpointAssignedToMli } from '@/data/api-collection';
+import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule, isEndpointAssignedToMli, validationErrorsFor } from '@/data/api-collection';
 import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
 import type { ELCodeMasterCatalog, ELCodeValue, Scheme } from '@/store/schema';
@@ -168,6 +168,20 @@ function ApiReferenceSection({ modules }: { modules: ApiModule[] }) {
                     <div className="mt-3 flex flex-wrap gap-2">
                       {statuses.map((status) => <span key={status.code} title={status.description} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code} {status.label}</span>)}
                     </div>
+                    {validationErrorsFor(endpoint).length > 0 && (
+                      <div className="mt-4 overflow-hidden rounded-md border border-rose-100 bg-rose-50/40">
+                        <div className="border-b border-rose-100 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-rose-700">Validation and error codes</div>
+                        <div className="divide-y divide-rose-100">
+                          {validationErrorsFor(endpoint).map((error) => (
+                            <div key={error.code} className="grid gap-1 px-3 py-2 text-xs sm:grid-cols-[90px_58px_1fr] sm:items-start sm:gap-3">
+                              <span className="font-mono font-bold text-rose-800">{error.code}</span>
+                              <span className="font-mono text-rose-700">{error.httpStatus}</span>
+                              <span className="text-slate-700"><strong>{error.field || 'Request'}</strong> · {error.message}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
