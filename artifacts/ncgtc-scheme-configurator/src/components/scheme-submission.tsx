@@ -11,6 +11,7 @@ import {
   SchemeFieldDefinition,
   SchemeInputChannel,
   SchemeInputChannelType,
+  SchemeSubmission,
 } from '@/store/schema';
 import {
   channelIsEnabled,
@@ -20,6 +21,8 @@ import {
   validateSchemeRecord,
   SchemeValidationIssue,
 } from '@/lib/scheme-validation';
+import { getMliSession } from '@/lib/mli-auth';
+import { saveSchemeSubmission, saveSchemeSubmissions } from '@/data/api-collection';
 
 interface UploadReviewRow {
   rowNumber: number;
@@ -31,6 +34,8 @@ function fieldInputType(field: SchemeFieldDefinition) {
   if (field.type === 'Number' || field.type === 'Decimal' || field.type === 'Currency' || field.type === 'Percentage') return 'number';
   if (field.type === 'Date') return 'date';
   if (field.type === 'DateTime') return 'datetime-local';
+  if (field.type === 'Email') return 'email';
+  if (field.type === 'Phone') return 'tel';
   if (field.type === 'File') return 'file';
   return 'text';
 }
@@ -103,7 +108,7 @@ function FieldEditor({
   );
 }
 
-function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Scheme; channel: SchemeInputChannel; open: boolean; onOpenChange: (open: boolean) => void }) {
+function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { scheme: Scheme; channel: SchemeInputChannel; moduleId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { addSubmission, addSubmissions } = useStore();
   const { toast } = useToast();
   const fields = scheme.fields || [];
@@ -113,6 +118,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [uploadReview, setUploadReview] = useState<UploadReviewRow[]>([]);
   const [isReading, setIsReading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const issueByField = useMemo(() => new Map(formIssues.filter((issue) => issue.fieldKey).map((issue) => [issue.fieldKey, issue.message])), [formIssues]);
   const invalidUploadRows = uploadReview.filter((row) => row.issues.length > 0);
@@ -128,7 +134,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
     onOpenChange(nextOpen);
   }
 
-  function submitForm(event: FormEvent) {
+  async function submitForm(event: FormEvent) {
     event.preventDefault();
     if (!channelIsEnabled(scheme, 'form')) {
       toast({ title: 'Form entry is disabled', description: 'This scheme no longer accepts form submissions.', variant: 'destructive' });
@@ -139,15 +145,27 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
     setFormIssues(result.issues);
     if (result.issues.length > 0 && channel.validationMode === 'strict') return;
 
-    addSubmission({
+    const submission = {
       id: submissionId(),
       schemeCode: scheme.code,
+      moduleId: moduleId || 'scheme-record',
+      mliId: getMliSession()?.mliId,
       channelType: 'form',
       values: result.values,
       validationMessages: result.issues.map((issue) => issue.message),
       status: result.issues.length ? 'needs_review' : 'submitted',
       submittedAt: new Date().toISOString(),
-    });
+    } satisfies SchemeSubmission;
+    setIsSaving(true);
+    try {
+      await saveSchemeSubmission(submission);
+      addSubmission(submission);
+    } catch (error) {
+      toast({ title: 'Entry was not saved', description: error instanceof Error ? error.message : 'The database could not save this record.', variant: 'destructive' });
+      setIsSaving(false);
+      return;
+    }
+    setIsSaving(false);
     toast({
       title: result.issues.length ? 'Entry submitted for review' : 'Entry submitted',
       description: result.issues.length ? 'The configured warn policy saved this record with validation messages.' : 'The record passed this scheme’s validation rules.',
@@ -178,7 +196,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
     setIsReading(false);
   }
 
-  function submitUpload() {
+  async function submitUpload() {
     if (!channelIsEnabled(scheme, 'bulkExcel')) {
       toast({ title: 'Bulk upload is disabled', description: 'This scheme no longer accepts Excel submissions.', variant: 'destructive' });
       closeDialog(false);
@@ -186,9 +204,11 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
     }
     if (!uploadReview.length || uploadErrors.length || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)) return;
     const now = new Date().toISOString();
-    addSubmissions(uploadReview.map((row) => ({
+    const nextSubmissions = uploadReview.map((row) => ({
       id: submissionId(),
       schemeCode: scheme.code,
+      moduleId: moduleId || 'scheme-record',
+      mliId: getMliSession()?.mliId,
       channelType: 'bulkExcel',
       sourceName: selectedFile?.name,
       rowNumber: row.rowNumber,
@@ -196,7 +216,17 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
       validationMessages: row.issues.map((issue) => issue.message),
       status: row.issues.length ? 'needs_review' : 'submitted',
       submittedAt: now,
-    })));
+    })) satisfies SchemeSubmission[];
+    setIsSaving(true);
+    try {
+      await saveSchemeSubmissions(nextSubmissions);
+      addSubmissions(nextSubmissions);
+    } catch (error) {
+      toast({ title: 'Upload was not saved', description: error instanceof Error ? error.message : 'The database could not save this upload.', variant: 'destructive' });
+      setIsSaving(false);
+      return;
+    }
+    setIsSaving(false);
     toast({
       title: `${uploadReview.length} row${uploadReview.length === 1 ? '' : 's'} submitted`,
       description: invalidUploadRows.length ? `${invalidUploadRows.length} row${invalidUploadRows.length === 1 ? '' : 's'} require review under the warn policy.` : 'All rows passed this scheme’s validation rules.',
@@ -222,7 +252,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
                 {fields.map((field) => <FieldEditor key={field.id} scheme={scheme} field={field} value={values[field.key]} issue={issueByField.get(field.key)} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />)}
               </div>
               {formIssues.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{channel.validationMode === 'strict' ? 'Resolve these validation items before submitting.' : 'Review these validation items. The warn policy will keep the record marked for review.'}<ul className="mt-2 list-disc space-y-1 pl-5">{formIssues.map((issue, index) => <li key={`${issue.fieldKey}-${index}`}>{issue.message}</li>)}</ul></div>}
-              <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)}>Cancel</Button><Button type="submit">{formIssues.length && channel.validationMode === 'warn' ? 'Submit with warnings' : 'Submit record'}</Button></DialogFooter>
+              <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : formIssues.length && channel.validationMode === 'warn' ? 'Submit with warnings' : 'Submit record'}</Button></DialogFooter>
             </form>
           ) : (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">This scheme has no custom fields configured yet.</div>
@@ -231,7 +261,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
           <div className="space-y-4 py-2">
             <div className="flex flex-col gap-3 rounded-lg border border-emerald-100 bg-emerald-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div><p className="text-sm font-semibold text-slate-900">Use the configured workbook</p><p className="mt-1 text-xs text-slate-600">{channel.templateFileName || `${scheme.code}_upload.xlsx`} · {channel.sheetName || 'Sheet1'} · header row {channel.headerRow || 1} · up to {channel.maxRows || 5000} rows</p></div>
-              <Button type="button" variant="outline" size="sm" className="gap-2 bg-white" onClick={() => downloadSchemeTemplate(scheme, channel)} disabled={!fields.length}><Download className="h-4 w-4" />Download template</Button>
+               <Button type="button" variant="outline" size="sm" className="gap-2 bg-white" onClick={() => downloadSchemeTemplate(scheme, channel)} disabled={!fields.length}><Download className="h-4 w-4" />Download template</Button>
             </div>
             <div className="rounded-lg border border-slate-200 p-4">
               <label htmlFor="scheme-excel-upload" className="text-sm font-semibold text-slate-900">Excel workbook</label>
@@ -247,7 +277,7 @@ function SubmissionDialog({ scheme, channel, open, onOpenChange }: { scheme: Sch
                 {channel.validationMode === 'strict' && invalidUploadRows.length > 0 && <p className="mt-3 text-xs font-medium text-rose-700">Strict mode blocks this upload until every row passes.</p>}
               </div>
             )}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={!uploadReview.length || uploadErrors.length > 0 || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>Submit upload</Button></DialogFooter>
+             <DialogFooter><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={isSaving || !uploadReview.length || uploadErrors.length > 0 || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>{isSaving ? 'Saving…' : 'Submit upload'}</Button></DialogFooter>
           </div>
         )}
       </DialogContent>
@@ -281,7 +311,7 @@ export function SchemeSubmissionPanel({ scheme, moduleId, autoOpen = false }: { 
         ))}
         {!channels.length && <p className="text-sm text-muted-foreground">Submission options are being configured.</p>}
       </div>
-      {activeChannel && <SubmissionDialog scheme={scopedScheme} channel={activeChannel} open={Boolean(openType)} onOpenChange={(open) => setOpenType(open ? activeChannel.type : null)} />}
+       {activeChannel && <SubmissionDialog scheme={scopedScheme} channel={activeChannel} moduleId={moduleId} open={Boolean(openType)} onOpenChange={(open) => setOpenType(open ? activeChannel.type : null)} />}
     </>
   );
 }

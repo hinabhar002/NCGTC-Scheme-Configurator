@@ -67,6 +67,21 @@ export interface ApiCollectionConfig {
   modules: ApiModule[];
 }
 
+export interface StoredSchemeSubmission {
+  id: string;
+  schemeCode: string;
+  moduleId: string;
+  mliId?: string | null;
+  channelType: "form" | "bulkExcel";
+  sourceName?: string | null;
+  rowNumber?: number | null;
+  values: Record<string, unknown>;
+  validationMessages: string[];
+  status: "submitted" | "needs_review";
+  submittedAt: string;
+  createdAt?: string;
+}
+
 export interface OpenApiDocument {
   openapi: string;
   info: {
@@ -122,4 +137,43 @@ export async function saveApiCollectionConfig(
     throw new Error(body?.error || `Saving API contract failed: ${response.status}`);
   }
   return (await response.json()) as ApiCollectionConfig;
+}
+
+export async function saveSchemeSubmission(
+  submission: Omit<StoredSchemeSubmission, "createdAt">,
+): Promise<StoredSchemeSubmission> {
+  const response = await fetch(`${API_BASE_PATH}/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(submission),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Saving submission failed: ${response.status}`);
+  }
+  return (await response.json()) as StoredSchemeSubmission;
+}
+
+export async function saveSchemeSubmissions(
+  submissions: Array<Omit<StoredSchemeSubmission, "createdAt">>,
+): Promise<StoredSchemeSubmission[]> {
+  const response = await fetch(`${API_BASE_PATH}/submissions/bulk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ records: submissions }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Saving bulk submissions failed: ${response.status}`);
+  }
+  return (await response.json()) as StoredSchemeSubmission[];
+}
+
+export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; mliId?: string }): Promise<StoredSchemeSubmission[]> {
+  const query = new URLSearchParams();
+  if (filters?.schemeCode) query.set("schemeCode", filters.schemeCode);
+  if (filters?.mliId) query.set("mliId", filters.mliId);
+  const response = await fetch(`${API_BASE_PATH}/submissions${query.toString() ? `?${query.toString()}` : ""}`);
+  if (!response.ok) throw new Error(`Reading submissions failed: ${response.status}`);
+  return (await response.json()) as StoredSchemeSubmission[];
 }

@@ -26,6 +26,7 @@ export default function App() {
             <Route path="/mli/:schemeCode/:moduleId" component={MliModule} />
             <Route path="/login/:portal" component={Login} />
             <Route path="/mli-portal" component={MliPortal} />
+            <Route path="/mli-portal/:schemeCode/:moduleId" component={MliPortal} />
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/el-generator" component={ELGenerator} />

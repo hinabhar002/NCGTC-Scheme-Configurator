@@ -62,12 +62,18 @@ function conditionMatches(field: SchemeFieldDefinition, values: Record<string, u
     case 'greaterThan': {
       const actualNumber = parseNumber(actual);
       const expectedNumber = parseNumber(expected);
-      return actualNumber !== null && expectedNumber !== null && actualNumber > expectedNumber;
+      if (actualNumber !== null && expectedNumber !== null) return actualNumber > expectedNumber;
+      const actualDate = Date.parse(asText(actual));
+      const expectedDate = Date.parse(asText(expected));
+      return !Number.isNaN(actualDate) && !Number.isNaN(expectedDate) && actualDate > expectedDate;
     }
     case 'lessThan': {
       const actualNumber = parseNumber(actual);
       const expectedNumber = parseNumber(expected);
-      return actualNumber !== null && expectedNumber !== null && actualNumber < expectedNumber;
+      if (actualNumber !== null && expectedNumber !== null) return actualNumber < expectedNumber;
+      const actualDate = Date.parse(asText(actual));
+      const expectedDate = Date.parse(asText(expected));
+      return !Number.isNaN(actualDate) && !Number.isNaN(expectedDate) && actualDate < expectedDate;
     }
     case 'contains':
       return actualText.includes(expectedText);
@@ -260,6 +266,15 @@ export function downloadSchemeTemplate(scheme: Scheme, channel: SchemeInputChann
   const workbook = XLSX.utils.book_new();
   const sheetName = channel.sheetName?.trim() || 'Sheet1';
   XLSX.utils.book_append_sheet(workbook, sheet, sheetName);
+  const instructions = [
+    ['Scheme code', scheme.code],
+    ['Template', channel.templateFileName?.trim() || `${scheme.code}_upload.xlsx`],
+    ['Instructions', 'Keep the header names unchanged. Enter one EL record per row. Remove this instructions sheet only if your upload process requires a single sheet.'],
+    [],
+    ['Field key', 'Field label', 'Type', 'Requirement', 'Description', 'Validation'],
+    ...fields.map((field) => [field.key, field.label, field.type, field.requirement, field.description, field.validation]),
+  ];
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(instructions), 'Instructions');
   XLSX.writeFile(workbook, channel.templateFileName?.trim() || `${scheme.code}_upload.xlsx`);
 }
 

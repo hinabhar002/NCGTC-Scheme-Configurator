@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link, useLocation, useRoute } from 'wouter';
 import {
   ArrowRight,
   Building2,
@@ -22,7 +22,8 @@ import { SchemeSubmissionPanel } from '@/components/scheme-submission';
 import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule } from '@/data/api-collection';
 import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
-import type { Scheme } from '@/store/schema';
+import type { ELCodeMasterCatalog, ELCodeValue, Scheme } from '@/store/schema';
+import { getELNewCgFields } from '@/data/el-form-fields';
 
 type ContractState = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -132,7 +133,50 @@ function ModuleCard({ module, selected, onSelect }: { module: ApiModule; selecte
   );
 }
 
-function entrySchemeForModule(scheme: Scheme, module: ApiModule): Scheme {
+function mastersForEL(catalog: ELCodeMasterCatalog): NonNullable<Scheme['masters']> {
+  const sources: Array<[string, string, ELCodeValue[]]> = [
+    ['gender', 'Gender', catalog.gender],
+    ['religion', 'Religion', catalog.religion],
+    ['casteCategory', 'Caste category', catalog.casteCategory],
+    ['state', 'State', catalog.states],
+    ['district', 'District', catalog.districts],
+    ['course', 'Course', catalog.course],
+    ['courseType', 'Course type', catalog.courseType],
+    ['courseCategory', 'Course category', catalog.courseCategory],
+    ['relationship', 'Relationship', catalog.relationship],
+    ['occupation', 'Occupation', catalog.occupation],
+    ['yesNo', 'Yes / No', catalog.yesNo],
+    ['npa', 'NPA status', catalog.npa],
+  ];
+  return sources.map(([key, label, values]) => ({
+    id: `cgfel-master-${key}`,
+    key,
+    label,
+    description: `Official ${label.toLowerCase()} values for the CGFEL EL form.`,
+    source: catalog.sourceFile,
+    versionDate: catalog.versionDate,
+    values: values.map((value) => ({ ...value, active: true })),
+  }));
+}
+
+function entrySchemeForModule(scheme: Scheme, module: ApiModule, catalog: ELCodeMasterCatalog): Scheme {
+  if (scheme.code === 'CGFEL' && module.id === 'el-new-cg') {
+    return {
+      ...scheme,
+      fields: getELNewCgFields(),
+      masters: mastersForEL(catalog),
+      inputChannels: (scheme.inputChannels || []).map((channel) => channel.type === 'bulkExcel'
+        ? {
+            ...channel,
+            templateFileName: 'CGFEL_EL_New_CG.xlsx',
+            sheetName: 'EL_New_CG',
+            headerRow: 1,
+            maxRows: channel.maxRows || 5000,
+            notes: 'Download the complete EL New CG template, fill one record per row, then validate and upload it here.',
+          }
+        : channel),
+    };
+  }
   if (scheme.fields?.length) return scheme;
   const endpoint = module.endpoints.find((item) => item.method !== 'GET') || module.endpoints[0];
   const fields = (endpoint?.requestFields || []).filter((field, index, all) => field.name !== 'schemeCode' && all.findIndex((item) => item.name === field.name) === index).map((field, index) => ({
@@ -150,10 +194,11 @@ function entrySchemeForModule(scheme: Scheme, module: ApiModule): Scheme {
 
 export default function MliPortal() {
   const [, setLocation] = useLocation();
-  const { mlis, schemes, submissions } = useStore();
+  const [, routeParams] = useRoute('/mli-portal/:schemeCode/:moduleId');
+  const { mlis, schemes, submissions, codeMasters } = useStore();
   const [session, setSession] = useState<MliSession | null>(() => getMliSession());
-  const [selectedSchemeCode, setSelectedSchemeCode] = useState('');
-  const [selectedModuleId, setSelectedModuleId] = useState('');
+  const [selectedSchemeCode, setSelectedSchemeCode] = useState(routeParams?.schemeCode?.toUpperCase() || '');
+  const [selectedModuleId, setSelectedModuleId] = useState(routeParams?.moduleId || '');
   const [contract, setContract] = useState<ApiCollectionConfig | null>(null);
   const [contractState, setContractState] = useState<ContractState>('idle');
   const [contractError, setContractError] = useState('');
@@ -180,8 +225,8 @@ export default function MliPortal() {
   );
   const selectedModule = useMemo(() => publishedModules.find((module) => module.id === selectedModuleId) || publishedModules[0], [publishedModules, selectedModuleId]);
   const schemeSubmissionCount = useMemo(
-    () => selectedScheme ? submissions.filter((submission) => submission.schemeCode === selectedScheme.code).length : 0,
-    [selectedScheme, submissions],
+    () => selectedScheme ? submissions.filter((submission) => submission.schemeCode === selectedScheme.code && (!submission.moduleId || submission.moduleId === selectedModule?.id)).length : 0,
+    [selectedModule, selectedScheme, submissions],
   );
 
   useEffect(() => {
@@ -191,7 +236,8 @@ export default function MliPortal() {
   }, [assignedSchemes, selectedSchemeCode]);
 
   useEffect(() => {
-    setSelectedModuleId('');
+    const routeKeepsModule = routeParams?.schemeCode?.toUpperCase() === selectedScheme?.code && routeParams?.moduleId;
+    setSelectedModuleId(routeKeepsModule ? routeParams.moduleId : '');
     setContract(null);
     setContractError('');
     if (!selectedScheme?.code) {
@@ -307,7 +353,11 @@ export default function MliPortal() {
                           <select
                             id="mli-scheme-select"
                             value={selectedScheme?.code || ''}
-                            onChange={(event) => setSelectedSchemeCode(event.target.value)}
+                             onChange={(event) => {
+                               setSelectedSchemeCode(event.target.value);
+                               setSelectedModuleId('');
+                               setLocation('/mli-portal');
+                             }}
                             className="h-12 w-full appearance-none rounded-md border border-slate-300 bg-[#fbfcfd] px-4 pr-10 text-sm font-bold text-[#182b3f] outline-none transition-colors focus:border-[#d88a19] focus:ring-2 focus:ring-[#f3a12a]/20"
                             data-testid="select-active-scheme"
                           >
@@ -360,7 +410,10 @@ export default function MliPortal() {
                   )}
                   {contractState === 'ready' && publishedModules.length > 0 && (
                     <div className="mt-4 grid gap-3 md:grid-cols-2" data-testid="list-published-modules">
-                      {publishedModules.map((module) => <ModuleCard key={module.id} module={module} selected={module.id === selectedModule?.id} onSelect={() => setSelectedModuleId(module.id)} />)}
+                       {publishedModules.map((module) => <ModuleCard key={module.id} module={module} selected={module.id === selectedModule?.id} onSelect={() => {
+                         setSelectedModuleId(module.id);
+                         if (selectedScheme) setLocation(`/mli-portal/${selectedScheme.code}/${module.id}`);
+                       }} />)}
                     </div>
                   )}
                 </section>
@@ -382,7 +435,7 @@ export default function MliPortal() {
                       </div>
                     </div>
                     <div className="mt-5">
-                     <SchemeSubmissionPanel scheme={entrySchemeForModule(selectedScheme, selectedModule)} moduleId={selectedModule.id} />
+                     <SchemeSubmissionPanel scheme={entrySchemeForModule(selectedScheme, selectedModule, codeMasters)} moduleId={selectedModule.id} />
                     </div>
                   </section>
                 )}

@@ -4,6 +4,7 @@ import { initialSchemes } from './seed';
 import { initialMlis } from './mli-seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
+import { fetchSchemeSubmissions } from '@/data/api-collection';
 
 interface State {
   schemes: Scheme[];
@@ -97,6 +98,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     localStorage.setItem('ncgtc-schemes', JSON.stringify(schemes));
   }, [schemes]);
+
+  useEffect(() => {
+    let active = true;
+    fetchSchemeSubmissions()
+      .then((records) => {
+        if (!active) return;
+        setSubmissions((previous) => {
+          const existing = new Map(previous.map((submission) => [submission.id, submission]));
+          records.forEach((record) => existing.set(record.id, {
+            id: record.id,
+            schemeCode: record.schemeCode,
+            moduleId: record.moduleId,
+            mliId: record.mliId || undefined,
+            channelType: record.channelType,
+            sourceName: record.sourceName || undefined,
+            rowNumber: record.rowNumber || undefined,
+            values: record.values,
+            validationMessages: record.validationMessages,
+            status: record.status,
+            submittedAt: record.submittedAt,
+          }));
+          return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+        });
+      })
+      .catch(() => {
+        // Keep the local cache available when the API service is temporarily unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [setSubmissions]);
 
   useEffect(() => {
     let active = true;

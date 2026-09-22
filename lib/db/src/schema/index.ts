@@ -19,3 +19,4 @@
 
 export * from "./report-schedules";
 export * from "./ncgtc-reference";
+export * from "./scheme-submissions";

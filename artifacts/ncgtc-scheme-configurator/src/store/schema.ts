@@ -108,6 +108,8 @@ export type SchemeSubmissionStatus = 'submitted' | 'needs_review';
 export interface SchemeSubmission {
   id: string;
   schemeCode: string;
+  moduleId?: string;
+  mliId?: string;
   channelType: SchemeInputChannelType;
   sourceName?: string;
   rowNumber?: number;

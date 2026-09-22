@@ -215,9 +215,15 @@ async function main() {
     for (const field of fields) {
       const label = field.label.toLowerCase();
       const value = field.type === "number"
-        ? "250000"
+        ? label.includes("margin") || label.includes("rate") || label.includes("interest")
+          ? "10"
+          : "250000"
         : field.type === "date"
           ? "2026-09-22"
+          : field.type === "email"
+            ? "regression@example.com"
+            : field.type === "tel"
+              ? "9876543210"
           : field.type === "select-one"
             ? field.options[0]
             : label.includes("pan")
@@ -229,13 +235,19 @@ async function main() {
     }
     const beforeCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     await page.evaluate(`document.querySelector('[role="dialog"] form button[type="submit"]')?.click()`);
-    await waitFor(page, `!document.querySelector('[role="dialog"]')`, "entry form to close after submit");
+    try {
+      await waitFor(page, `!document.querySelector('[role="dialog"]')`, "entry form to close after submit");
+    } catch (error) {
+      const dialogText = await page.evaluate(`document.querySelector('[role="dialog"]')?.innerText || "dialog not found"`);
+      throw new Error(`${error.message}; dialog: ${dialogText}`);
+    }
     await waitFor(page, `document.body.innerText.includes("Entry submitted")`, "submission success toast");
     const afterSubmitCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     assert.equal(afterSubmitCount, beforeCount + 1, "Submitting the form should increment the submission record count");
 
     await page.evaluate(`window.location.reload()`);
-    await waitFor(page, `location.pathname.endsWith("/mli-portal")`, "MLI portal after reload");
+    await waitFor(page, `location.pathname.endsWith("/mli-portal") || location.pathname.includes("/mli-portal/")`, "MLI portal after reload");
+    await waitFor(page, `document.querySelector('[data-testid="heading-selected-module"]')?.textContent?.includes("Education guarantee intake")`, "New CG workspace after reload");
     await waitFor(page, `Boolean(document.querySelector('[data-testid="text-submission-count"]'))`, "submission count after reload");
     const afterReloadCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     assert.equal(afterReloadCount, afterSubmitCount, "Submission should persist through the existing localStorage path after reload");
