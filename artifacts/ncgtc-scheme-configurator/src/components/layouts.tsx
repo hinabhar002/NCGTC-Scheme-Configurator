@@ -7,7 +7,6 @@ import { endStaffSession, hasStaffSession } from '@/lib/demo-auth';
 function LoginMenu() {
   const [open, setOpen] = useState(false);
   const options = [
-    { href: '/login/eclgs', label: 'ECLGS Login' },
     { href: '/login/mli', label: 'MLI Login' },
     { href: '/login/ncgtc-staff', label: 'NCGTC Staff Login' },
   ];

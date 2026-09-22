@@ -8,14 +8,9 @@ import { startStaffSession } from '@/lib/demo-auth';
 import { startMliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
 
-type PortalKey = 'eclgs' | 'mli' | 'ncgtc-staff';
+type PortalKey = 'mli' | 'ncgtc-staff';
 
 const portalCopy: Record<PortalKey, { label: string; title: string; description: string }> = {
-  eclgs: {
-    label: 'ECLGS Login',
-    title: 'ECLGS portal login',
-    description: 'Sign in to the Emergency Credit Line Guarantee Scheme portal.',
-  },
   mli: {
     label: 'MLI Login',
     title: 'MLI portal login',
@@ -64,7 +59,7 @@ export default function Login() {
         ? 'Incorrect username or password. Use the demo credentials 123 / 123.'
         : portal === 'mli'
           ? 'MLI access could not be verified. Use an active MLI ID and the demo password shown below.'
-        : `${copy.label} is not connected in this workspace yet. Use NCGTC Staff Login to open the available portal.`,
+          : 'Incorrect username or password. Use an active MLI ID and the demo password shown below.',
     );
   }
 
