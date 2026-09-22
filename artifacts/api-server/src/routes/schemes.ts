@@ -9,6 +9,7 @@ import {
   type SchemeApiDefinition,
   type ApiEndpoint,
 } from "../lib/scheme-api";
+import { authenticateMliCredentials } from "../lib/mli-credentials";
 
 const router: IRouter = Router();
 
@@ -73,15 +74,38 @@ function endpointFor(
   return endpoint;
 }
 
-function requireBearer(
+async function requireMliAccess(
   req: { header: (name: string) => string | undefined },
   res: {
     status: (code: number) => { json: (body: unknown) => void };
   },
-): boolean {
+  schemeCode: string,
+  endpointId: string,
+): Promise<boolean> {
   const authorization = req.header("authorization");
-  if (!authorization?.startsWith("Bearer ")) {
-    res.status(401).json({ error: "Bearer authorization is required" });
+  const bearerToken = authorization?.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length).trim()
+    : undefined;
+  const identity = await authenticateMliCredentials(
+    req.header("x-mli-api-key"),
+    req.header("x-mli-api-secret"),
+    bearerToken,
+  );
+  if (!identity) {
+    res.status(401).json({
+      error: "Valid MLI API key, secret, and bearer token are required",
+      code: "AUTH-002",
+    });
+    return false;
+  }
+
+  const assignments = getSchemeApiContract(schemeCode).mliAssignments?.[identity.mliId];
+  if (assignments && !assignments.includes(endpointId)) {
+    res.status(403).json({
+      error: "This API has not been assigned to the requesting MLI",
+      code: "ACCESS-001",
+      mliId: identity.mliId,
+    });
     return false;
   }
   return true;
@@ -198,10 +222,10 @@ router.get("/schemes/:schemeCode/contract-check", (req, res): void => {
 
 router.post(
   "/v1/schemes/:schemeCode/applications",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "new-cg-create", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "new-cg-create"))) return;
     if (!isRecord(req.body)) {
       invalidRequest(res, "A JSON request body is required");
       return;
@@ -257,10 +281,10 @@ router.post(
 
 router.get(
   "/v1/schemes/:schemeCode/applications/:applicationId",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "new-cg-status", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "new-cg-status"))) return;
     const applicationId = param(req.params.applicationId);
     const application = applications.get(routeKey(schemeCode, applicationId));
     if (!application) {
@@ -279,10 +303,10 @@ router.get(
 
 router.post(
   "/v1/schemes/:schemeCode/applications/:applicationId/submit",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "new-cg-submit", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "new-cg-submit"))) return;
     const applicationId = param(req.params.applicationId);
     const application = applications.get(routeKey(schemeCode, applicationId));
     if (!application) {
@@ -300,10 +324,10 @@ router.post(
 
 router.post(
   "/v1/schemes/:schemeCode/disbursements",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "disbursement-create", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "disbursement-create"))) return;
     if (
       !isRecord(req.body) ||
       !nonEmptyString(req.body.disbursementId) ||
@@ -344,10 +368,10 @@ router.post(
 
 router.get(
   "/v1/schemes/:schemeCode/disbursements/:disbursementId",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "disbursement-status", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "disbursement-status"))) return;
     const disbursementId = param(req.params.disbursementId);
     const disbursement = disbursements.get(
       routeKey(schemeCode, disbursementId),
@@ -370,10 +394,10 @@ router.get(
 
 router.post(
   "/v1/schemes/:schemeCode/disbursements/:disbursementId/confirm",
-  (req, res): void => {
+  async (req, res): Promise<void> => {
     const schemeCode = param(req.params.schemeCode).toUpperCase();
     if (!endpointFor(schemeCode, "disbursement-confirm", req, res)) return;
-    if (!requireBearer(req, res)) return;
+    if (!(await requireMliAccess(req, res, schemeCode, "disbursement-confirm"))) return;
     const disbursementId = param(req.params.disbursementId);
     const disbursement = disbursements.get(
       routeKey(schemeCode, disbursementId),

@@ -83,6 +83,21 @@ export interface ApiCollectionConfig {
   mliAssignments?: Record<string, string[]>;
 }
 
+export interface MliApiCredentialSummary {
+  mliId: string;
+  apiKey: string;
+  createdAt: string;
+  rotatedAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  active: boolean;
+}
+
+export interface IssuedMliApiCredentials extends MliApiCredentialSummary {
+  secret: string;
+  token: string;
+}
+
 export interface StoredSchemeSubmission {
   id: string;
   schemeCode: string;
@@ -122,6 +137,30 @@ export async function fetchApiCollectionConfig(
     throw new Error(`Live API contract request failed: ${response.status}`);
   }
   return (await response.json()) as ApiCollectionConfig;
+}
+
+export async function fetchMliApiCredentials(): Promise<MliApiCredentialSummary[]> {
+  const response = await fetch(`${API_BASE_PATH}/mli-credentials`);
+  if (!response.ok) throw new Error(`Reading MLI credentials failed: ${response.status}`);
+  return (await response.json()) as MliApiCredentialSummary[];
+}
+
+export async function rotateMliApiCredentials(mliId: string): Promise<IssuedMliApiCredentials> {
+  const response = await fetch(`${API_BASE_PATH}/mli-credentials/${encodeURIComponent(mliId)}/rotate`, { method: 'POST' });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Generating MLI credentials failed: ${response.status}`);
+  }
+  return (await response.json()) as IssuedMliApiCredentials;
+}
+
+export async function revokeMliApiCredentials(mliId: string): Promise<MliApiCredentialSummary> {
+  const response = await fetch(`${API_BASE_PATH}/mli-credentials/${encodeURIComponent(mliId)}/revoke`, { method: 'POST' });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Revoking MLI credentials failed: ${response.status}`);
+  }
+  return (await response.json()) as MliApiCredentialSummary;
 }
 
 export async function fetchOpenApiDocument(

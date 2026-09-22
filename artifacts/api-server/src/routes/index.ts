@@ -5,6 +5,7 @@ import schemesRouter from "./schemes";
 import reportSchedulesRouter from "./report-schedules";
 import ncgtcReferenceRouter from "./ncgtc-reference";
 import submissionsRouter from "./submissions";
+import mliCredentialsRouter from "./mli-credentials";
 
 const router: IRouter = Router();
 
@@ -14,5 +15,6 @@ router.use(schemesRouter);
 router.use(reportSchedulesRouter);
 router.use(ncgtcReferenceRouter);
 router.use(submissionsRouter);
+router.use(mliCredentialsRouter);
 
 export default router;

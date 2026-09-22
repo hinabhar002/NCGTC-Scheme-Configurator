@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
 import { MLIUser, MLIUserRole } from '@/store/schema';
@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Building2, CheckCircle2, CircleUserRound, FileCheck2, Plus, ShieldCheck, Trash2, UserRoundPlus, UserRoundX } from 'lucide-react';
+import { fetchMliApiCredentials, IssuedMliApiCredentials, MliApiCredentialSummary, revokeMliApiCredentials, rotateMliApiCredentials } from '@/data/api-collection';
+import { Building2, CheckCircle2, CircleUserRound, Copy, FileCheck2, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, UserRoundPlus, UserRoundX } from 'lucide-react';
 
 const roles: Array<{ value: MLIUserRole; label: string }> = [
   { value: 'Admin', label: 'Admin' },
@@ -28,9 +29,57 @@ export default function MliManagement() {
   const [isUserDialogOpen, setIsUserDialogOpen] = useState(false);
   const [mliForm, setMliForm] = useState({ bankName: '', bankSector: 'Public Sector Bank' });
   const [userForm, setUserForm] = useState({ name: '', email: '', role: 'Maker' as MLIUserRole });
+  const [credentialSummaries, setCredentialSummaries] = useState<MliApiCredentialSummary[]>([]);
+  const [issuedCredentials, setIssuedCredentials] = useState<IssuedMliApiCredentials | null>(null);
+  const [isCredentialLoading, setIsCredentialLoading] = useState(false);
 
   const selectedMli = mlis.find((mli) => mli.id === selectedMliId) ?? mlis[0];
   const activeUsers = useMemo(() => mlis.reduce((total, mli) => total + mli.users.filter((user) => user.status === 'active').length, 0), [mlis]);
+  const selectedCredential = credentialSummaries.find((credential) => credential.mliId === selectedMli?.id);
+
+  useEffect(() => {
+    fetchMliApiCredentials().then(setCredentialSummaries).catch(() => setCredentialSummaries([]));
+  }, []);
+
+  useEffect(() => {
+    setIssuedCredentials(null);
+  }, [selectedMliId]);
+
+  const copyCredential = async (label: string, value: string) => {
+    await navigator.clipboard.writeText(value);
+    toast({ title: `${label} copied`, description: 'Store this credential securely. It will not be shown again after leaving this page.' });
+  };
+
+  const rotateCredentials = async () => {
+    if (!selectedMli) return;
+    if (selectedCredential?.active && !window.confirm(`Rotate ${selectedMli.bankName}'s API credentials? The current secret and token will stop working immediately.`)) return;
+    setIsCredentialLoading(true);
+    try {
+      const issued = await rotateMliApiCredentials(selectedMli.id);
+      setIssuedCredentials(issued);
+      setCredentialSummaries((previous) => [...previous.filter((item) => item.mliId !== issued.mliId), issued]);
+      toast({ title: selectedCredential ? 'MLI credentials rotated' : 'MLI credentials generated', description: 'Copy the secret and bearer token now. They are shown only once.' });
+    } catch (error) {
+      toast({ title: 'Could not generate MLI credentials', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+    } finally {
+      setIsCredentialLoading(false);
+    }
+  };
+
+  const revokeCredentials = async () => {
+    if (!selectedMli || !selectedCredential?.active || !window.confirm(`Revoke ${selectedMli.bankName}'s API credentials? Live API requests will stop working.`)) return;
+    setIsCredentialLoading(true);
+    try {
+      const revoked = await revokeMliApiCredentials(selectedMli.id);
+      setCredentialSummaries((previous) => [...previous.filter((item) => item.mliId !== revoked.mliId), revoked]);
+      setIssuedCredentials(null);
+      toast({ title: 'MLI credentials revoked', description: 'Generate a new credential set when this institution is ready.' });
+    } catch (error) {
+      toast({ title: 'Could not revoke MLI credentials', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+    } finally {
+      setIsCredentialLoading(false);
+    }
+  };
 
   const saveMli = () => {
     if (!mliForm.bankName.trim() || !mliForm.bankSector.trim()) {
@@ -149,6 +198,24 @@ export default function MliManagement() {
                 </div>
               )}
               <div className="mt-6 flex items-start gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-4 text-sm text-blue-900"><ShieldCheck className="mt-0.5 h-5 w-5 flex-none" /><p>Admin changes are enforced per MLI. If a new Admin is created, the previous active Admin is automatically deactivated after confirmation.</p></div>
+               <div className="mt-6 border-t pt-6">
+                 <div className="flex flex-wrap items-start justify-between gap-3">
+                   <div><h2 className="flex items-center gap-2 font-semibold text-slate-900"><KeyRound className="h-4 w-4 text-primary" />API credentials</h2><p className="mt-1 text-sm leading-6 text-slate-500">Generate one API key, secret, and bearer token set for this MLI. Rotating credentials invalidates the previous set immediately.</p></div>
+                   <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={rotateCredentials} disabled={isCredentialLoading} className="gap-2"><RefreshCw className={`h-4 w-4 ${isCredentialLoading ? 'animate-spin' : ''}`} />{selectedCredential?.active ? 'Rotate credentials' : 'Generate credentials'}</Button>{selectedCredential?.active && <Button variant="ghost" onClick={revokeCredentials} disabled={isCredentialLoading} className="text-destructive">Revoke</Button>}</div>
+                 </div>
+                 {selectedCredential ? (
+                   <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                     <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant={selectedCredential.active ? 'success' : 'secondary'}>{selectedCredential.active ? 'Active' : 'Revoked'}</Badge><span className="text-xs text-slate-500">Rotated {new Date(selectedCredential.rotatedAt).toLocaleString()}</span></div>
+                     <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold uppercase tracking-wider text-slate-500">API key</span><code className="rounded bg-white px-2 py-1 font-mono text-xs text-slate-700">{selectedCredential.apiKey}</code><Button variant="ghost" size="icon" onClick={() => copyCredential('API key', selectedCredential.apiKey)} aria-label="Copy API key"><Copy className="h-3.5 w-3.5" /></Button></div>
+                     {issuedCredentials?.mliId === selectedMli?.id && (
+                       <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3">
+                         <p className="text-xs font-semibold text-amber-900">Copy these values now. The secret and bearer token will not be displayed again.</p>
+                         {[['API secret', issuedCredentials.secret], ['Bearer token', issuedCredentials.token]].map(([label, value]) => <div key={label} className="mt-3"><div className="mb-1 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">{label}</span><Button variant="ghost" size="sm" onClick={() => copyCredential(label, value)} className="h-6 px-2 text-xs text-amber-900"><Copy className="mr-1.5 h-3 w-3" />Copy</Button></div><code className="block break-all rounded bg-white px-2 py-2 font-mono text-[11px] text-slate-800">{value}</code></div>)}
+                       </div>
+                     )}
+                   </div>
+                 ) : <div className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">No API credentials have been generated for this MLI.</div>}
+               </div>
                <div className="mt-6 border-t pt-6">
                  <div className="flex flex-wrap items-start justify-between gap-3">
                    <div>

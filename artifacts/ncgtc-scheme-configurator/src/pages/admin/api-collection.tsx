@@ -90,6 +90,18 @@ function validationErrorsFor(endpoint: ApiEndpoint): ApiValidationError[] {
   return endpoint.validationErrors || [];
 }
 
+function responseBodyForStatus(endpoint: ApiEndpoint, status: ApiResponseStatus): string {
+  if (status.code < 400) return endpoint.responseExample;
+  const errors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === status.code);
+  return JSON.stringify({
+    status: status.code,
+    error: status.label,
+    errors: errors.length > 0
+      ? errors.map((error) => ({ code: error.code, ...(error.field ? { field: error.field } : {}), message: error.message }))
+      : [{ code: `HTTP-${status.code}`, message: status.description || status.label }],
+  }, null, 2);
+}
+
 function validationErrorsText(endpoint: ApiEndpoint): string {
   return validationErrorsFor(endpoint).map((error) => `${error.code}|${error.httpStatus}|${error.field || ''}|${error.message}`).join('\n');
 }
@@ -553,6 +565,9 @@ export default function ApiCollection() {
   const selectedModule = visibleModules.find((module) => module.id === selectedModuleId) ?? visibleModules[0];
   const selectedEndpoint = selectedModule?.endpoints.find((endpoint) => endpoint.id === selectedEndpointId) ?? selectedModule?.endpoints[0];
   const totalEndpoints = visibleModules.reduce((total, module) => total + module.endpoints.length, 0);
+  const [selectedResponseCode, setSelectedResponseCode] = useState<number | null>(null);
+  const responseStatuses = selectedEndpoint ? responseStatusesFor(selectedEndpoint) : [];
+  const selectedResponseStatus = responseStatuses.find((status) => status.code === selectedResponseCode) ?? responseStatuses[0];
 
   useEffect(() => {
     if (!selectedSchemeCode) return;
@@ -596,6 +611,7 @@ export default function ApiCollection() {
     setRequestUrl(`${baseUrl}${resolveEndpointPath(selectedEndpoint, selectedSchemeCode)}`);
     setRequestBody(createRequestBody(selectedEndpoint));
     setResponse(null);
+    setSelectedResponseCode(null);
   }, [config?.baseUrl, selectedEndpoint?.id, selectedSchemeCode, testEnvironment]);
 
   const selectModule = (module: ApiModule) => {
@@ -969,10 +985,10 @@ export default function ApiCollection() {
 
                   <div className="grid gap-6 xl:grid-cols-[1fr_1fr]">
                     <section>
-                      <div className="mb-3"><div className="flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response status codes</h4><p className="mt-0.5 text-xs text-slate-400">Codes visible to assigned MLIs for this API.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700">{selectedEndpoint.responseStatus}</span></div><div className="mt-3 flex flex-wrap gap-2">{responseStatusesFor(selectedEndpoint).map((status) => <span key={status.code} title={status.description} className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>{status.code} {status.label}</span>)}</div></div>
+                      <div className="mb-3"><div className="flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response status codes</h4><p className="mt-0.5 text-xs text-slate-400">Select a code to view its response and validation errors.</p></div><span className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${selectedResponseStatus?.code && selectedResponseStatus.code >= 400 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{selectedResponseStatus?.code} {selectedResponseStatus?.label}</span></div><div className="mt-3 flex flex-wrap gap-2">{responseStatuses.map((status) => <button type="button" key={status.code} title={status.description} onClick={() => setSelectedResponseCode(status.code)} className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${selectedResponseStatus?.code === status.code ? 'ring-2 ring-primary/30' : ''} ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}>{status.code} {status.label}</button>)}</div>{selectedResponseStatus?.description && <p className="mt-2 text-xs leading-5 text-slate-500">{selectedResponseStatus.description}</p>}</div>
                       {validationErrorsFor(selectedEndpoint).length > 0 && <div className="mb-5 overflow-hidden rounded-lg border border-rose-100 bg-rose-50/40"><div className="border-b border-rose-100 px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-rose-700">Validation and error codes</div><div className="divide-y divide-rose-100">{validationErrorsFor(selectedEndpoint).map((error) => <div key={error.code} className="grid gap-1 px-3 py-2 text-xs sm:grid-cols-[90px_58px_1fr] sm:items-start sm:gap-3"><span className="font-mono font-bold text-rose-800">{error.code}</span><span className="font-mono text-rose-700">{error.httpStatus}</span><span className="text-slate-700"><strong>{error.field || 'Request'}</strong> · {error.message}</span></div>)}</div></div>}
-                      <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response example</h4><p className="mt-0.5 text-xs text-slate-400">Successful response contract.</p></div><span className="rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700">{selectedEndpoint.responseStatus}</span></div>
-                      <CodeBlock label="application/json" onCopy={() => copyText(selectedEndpoint.responseExample, 'Response example')}>{selectedEndpoint.responseExample}</CodeBlock>
+                      <div className="mb-3 flex items-center justify-between"><div><h4 className="text-sm font-bold text-slate-800">Response example</h4><p className="mt-0.5 text-xs text-slate-400">{selectedResponseStatus?.code && selectedResponseStatus.code >= 400 ? 'Error response and validation messages for the selected code.' : 'Successful response contract.'}</p></div><span className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${selectedResponseStatus?.code && selectedResponseStatus.code >= 400 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{selectedResponseStatus?.code} {selectedResponseStatus?.label}</span></div>
+                      {selectedResponseStatus && <CodeBlock label="application/json" onCopy={() => copyText(responseBodyForStatus(selectedEndpoint, selectedResponseStatus), 'Response example')}>{responseBodyForStatus(selectedEndpoint, selectedResponseStatus)}</CodeBlock>}
                     </section>
                     <section>
                       <div className="mb-3"><h4 className="text-sm font-bold text-slate-800">Authentication</h4><p className="mt-0.5 text-xs text-slate-400">Request header required by the gateway.</p></div>

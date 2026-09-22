@@ -103,6 +103,8 @@ export interface OpenApiDocument {
   components: {
     securitySchemes: {
       bearerAuth: { type: "http"; scheme: "bearer" };
+      mliApiKey: { type: "apiKey"; in: "header"; name: "X-MLI-API-Key" };
+      mliApiSecret: { type: "apiKey"; in: "header"; name: "X-MLI-API-Secret" };
     };
   };
 }
@@ -376,9 +378,17 @@ function endpoint(
   ];
   return {
     ...definition,
+    auth: definition.auth === "MLI service credential"
+      ? "MLI API key + API secret + bearer token"
+      : definition.auth,
     responseStatuses: definition.responseStatuses?.length ? definition.responseStatuses : defaultResponses,
     validationErrors: definition.validationErrors?.length ? definition.validationErrors : defaultValidationErrors,
-    curlExample: definition.curlExample.replaceAll("CGFEL", schemeCode),
+    curlExample: definition.curlExample
+      .replaceAll("CGFEL", schemeCode)
+      .replace(
+        "  --header 'Authorization: Bearer <token>'",
+        "  --header 'X-MLI-API-Key: <api-key>' \\\n  --header 'X-MLI-API-Secret: <api-secret>' \\\n  --header 'Authorization: Bearer <token>'",
+      ),
     responseExample: definition.responseExample.replaceAll("CGFEL", schemeCode),
   };
 }
@@ -793,7 +803,7 @@ function openApiOperation(endpointItem: ApiEndpoint, module: ApiModule): Record<
     operationId: endpointItem.id,
     tags: [module.name],
     summary: endpointItem.summary,
-    security: [{ bearerAuth: [] }],
+    security: [{ bearerAuth: [], mliApiKey: [], mliApiSecret: [] }],
     responses: Object.fromEntries(responseStatuses.map((responseStatus) => [
       String(responseStatus.code),
       {
@@ -904,6 +914,8 @@ export function buildOpenApiDocument(
     components: {
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer" },
+        mliApiKey: { type: "apiKey", in: "header", name: "X-MLI-API-Key" },
+        mliApiSecret: { type: "apiKey", in: "header", name: "X-MLI-API-Secret" },
       },
     },
     paths,
