@@ -61,19 +61,19 @@ function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavi
 
   return (
     <>
-      <div className="flex h-[72px] items-center border-b border-slate-700/80 px-5">
+      <div className="flex h-16 items-center border-b border-slate-200 px-5">
           <Link href="/mli-portal" onClick={onNavigate} className="flex items-center gap-3" data-testid="link-mli-home">
-          <div className="grid h-9 w-9 place-items-center rounded-md bg-white p-1.5">
+          <div className="grid h-9 w-9 place-items-center rounded-md bg-white p-1.5 ring-1 ring-slate-200">
             <img src={ncgtcLogo} alt="NCGTC" className="max-h-full max-w-full object-contain" />
           </div>
           <div>
-            <p className="text-[13px] font-bold tracking-[0.08em] text-white">NCGTC</p>
-            <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">MLI portal</p>
+            <p className="text-[13px] font-bold tracking-[0.08em] text-primary">NCGTC</p>
+            <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-500">MLI workspace</p>
           </div>
         </Link>
       </div>
       <div className="px-3 py-6">
-        <p className="px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Work console</p>
+        <p className="px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Workspace</p>
         <nav className="mt-3 space-y-1" aria-label="MLI workspace navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -83,23 +83,23 @@ function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavi
                 type="button"
                 onClick={() => { onSectionChange(item.section); onNavigate?.(); }}
                 data-testid={`nav-${item.label.toLowerCase().replaceAll(' ', '-')}`}
-                className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' ? 'bg-[#f3a12a] text-[#172536] shadow-sm' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'}`}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' ? 'bg-primary/10 text-primary shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}
               >
                 <Icon className="h-4 w-4" strokeWidth={activeSection === item.section ? 2.2 : 1.8} />
                 <span>{item.label}</span>
-                {activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#172536]" />}
+                {activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}
               </button>
             );
           })}
         </nav>
       </div>
-      <div className="mt-auto border-t border-slate-700/80 p-4">
-        <div className="rounded-md border border-slate-700 bg-slate-800/60 p-3">
+      <div className="mt-auto border-t border-slate-200 p-4">
+        <div className="rounded-md border border-sky-100 bg-sky-50 p-3">
           <div className="flex items-start gap-2.5">
-            <ShieldCheck className="mt-0.5 h-4 w-4 text-[#f3a12a]" />
+            <ShieldCheck className="mt-0.5 h-4 w-4 text-primary" />
             <div>
-              <p className="text-xs font-semibold text-slate-200">Secure workspace</p>
-              <p className="mt-1 text-[11px] leading-4 text-slate-500">Use this console for authorised scheme submissions only.</p>
+              <p className="text-xs font-semibold text-sky-900">Secure workspace</p>
+              <p className="mt-1 text-[11px] leading-4 text-sky-700">Use this console for authorised scheme submissions only.</p>
             </div>
           </div>
         </div>
@@ -114,7 +114,7 @@ function EmptyState({ title, description, action }: { title: string; description
       <div className="grid h-12 w-12 place-items-center rounded-full border border-slate-200 bg-white text-slate-400 shadow-sm">
         <FileText className="h-5 w-5" />
       </div>
-      <h2 className="mt-4 text-base font-bold text-[#182b3f]" data-testid="empty-state-title">{title}</h2>
+      <h2 className="mt-4 text-base font-bold text-slate-900" data-testid="empty-state-title">{title}</h2>
       <p className="mt-2 max-w-md text-sm leading-6 text-slate-500" data-testid="empty-state-description">{description}</p>
       {action && <div className="mt-5">{action}</div>}
     </div>
@@ -127,15 +127,15 @@ function ModuleCard({ module, selected, onSelect }: { module: ApiModule; selecte
       type="button"
       onClick={onSelect}
       data-testid={`button-module-${module.id}`}
-      className={`group flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-all duration-200 ${selected ? 'border-[#e69a2c] bg-[#fff8ed] shadow-[0_8px_24px_rgba(190,119,25,0.08)]' : 'border-slate-200 bg-white hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm'}`}
+      className={`group flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-all duration-200 ${selected ? 'border-primary bg-primary/5 shadow-[0_8px_24px_rgba(15,118,170,0.08)]' : 'border-slate-200 bg-white hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm'}`}
     >
-      <span className={`mt-0.5 grid h-9 w-9 flex-none place-items-center rounded-md ${selected ? 'bg-[#f3a12a] text-[#172536]' : 'bg-slate-100 text-slate-500'}`}>
+      <span className={`mt-0.5 grid h-9 w-9 flex-none place-items-center rounded-md ${selected ? 'bg-primary text-primary-foreground' : 'bg-slate-100 text-slate-500'}`}>
         {module.id.toLowerCase().includes('disbursement') ? <UploadCloud className="h-4 w-4" /> : <ClipboardCheck className="h-4 w-4" />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-bold text-[#182b3f]">{module.name}</span>
-          {selected && <CheckCircle2 className="h-4 w-4 flex-none text-[#c77910]" />}
+          <span className="truncate text-sm font-bold text-slate-900">{module.name}</span>
+          {selected && <CheckCircle2 className="h-4 w-4 flex-none text-primary" />}
         </span>
         <span className="mt-1 block text-xs leading-5 text-slate-500">{module.description || 'Configured submission workflow.'}</span>
         <span className="mt-2 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
@@ -144,7 +144,7 @@ function ModuleCard({ module, selected, onSelect }: { module: ApiModule; selecte
           <span>v{module.version}</span>
         </span>
       </span>
-      <ArrowRight className={`mt-1 h-4 w-4 flex-none transition-transform ${selected ? 'translate-x-0.5 text-[#c77910]' : 'text-slate-300 group-hover:translate-x-0.5 group-hover:text-slate-500'}`} />
+      <ArrowRight className={`mt-1 h-4 w-4 flex-none transition-transform ${selected ? 'translate-x-0.5 text-primary' : 'text-slate-300 group-hover:translate-x-0.5 group-hover:text-slate-500'}`} />
     </button>
   );
 }
@@ -154,16 +154,16 @@ function ApiReferenceSection({ modules }: { modules: ApiModule[] }) {
     <section className="mt-7 space-y-4" data-testid="section-mli-api-reference">
       <div>
         <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Assigned integration access</p>
-        <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-[#182b3f]">API reference</h2>
+        <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-slate-900">API reference</h2>
         <p className="mt-1 text-sm leading-6 text-slate-500">Only APIs assigned to your institution are listed below. Response status codes are shown for each endpoint.</p>
       </div>
       {modules.length === 0 ? (
         <EmptyState title="No APIs assigned" description="Your institution does not have any published API endpoints assigned yet. Contact your NCGTC administrator." />
       ) : (
         modules.map((module) => (
-          <div key={module.id} className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(22,40,58,0.04)] sm:p-5">
+      <div key={module.id} className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
             <div className="flex flex-col gap-2 border-b border-slate-100 pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#c77910]">{module.shortName} · {module.version}</p><h3 className="mt-1 text-base font-bold text-[#182b3f]">{module.name}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{module.description}</p></div>
+              <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-primary">{module.shortName} · {module.version}</p><h3 className="mt-1 text-base font-bold text-slate-900">{module.name}</h3><p className="mt-1 text-xs leading-5 text-slate-500">{module.description}</p></div>
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-700">{module.endpoints.length} assigned</span>
             </div>
             <div className="mt-4 space-y-3">{module.endpoints.map((endpoint) => <ApiReferenceEndpoint key={endpoint.id} endpoint={endpoint} />)}</div>
@@ -183,9 +183,9 @@ function ApiReferenceEndpoint({ endpoint }: { endpoint: ApiModule['endpoints'][n
   const selectedErrors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === selectedStatus?.code);
 
   return (
-    <div className="rounded-md border border-slate-200 bg-[#fbfcfd] p-3">
+    <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-[#182b3f]">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-slate-900">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
         <span className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${endpoint.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{endpoint.status}</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -365,33 +365,40 @@ export default function MliPortal() {
   if (!session) return null;
 
   return (
-    <div className="min-h-[100dvh] bg-[#f4f6f8] text-[#182b3f]">
-      <header className="sticky top-0 z-40 flex h-11 items-center justify-between bg-[#e98f1b] px-4 text-[#182b3f] shadow-sm sm:px-6">
+    <div className="min-h-[100dvh] bg-muted/30 text-slate-900">
+      <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b bg-white px-4 shadow-sm sm:px-6">
         <div className="flex items-center gap-3">
-          <button type="button" onClick={() => setMobileNavOpen((open) => !open)} className="rounded p-1.5 transition-colors hover:bg-black/10 md:hidden" aria-label="Toggle navigation" data-testid="button-toggle-navigation">
+          <button type="button" onClick={() => setMobileNavOpen((open) => !open)} className="rounded-md p-1.5 text-slate-600 transition-colors hover:bg-slate-100 md:hidden" aria-label="Toggle navigation" data-testid="button-toggle-navigation">
             {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <span className="hidden text-[10px] font-bold uppercase tracking-[0.2em] sm:inline">National Credit Guarantee Trustee Company</span>
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] sm:hidden">NCGTC portal</span>
+          <div className="flex items-center gap-3">
+            <div className="grid h-9 w-9 place-items-center rounded-md bg-white p-1 ring-1 ring-slate-200">
+              <img src={ncgtcLogo} alt="NCGTC" className="max-h-full max-w-full object-contain" />
+            </div>
+            <div>
+              <p className="text-sm font-bold leading-tight text-primary">NCGTC MLI Workspace</p>
+              <p className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Scheme submission portal</p>
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-3 text-xs font-semibold">
-          <span className="hidden border-r border-black/15 pr-3 sm:inline">MLI workspace</span>
-          <span className="rounded bg-black/10 px-2 py-1" data-testid="status-session-role">{session.role}</span>
-          <button type="button" onClick={handleLogout} className="inline-flex items-center gap-1.5 rounded px-2 py-1.5 transition-colors hover:bg-black/10" data-testid="button-logout">
+        <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
+          {currentMli && <span className="hidden border-r border-slate-200 pr-3 sm:inline">{currentMli.bankName}</span>}
+          <span className="rounded-md bg-primary/10 px-2 py-1 text-primary" data-testid="status-session-role">{session.role}</span>
+          <button type="button" onClick={handleLogout} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1.5 transition-colors hover:bg-slate-50 hover:text-slate-900" data-testid="button-logout">
             <LogOut className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </header>
 
-      <div className="flex min-h-[calc(100dvh-2.75rem)]">
-        <aside className="hidden w-[244px] flex-none flex-col bg-[#182b3f] md:flex">
+      <div className="mx-auto flex max-w-[1600px]">
+        <aside className="hidden min-h-[calc(100dvh-4rem)] w-64 flex-none flex-col border-r bg-white md:flex">
            <SidebarContent activeSection={activeSection} onSectionChange={setActiveSection} />
         </aside>
         {mobileNavOpen && (
-          <div className="fixed inset-0 top-11 z-30 md:hidden">
-            <button type="button" className="absolute inset-0 bg-[#172536]/50" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} data-testid="button-close-navigation" />
-            <aside className="relative flex h-full w-[min(82vw,280px)] flex-col bg-[#182b3f] shadow-xl">
+          <div className="fixed inset-0 top-16 z-30 md:hidden">
+            <button type="button" className="absolute inset-0 bg-slate-900/30" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} data-testid="button-close-navigation" />
+            <aside className="relative flex h-full w-[min(82vw,280px)] flex-col border-r bg-white shadow-xl">
                <SidebarContent onNavigate={() => setMobileNavOpen(false)} activeSection={activeSection} onSectionChange={setActiveSection} />
             </aside>
           </div>
@@ -406,7 +413,7 @@ export default function MliPortal() {
                   <span className="h-1 w-1 rounded-full bg-slate-300" />
                   <span>Operational console</span>
                 </div>
-                <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-[#182b3f] sm:text-3xl" data-testid="heading-mli-portal">Scheme submissions</h1>
+                <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-900 sm:text-3xl" data-testid="heading-mli-portal">Scheme submissions</h1>
                 <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Submit records against the live scheme contract assigned to your institution.</p>
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -423,7 +430,7 @@ export default function MliPortal() {
             ) : (
               <>
                 <section className="mt-7 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-                  <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(22,40,58,0.04)] sm:p-5">
+                  <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                       <div>
                         <label htmlFor="mli-scheme-select" className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Active scheme</label>
@@ -436,7 +443,7 @@ export default function MliPortal() {
                                setSelectedModuleId('');
                                setLocation('/mli-portal');
                              }}
-                            className="h-12 w-full appearance-none rounded-md border border-slate-300 bg-[#fbfcfd] px-4 pr-10 text-sm font-bold text-[#182b3f] outline-none transition-colors focus:border-[#d88a19] focus:ring-2 focus:ring-[#f3a12a]/20"
+                             className="h-12 w-full appearance-none rounded-md border border-slate-300 bg-slate-50 px-4 pr-10 text-sm font-bold text-slate-900 outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
                             data-testid="select-active-scheme"
                           >
                             {assignedSchemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} — {scheme.name}</option>)}
@@ -448,12 +455,12 @@ export default function MliPortal() {
                     </div>
                     {selectedScheme && <p className="mt-3 max-w-2xl text-xs leading-5 text-slate-500" data-testid="text-selected-scheme-description">{selectedScheme.shortDescription || selectedScheme.objective}</p>}
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-[#edf3f6] p-5">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-5">
                     <div className="flex items-center justify-between">
                       <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Submission record</p>
                       <FileBarChart2 className="h-4 w-4 text-slate-400" />
                     </div>
-                    <p className="mt-2 text-2xl font-bold tracking-[-0.03em] text-[#182b3f]" data-testid="text-submission-count">{schemeSubmissionCount}</p>
+                     <p className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-900" data-testid="text-submission-count">{schemeSubmissionCount}</p>
                     <p className="mt-1 text-xs text-slate-500">records submitted for this scheme</p>
                   </div>
                 </section>
@@ -466,7 +473,7 @@ export default function MliPortal() {
                   <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Choose a workflow</p>
-                      <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-[#182b3f]">Published modules</h2>
+                      <h2 className="mt-1 text-lg font-bold tracking-[-0.02em] text-slate-900">Published modules</h2>
                     </div>
                     {contractState === 'ready' && contract?.publishedAt && <p className="text-[11px] text-slate-400">Contract published {new Date(contract.publishedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</p>}
                   </div>
@@ -501,14 +508,14 @@ export default function MliPortal() {
                 </section>
 
                 {selectedScheme && selectedModule && contractState === 'ready' && (
-                  <section className="mt-8 rounded-lg border border-slate-200 bg-[#eef3f5] p-4 sm:p-6" data-testid="section-submission-workspace">
+                   <section className="mt-8 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-6" data-testid="section-submission-workspace">
                     <div className="flex flex-col gap-4 border-b border-slate-200/90 pb-5 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusPill tone="success"><CheckCircle2 className="h-3 w-3" /> Published</StatusPill>
                           <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{selectedModule.shortName || selectedModule.id}</span>
                         </div>
-                        <h2 className="mt-3 text-xl font-bold tracking-[-0.025em] text-[#182b3f]" data-testid="heading-selected-module">{selectedModule.name}</h2>
+                         <h2 className="mt-3 text-xl font-bold tracking-[-0.025em] text-slate-900" data-testid="heading-selected-module">{selectedModule.name}</h2>
                         <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">{selectedModule.description || 'Use one of the configured channels below to submit scheme records.'}</p>
                       </div>
                       <div className="flex items-center gap-2 text-xs text-slate-500">
