@@ -6,6 +6,16 @@ export interface HelpdeskComment {
   authorName: string;
   authorRole: string;
   message: string;
+  attachments?: HelpdeskAttachment[];
+  createdAt: string;
+}
+
+export interface HelpdeskAttachment {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  objectPath: string;
   createdAt: string;
 }
 
@@ -22,6 +32,7 @@ export const helpdeskTicketsTable = pgTable("helpdesk_tickets", {
   requesterEmail: text("requester_email").notNull(),
   assigneeId: text("assignee_id"),
   assigneeName: text("assignee_name"),
+  attachments: jsonb("attachments").$type<HelpdeskAttachment[]>().notNull().default([]),
   comments: jsonb("comments").$type<HelpdeskComment[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

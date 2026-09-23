@@ -6,6 +6,16 @@ export interface HelpdeskComment {
   authorName: string;
   authorRole: string;
   message: string;
+  attachments?: HelpdeskAttachment[];
+  createdAt: string;
+}
+
+export interface HelpdeskAttachment {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  objectPath: string;
   createdAt: string;
 }
 
@@ -22,6 +32,7 @@ export interface HelpdeskTicket {
   requesterEmail: string;
   assigneeId: string | null;
   assigneeName: string | null;
+  attachments: HelpdeskAttachment[];
   comments: HelpdeskComment[];
   createdAt: string;
   updatedAt: string;
@@ -62,6 +73,11 @@ export function fetchHelpdeskTickets(filters?: Record<string, string>) {
   return request<HelpdeskTicket[]>(`/helpdesk/tickets${query.size ? `?${query.toString()}` : ''}`);
 }
 
+export function getHelpdeskReportUrl(filters?: Record<string, string>) {
+  const query = new URLSearchParams(Object.entries(filters || {}).filter(([, value]) => value));
+  return `${API_BASE_PATH}/helpdesk/tickets/report.csv${query.size ? `?${query.toString()}` : ''}`;
+}
+
 export function createHelpdeskTicket(input: {
   subject: string;
   description: string;
@@ -79,6 +95,39 @@ export function updateHelpdeskTicket(id: string, input: { status?: HelpdeskStatu
   return request<HelpdeskTicket>(`/helpdesk/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) });
 }
 
-export function addHelpdeskComment(id: string, input: { authorName: string; authorRole: string; message: string }) {
+export function addHelpdeskComment(id: string, input: { authorName: string; authorRole: string; message: string; attachmentIds?: string[] }) {
   return request<HelpdeskTicket>(`/helpdesk/tickets/${encodeURIComponent(id)}/comments`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function uploadHelpdeskAttachment(id: string, file: File) {
+  const upload = await request<{
+    uploadURL: string;
+    objectPath: string;
+    metadata: { name: string; size: number; contentType: string };
+  }>(`/helpdesk/tickets/${encodeURIComponent(id)}/attachments/request-url`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: file.name,
+      size: file.size,
+      contentType: file.type || 'application/octet-stream',
+    }),
+  });
+  const response = await fetch(upload.uploadURL, {
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  });
+  if (!response.ok) throw new Error('Unable to upload attachment');
+  const ticket = await request<HelpdeskTicket>(`/helpdesk/tickets/${encodeURIComponent(id)}/attachments`, {
+    method: 'POST',
+    body: JSON.stringify({ objectPath: upload.objectPath, ...upload.metadata }),
+  });
+  return {
+    ticket,
+    attachment: ticket.attachments[ticket.attachments.length - 1],
+  };
+}
+
+export function getHelpdeskAttachmentUrl(ticketId: string, attachmentId: string) {
+  return `${API_BASE_PATH}/helpdesk/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachmentId)}`;
 }
