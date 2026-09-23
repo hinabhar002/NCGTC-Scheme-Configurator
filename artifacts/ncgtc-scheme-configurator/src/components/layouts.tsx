@@ -3,12 +3,14 @@ import { ReactNode, useEffect, useState } from 'react';
 import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2, ChevronDown, LogIn, LogOut } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { endStaffSession, hasStaffSession } from '@/lib/demo-auth';
+import { endHelpdeskSession, getHelpdeskSession } from '@/lib/helpdesk-auth';
 
 function LoginMenu() {
   const [open, setOpen] = useState(false);
   const options = [
     { href: '/login/mli', label: 'MLI Login' },
     { href: '/login/ncgtc-staff', label: 'NCGTC Staff Login' },
+    { href: '/login/it-helpdesk', label: 'IT Helpdesk Login' },
   ];
 
   return (
@@ -140,6 +142,52 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         <main className="flex-1 p-6 lg:p-8 overflow-auto">
           {children}
         </main>
+      </div>
+    </div>
+  );
+}
+
+export function HelpdeskLayout({ children }: { children: ReactNode }) {
+  const [location] = useLocation();
+  const [, setLocation] = useLocation();
+  const [session, setSession] = useState(getHelpdeskSession);
+
+  useEffect(() => {
+    const current = getHelpdeskSession();
+    if (current) setSession(current);
+    else setLocation('/login/it-helpdesk');
+  }, [setLocation]);
+
+  const navItems = [
+    { href: '/it-helpdesk', label: 'Ticket workspace', icon: FileText },
+    { href: '/it-helpdesk?view=mine', label: 'My assigned tickets', icon: ClipboardCheck },
+  ];
+
+  if (!session) return null;
+
+  return (
+    <div className="min-h-[100dvh] bg-[#f4f7fa]">
+      <header className="border-b border-slate-200 bg-[#13283d] text-white">
+        <div className="mx-auto flex h-16 max-w-[1500px] items-center justify-between px-5 lg:px-8">
+          <Link href="/it-helpdesk" className="flex items-center gap-3">
+            <img src={ncgtcLogo} alt="NCGTC" className="h-9 w-auto rounded bg-white p-1" />
+            <div><p className="text-sm font-bold tracking-wide">NCGTC IT Helpdesk</p><p className="text-[10px] uppercase tracking-[0.18em] text-slate-400">Support operations</p></div>
+          </Link>
+          <div className="flex items-center gap-4">
+            <div className="hidden text-right sm:block"><p className="text-xs font-semibold">{session.displayName}</p><p className="text-[10px] text-slate-400">Helpdesk operator</p></div>
+            <button type="button" onClick={() => { endHelpdeskSession(); setSession(null); setLocation('/login/it-helpdesk'); }} className="inline-flex items-center gap-2 rounded-md border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"><LogOut className="h-3.5 w-3.5" />Sign out</button>
+          </div>
+        </div>
+      </header>
+      <div className="mx-auto flex max-w-[1500px]">
+        <aside className="hidden min-h-[calc(100dvh-4rem)] w-64 border-r border-slate-200 bg-white p-4 md:block">
+          <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">Helpdesk</p>
+          <nav className="mt-2 space-y-1">
+            {navItems.map((item) => <Link key={item.href} href={item.href} className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium ${location === item.href ? 'bg-sky-50 text-sky-700' : 'text-slate-600 hover:bg-slate-50'}`}><item.icon className="h-4 w-4" />{item.label}</Link>)}
+          </nav>
+          <div className="mt-8 rounded-lg border border-sky-100 bg-sky-50 p-3 text-xs leading-5 text-sky-800"><strong>Support queue</strong><br />Track every issue from intake to resolution and keep scheme owners informed.</div>
+        </aside>
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

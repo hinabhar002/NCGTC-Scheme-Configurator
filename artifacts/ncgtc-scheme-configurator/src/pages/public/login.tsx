@@ -6,9 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { startStaffSession } from '@/lib/demo-auth';
 import { startMliSession } from '@/lib/mli-auth';
+import { startHelpdeskSession } from '@/lib/helpdesk-auth';
 import { useStore } from '@/store';
 
-type PortalKey = 'mli' | 'ncgtc-staff';
+type PortalKey = 'mli' | 'ncgtc-staff' | 'it-helpdesk';
 
 const portalCopy: Record<PortalKey, { label: string; title: string; description: string }> = {
   mli: {
@@ -20,6 +21,11 @@ const portalCopy: Record<PortalKey, { label: string; title: string; description:
     label: 'NCGTC Staff Login',
     title: 'NCGTC Staff Login',
     description: 'Sign in to open the NCGTC internal scheme management portal.',
+  },
+  'it-helpdesk': {
+    label: 'IT Helpdesk Login',
+    title: 'IT Helpdesk Login',
+    description: 'Sign in to manage NCGTC support requests, assignments, and scheme issues.',
   },
 };
 
@@ -54,12 +60,20 @@ export default function Login() {
       }
     }
 
+    if (portal === 'it-helpdesk' && ['helpdesk', 'ithelpdesk'].includes(username.trim().toLowerCase()) && password === '123') {
+      startHelpdeskSession(username.trim().toLowerCase());
+      setLocation('/it-helpdesk');
+      return;
+    }
+
     setError(
       portal === 'ncgtc-staff'
         ? 'Incorrect username or password. Use the demo credentials 123 / 123.'
         : portal === 'mli'
           ? 'MLI access could not be verified. Use an active MLI ID and the demo password shown below.'
-          : 'Incorrect username or password. Use an active MLI ID and the demo password shown below.',
+          : portal === 'it-helpdesk'
+            ? 'Incorrect username or password. Use the demo helpdesk credentials shown below.'
+            : 'Incorrect username or password. Use an active MLI ID and the demo password shown below.',
     );
   }
 
@@ -102,6 +116,7 @@ export default function Login() {
               </label>
                {portal === 'ncgtc-staff' && <p className="text-[11px] leading-5 text-slate-500">Demo credentials: <strong className="text-slate-700">123</strong> username and <strong className="text-slate-700">123</strong> password.</p>}
                {portal === 'mli' && <p className="text-[11px] leading-5 text-slate-500">Demo access: MLI ID <strong className="text-slate-700">{mlis[0]?.mliCode || '1001'}</strong> and password <strong className="text-slate-700">123</strong>.</p>}
+                {portal === 'it-helpdesk' && <p className="text-[11px] leading-5 text-slate-500">Demo access: username <strong className="text-slate-700">helpdesk</strong> and password <strong className="text-slate-700">123</strong>.</p>}
               {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
               <Button type="submit" className="mt-2 h-11 w-full gap-2 rounded-none bg-sky-500 text-white hover:bg-sky-600"><LockKeyhole className="h-4 w-4" />Sign in</Button>
             </form>

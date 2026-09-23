@@ -21,3 +21,4 @@ export * from "./report-schedules";
 export * from "./ncgtc-reference";
 export * from "./scheme-submissions";
 export * from "./mli-api-credentials";
+export * from "./helpdesk-tickets";

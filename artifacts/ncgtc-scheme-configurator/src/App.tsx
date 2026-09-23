@@ -12,6 +12,7 @@ import MliManagement from "@/pages/admin/mli-management"
 import MliModule from "@/pages/public/mli-module"
 import Login from "@/pages/public/login"
 import MliPortal from "@/pages/mli-portal"
+import HelpdeskPortal from "@/pages/it-helpdesk"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -27,6 +28,7 @@ export default function App() {
             <Route path="/login/:portal" component={Login} />
             <Route path="/mli-portal" component={MliPortal} />
             <Route path="/mli-portal/:schemeCode/:moduleId" component={MliPortal} />
+            <Route path="/it-helpdesk" component={HelpdeskPortal} />
             <Route path="/admin" component={Dashboard} />
             <Route path="/admin/new" component={Configurator} />
             <Route path="/admin/el-generator" component={ELGenerator} />
