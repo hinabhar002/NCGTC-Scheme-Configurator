@@ -32,6 +32,7 @@ export const helpdeskTicketsTable = pgTable("helpdesk_tickets", {
   requesterEmail: text("requester_email").notNull(),
   assigneeId: text("assignee_id"),
   assigneeName: text("assignee_name"),
+  slaDueAt: timestamp("sla_due_at", { withTimezone: true }),
   attachments: jsonb("attachments").$type<HelpdeskAttachment[]>().notNull().default([]),
   comments: jsonb("comments").$type<HelpdeskComment[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

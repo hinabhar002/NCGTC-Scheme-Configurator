@@ -32,6 +32,7 @@ export interface HelpdeskTicket {
   requesterEmail: string;
   assigneeId: string | null;
   assigneeName: string | null;
+  slaDueAt: string;
   attachments: HelpdeskAttachment[];
   comments: HelpdeskComment[];
   createdAt: string;
@@ -91,7 +92,7 @@ export function createHelpdeskTicket(input: {
   return request<HelpdeskTicket>('/helpdesk/tickets', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export function updateHelpdeskTicket(id: string, input: { status?: HelpdeskStatus; priority?: HelpdeskPriority; assigneeId?: string | null }) {
+export function updateHelpdeskTicket(id: string, input: { status?: HelpdeskStatus; priority?: HelpdeskPriority; category?: string; assigneeId?: string | null }) {
   return request<HelpdeskTicket>(`/helpdesk/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) });
 }
 

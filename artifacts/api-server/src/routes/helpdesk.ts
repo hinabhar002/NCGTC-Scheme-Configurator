@@ -15,6 +15,7 @@ import {
   helpdeskCategories,
   helpdeskPriorities,
   helpdeskStatuses,
+  calculateHelpdeskSlaDueAt,
 } from "../lib/helpdesk";
 import {
   getHelpdeskObject,
@@ -29,6 +30,7 @@ function serialize(record: HelpdeskTicket) {
     ...record,
     attachments: record.attachments || [],
     comments: record.comments || [],
+    slaDueAt: (record.slaDueAt || calculateHelpdeskSlaDueAt(record.createdAt, record.priority, record.category)).toISOString(),
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
@@ -128,7 +130,7 @@ router.get("/helpdesk/tickets/report.csv", async (req, res): Promise<void> => {
     const header = [
       "Ticket ID", "Subject", "Requester Name", "Requester Email", "Status",
       "Priority", "Category", "Scheme", "Assigned To", "Created Date",
-      "Updated Date", "Comments", "Attachments",
+      "Updated Date", "SLA Due Date", "Comments", "Attachments",
     ];
     const rows = records.map((record) => [
       record.ticketNumber,
@@ -142,6 +144,7 @@ router.get("/helpdesk/tickets/report.csv", async (req, res): Promise<void> => {
       record.assigneeName || "Unassigned",
       record.createdAt.toISOString(),
       record.updatedAt.toISOString(),
+      (record.slaDueAt || calculateHelpdeskSlaDueAt(record.createdAt, record.priority, record.category)).toISOString(),
       record.comments?.length || 0,
       record.attachments?.length || 0,
     ].map(csvCell).join(","));
@@ -201,6 +204,7 @@ router.post("/helpdesk/tickets", async (req, res): Promise<void> => {
       requesterEmail,
       assigneeId,
       assigneeName: assignee?.name || null,
+      slaDueAt: calculateHelpdeskSlaDueAt(now, priority, category),
       attachments: [],
       comments: [],
       createdAt: now,
@@ -325,6 +329,14 @@ router.patch("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
     }
     updates.priority = priority;
   }
+  if (body.category !== undefined) {
+    const category = enumValue(body.category, helpdeskCategories);
+    if (!category) {
+      res.status(400).json({ error: "Invalid ticket category" });
+      return;
+    }
+    updates.category = category;
+  }
   if (body.assigneeId !== undefined) {
     const assigneeId = body.assigneeId == null || body.assigneeId === "" ? null : textValue(body.assigneeId, 80);
     const assignee = helpdeskAgent(assigneeId);
@@ -336,14 +348,22 @@ router.patch("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
     updates.assigneeName = assignee?.name || null;
   }
   try {
+    const [current] = await db.select()
+      .from(helpdeskTicketsTable)
+      .where(eq(helpdeskTicketsTable.id, req.params.ticketId));
+    if (!current) {
+      res.status(404).json({ error: "Helpdesk ticket not found" });
+      return;
+    }
+    const nextPriority = updates.priority || current.priority;
+    const nextCategory = updates.category || current.category;
+    if (updates.priority || updates.category || !current.slaDueAt) {
+      updates.slaDueAt = calculateHelpdeskSlaDueAt(current.createdAt, nextPriority, nextCategory);
+    }
     const [record] = await db.update(helpdeskTicketsTable)
       .set(updates)
       .where(eq(helpdeskTicketsTable.id, req.params.ticketId))
       .returning();
-    if (!record) {
-      res.status(404).json({ error: "Helpdesk ticket not found" });
-      return;
-    }
     res.json(serialize(record));
   } catch (error) {
     req.log.error({ err: error }, "Unable to update helpdesk ticket");

@@ -147,14 +147,12 @@ function Metric({ label, value, caption, icon: Icon, tone }: { label: string; va
   );
 }
 
-const SLA_WINDOW_MS = 48 * 60 * 60 * 1000;
-
 function isActiveTicket(ticket: HelpdeskTicket) {
   return ticket.status !== 'resolved' && ticket.status !== 'closed';
 }
 
-function isOverdueTicket(ticket: HelpdeskTicket) {
-  return isActiveTicket(ticket) && Date.now() - new Date(ticket.createdAt).getTime() > SLA_WINDOW_MS;
+function isOverdueTicket(ticket: HelpdeskTicket, now = Date.now()) {
+  return isActiveTicket(ticket) && new Date(ticket.slaDueAt).getTime() < now;
 }
 
 function DashboardCard({ title, caption, children, className = '' }: { title: string; caption?: string; children: React.ReactNode; className?: string }) {
@@ -172,7 +170,7 @@ function DashboardCard({ title, caption, children, className = '' }: { title: st
   );
 }
 
-function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTicket[]; agents: HelpdeskMeta['agents']; onFilter: (key: 'assigneeId' | 'category', value: string) => void }) {
+function HelpdeskDashboard({ tickets, agents, now, onFilter }: { tickets: HelpdeskTicket[]; agents: HelpdeskMeta['agents']; now: number; onFilter: (key: 'assigneeId' | 'category', value: string) => void }) {
   const dashboard = useMemo(() => {
     const activeTickets = tickets.filter(isActiveTicket);
     const technicianRows = agents.map((agent) => ({
@@ -180,7 +178,7 @@ function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTic
       name: agent.name,
       open: tickets.filter((ticket) => ticket.assigneeId === agent.id && ticket.status === 'open').length,
       onHold: tickets.filter((ticket) => ticket.assigneeId === agent.id && ticket.status === 'waiting_on_requester').length,
-      overdue: tickets.filter((ticket) => ticket.assigneeId === agent.id && isOverdueTicket(ticket)).length,
+      overdue: tickets.filter((ticket) => ticket.assigneeId === agent.id && isOverdueTicket(ticket, now)).length,
     }));
     const unassigned = tickets.filter((ticket) => !ticket.assigneeId);
     if (unassigned.length > 0) {
@@ -189,7 +187,7 @@ function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTic
         name: 'Unassigned',
         open: unassigned.filter((ticket) => ticket.status === 'open').length,
         onHold: unassigned.filter((ticket) => ticket.status === 'waiting_on_requester').length,
-        overdue: unassigned.filter(isOverdueTicket).length,
+        overdue: unassigned.filter((ticket) => isOverdueTicket(ticket, now)).length,
       });
     }
 
@@ -220,12 +218,12 @@ function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTic
       .slice(0, 7)
       .map((row) => ({ label: row.name.split(' ')[0], overdue: row.overdue }));
 
-    return { technicianRows, categoryData, weekData, slaData, overdueTotal: tickets.filter(isOverdueTicket).length };
-  }, [agents, tickets]);
+    return { technicianRows, categoryData, weekData, slaData, overdueTotal: tickets.filter((ticket) => isOverdueTicket(ticket, now)).length };
+  }, [agents, now, tickets]);
 
   return (
     <div className="mt-6 grid gap-5 xl:grid-cols-2">
-      <DashboardCard title="Requests by technician" caption="Open, waiting on requester, and tickets beyond the 48-hour SLA">
+      <DashboardCard title="Requests by technician" caption="Open, waiting on requester, and tickets beyond their support deadline">
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[420px] text-left text-xs">
             <thead>
@@ -285,7 +283,7 @@ function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTic
         </div>
       </DashboardCard>
 
-      <DashboardCard title="SLA attention by technician" caption={`${dashboard.overdueTotal} active ticket${dashboard.overdueTotal === 1 ? '' : 's'} older than 48 hours`}>
+      <DashboardCard title="SLA attention by technician" caption={`${dashboard.overdueTotal} active ticket${dashboard.overdueTotal === 1 ? '' : 's'} past the support deadline`}>
         <div className="mt-3 h-[220px]">
           {dashboard.slaData.length > 0 ? (
             <ResponsiveContainer width="100%" height="100%">
@@ -305,13 +303,14 @@ function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTic
 }
 
 function TicketRow({ ticket, selected, onSelect }: { ticket: HelpdeskTicket; selected: boolean; onSelect: () => void }) {
+  const overdue = isOverdueTicket(ticket);
   return (
     <button type="button" onClick={onSelect} className={`w-full border-b border-slate-100 px-4 py-4 text-left transition-colors hover:bg-slate-50 ${selected ? 'bg-sky-50/70 shadow-[inset_3px_0_0_#1687bd]' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0"><div className="flex items-center gap-2"><span className="font-mono text-[10px] font-bold text-sky-700">{ticket.ticketNumber}</span><span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${priorityTone(ticket.priority)}`}>{priorityLabels[ticket.priority]}</span></div><h3 className="mt-1 truncate text-sm font-semibold text-slate-800">{ticket.subject}</h3><p className="mt-1 truncate text-xs text-slate-500">{ticket.description}</p></div>
         <ChevronRight className={`mt-1 h-4 w-4 shrink-0 ${selected ? 'text-sky-600' : 'text-slate-300'}`} />
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400"><span>{ticket.schemeCode}</span><span>{ticket.category}</span><span>{formatDate(ticket.updatedAt)}</span></div>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400"><span>{ticket.schemeCode}</span><span>{ticket.category}</span><span className={overdue ? 'font-semibold text-rose-600' : ''}>{overdue ? 'SLA overdue' : `Due ${formatDate(ticket.slaDueAt)}`}</span><span>Updated {formatDate(ticket.updatedAt)}</span></div>
     </button>
   );
 }
@@ -320,11 +319,11 @@ function TicketDetails({ ticket, meta, onUpdated, onOpenConversation }: { ticket
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
 
-  async function update(field: 'status' | 'priority' | 'assigneeId', value: string) {
+  async function update(field: 'status' | 'priority' | 'category' | 'assigneeId', value: string) {
     setIsSaving(true);
     setError('');
     try {
-      onUpdated(await updateHelpdeskTicket(ticket.id, { [field]: value === 'unassigned' ? null : value } as { status?: HelpdeskStatus; priority?: HelpdeskPriority; assigneeId?: string | null }));
+      onUpdated(await updateHelpdeskTicket(ticket.id, { [field]: value === 'unassigned' ? null : value } as { status?: HelpdeskStatus; priority?: HelpdeskPriority; category?: string; assigneeId?: string | null }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update ticket');
     } finally {
@@ -336,15 +335,17 @@ function TicketDetails({ ticket, meta, onUpdated, onOpenConversation }: { ticket
     <section className="flex min-h-[640px] flex-col rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
       <div className="border-b border-slate-200 p-5">
         <div className="flex items-start justify-between gap-3"><div><p className="font-mono text-[11px] font-bold text-sky-700">{ticket.ticketNumber}</p><h2 className="mt-1 text-lg font-bold text-slate-900">{ticket.subject}</h2></div><span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold ${statusTone(ticket.status)}`}>{statusLabels[ticket.status]}</span></div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="text-[11px] font-semibold text-slate-500">Status<select value={ticket.status} onChange={(event) => void update('status', event.target.value)} disabled={isSaving} className="mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500">{meta.statuses.map((status) => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></label>
           <label className="text-[11px] font-semibold text-slate-500">Priority<select value={ticket.priority} onChange={(event) => void update('priority', event.target.value)} disabled={isSaving} className="mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500">{meta.priorities.map((priority) => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
+          <label className="text-[11px] font-semibold text-slate-500">Category<select value={ticket.category} onChange={(event) => void update('category', event.target.value)} disabled={isSaving} className="mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500">{meta.categories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
           <label className="text-[11px] font-semibold text-slate-500">Assign to<select value={ticket.assigneeId || 'unassigned'} onChange={(event) => void update('assigneeId', event.target.value)} disabled={isSaving} className="mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-sky-500"><option value="unassigned">Unassigned</option>{meta.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
         </div>
         {error && <p className="mt-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto p-5">
         <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Original mail</p><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{ticket.description}</p><AttachmentList ticketId={ticket.id} attachments={ticket.attachments} /></div>
+        <div className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-xs ${isOverdueTicket(ticket) ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-sky-100 bg-sky-50 text-sky-700'}`}><Clock3 className="h-4 w-4 shrink-0" /><span className="font-semibold">{isOverdueTicket(ticket) ? 'SLA overdue' : 'SLA due'}</span><span>{formatDate(ticket.slaDueAt)}</span></div>
         <div className="grid gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs sm:grid-cols-2"><div><span className="text-slate-400">Requester</span><p className="mt-1 font-semibold text-slate-700">{ticket.requesterName}</p><p className="text-slate-500">{ticket.requesterEmail}</p></div><div><span className="text-slate-400">Scheme / category</span><p className="mt-1 font-semibold text-slate-700">{ticket.schemeCode}</p><p className="text-slate-500">{ticket.category}</p></div></div>
         <div><div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><MessageSquare className="h-4 w-4 text-sky-600" /><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Conversation</p></div><Button type="button" variant="outline" onClick={onOpenConversation} className="h-8 gap-1.5 px-2.5 text-[11px] text-sky-700"><MessageSquare className="h-3.5 w-3.5" />Open full conversation</Button></div><p className="mt-3 rounded-lg border border-dashed border-slate-200 px-3 py-4 text-xs text-slate-500">{ticket.comments.length === 0 ? 'No replies yet.' : `${ticket.comments.length} conversation ${ticket.comments.length === 1 ? 'entry' : 'entries'} available.`} <span className="text-slate-400">Open the conversation to read the full history and reply.</span></p></div>
       </div>
@@ -454,6 +455,7 @@ export default function HelpdeskPortal() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
 
   const viewMine = new URLSearchParams(location.split('?')[1] || '').get('view') === 'mine';
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedId) || tickets[0];
@@ -488,6 +490,11 @@ export default function HelpdeskPortal() {
     const timer = window.setTimeout(() => { void loadTickets(); }, 180);
     return () => window.clearTimeout(timer);
   }, [filters.search, filters.status, filters.category, filters.priority, filters.schemeCode, filters.assigneeId, filters.createdFrom, filters.createdTo, viewMine]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   function updateFilter(key: keyof typeof filters, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -537,7 +544,7 @@ export default function HelpdeskPortal() {
       <div className="mx-auto max-w-[1320px]">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">IT support operations</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Ticket workspace</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Triage scheme issues, route requests to the right specialist, and keep every resolution visible.</p></div><div className="flex flex-wrap gap-2"><a href={getHelpdeskReportUrl(reportFilters())} download className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50"><Download className="h-4 w-4" />Export CSV</a><Button variant="outline" onClick={() => void loadTickets()} disabled={isLoading} className="gap-2 bg-white"><RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button><Button onClick={() => setIsCreateOpen(true)} className="gap-2 bg-sky-600 text-white hover:bg-sky-700"><Plus className="h-4 w-4" />New ticket</Button></div></div>
         <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="All tickets" value={metrics.total} caption="Across every scheme and category" icon={Inbox} tone="bg-slate-100 text-slate-600" /><Metric label="Open" value={metrics.open} caption="Waiting for first response" icon={Ticket} tone="bg-rose-50 text-rose-600" /><Metric label="In progress" value={metrics.active} caption="Being handled by the team" icon={Clock3} tone="bg-sky-50 text-sky-600" /><Metric label="Urgent queue" value={metrics.urgent} caption="Needs immediate attention" icon={AlertCircle} tone="bg-amber-50 text-amber-600" /></div>
-         {meta && <HelpdeskDashboard tickets={tickets} agents={meta.agents} onFilter={filterFromDashboard} />}
+         {meta && <HelpdeskDashboard tickets={tickets} agents={meta.agents} now={now} onFilter={filterFromDashboard} />}
 
         {isCreateOpen && meta && <div className="mt-6 rounded-xl border border-sky-200 bg-white p-5 shadow-[0_8px_30px_rgba(14,116,144,0.08)]"><div className="flex items-center justify-between"><div><h2 className="text-base font-bold text-slate-900">Create support ticket</h2><p className="mt-1 text-xs text-slate-500">Capture enough context for the right scheme owner to act quickly.</p></div><button type="button" onClick={() => setIsCreateOpen(false)} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button></div><form onSubmit={submitTicket} className="mt-5 grid gap-4 md:grid-cols-2"><label className="text-xs font-semibold text-slate-600 md:col-span-2">Subject<Input required value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Briefly describe the issue" className="mt-1.5" /></label><label className="text-xs font-semibold text-slate-600 md:col-span-2">Description<Textarea required value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Include error messages, affected workflow, and expected behavior" className="mt-1.5 min-h-[100px]" /></label><label className="text-xs font-semibold text-slate-600">Category<select required value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Choose category</option>{meta.categories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Scheme<select required value={form.schemeCode} onChange={(event) => setForm({ ...form, schemeCode: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Choose scheme</option>{schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value as HelpdeskPriority })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500">{meta.priorities.map((item) => <option key={item} value={item}>{priorityLabels[item]}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Assign now<select value={form.assigneeId} onChange={(event) => setForm({ ...form, assigneeId: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Leave unassigned</option>{meta.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {agent.role}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Requester name<Input required value={form.requesterName} onChange={(event) => setForm({ ...form, requesterName: event.target.value })} className="mt-1.5" /></label><label className="text-xs font-semibold text-slate-600">Requester email<Input required type="email" value={form.requesterEmail} onChange={(event) => setForm({ ...form, requesterEmail: event.target.value })} className="mt-1.5" /></label><div className="md:col-span-2"><p className="mb-1.5 text-xs font-semibold text-slate-600">Attachments</p><FilePicker files={createFiles} onChange={setCreateFiles} onRemove={(index) => setCreateFiles((current) => current.filter((_, item) => item !== index))} disabled={isSaving} /></div><div className="flex justify-end gap-2 md:col-span-2"><Button type="button" variant="outline" onClick={() => setIsCreateOpen(false)}>Cancel</Button><Button type="submit" disabled={isSaving} className="gap-2 bg-sky-600 text-white hover:bg-sky-700">{isSaving && <Loader2 className="h-4 w-4 animate-spin" />}Create ticket</Button></div></form></div>}
 
