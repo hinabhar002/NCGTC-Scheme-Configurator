@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import {
   AlertCircle,
+  BarChart3,
   CalendarDays,
   CheckCircle2,
   ChevronRight,
@@ -21,6 +22,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -141,6 +143,163 @@ function Metric({ label, value, caption, icon: Icon, tone }: { label: string; va
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
       <div className="flex items-start justify-between"><div><p className="text-xs font-semibold text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tracking-tight text-slate-900">{value}</p></div><span className={`grid h-9 w-9 place-items-center rounded-lg ${tone}`}><Icon className="h-4 w-4" /></span></div>
       <p className="mt-3 text-[11px] text-slate-400">{caption}</p>
+    </div>
+  );
+}
+
+const SLA_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+function isActiveTicket(ticket: HelpdeskTicket) {
+  return ticket.status !== 'resolved' && ticket.status !== 'closed';
+}
+
+function isOverdueTicket(ticket: HelpdeskTicket) {
+  return isActiveTicket(ticket) && Date.now() - new Date(ticket.createdAt).getTime() > SLA_WINDOW_MS;
+}
+
+function DashboardCard({ title, caption, children, className = '' }: { title: string; caption?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${className}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900">{title}</h2>
+          {caption && <p className="mt-1 text-[11px] text-slate-400">{caption}</p>}
+        </div>
+        <BarChart3 className="h-4 w-4 shrink-0 text-sky-600" />
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function HelpdeskDashboard({ tickets, agents, onFilter }: { tickets: HelpdeskTicket[]; agents: HelpdeskMeta['agents']; onFilter: (key: 'assigneeId' | 'category', value: string) => void }) {
+  const dashboard = useMemo(() => {
+    const activeTickets = tickets.filter(isActiveTicket);
+    const technicianRows = agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      open: tickets.filter((ticket) => ticket.assigneeId === agent.id && ticket.status === 'open').length,
+      onHold: tickets.filter((ticket) => ticket.assigneeId === agent.id && ticket.status === 'waiting_on_requester').length,
+      overdue: tickets.filter((ticket) => ticket.assigneeId === agent.id && isOverdueTicket(ticket)).length,
+    }));
+    const unassigned = tickets.filter((ticket) => !ticket.assigneeId);
+    if (unassigned.length > 0) {
+      technicianRows.push({
+        id: 'unassigned',
+        name: 'Unassigned',
+        open: unassigned.filter((ticket) => ticket.status === 'open').length,
+        onHold: unassigned.filter((ticket) => ticket.status === 'waiting_on_requester').length,
+        overdue: unassigned.filter(isOverdueTicket).length,
+      });
+    }
+
+    const categoryData = Array.from(new Set(activeTickets.map((ticket) => ticket.category)))
+      .map((category) => ({ label: category, count: activeTickets.filter((ticket) => ticket.category === category).length }))
+      .sort((left, right) => right.count - left.count)
+      .slice(0, 7);
+
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - 6);
+    const weekData = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(start);
+      date.setDate(start.getDate() + index);
+      const key = date.toISOString().slice(0, 10);
+      const dayTickets = tickets.filter((ticket) => ticket.createdAt.slice(0, 10) === key);
+      return {
+        label: new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short' }).format(date),
+        received: dayTickets.length,
+        pending: dayTickets.filter(isActiveTicket).length,
+        resolved: dayTickets.filter((ticket) => ticket.status === 'resolved' || ticket.status === 'closed').length,
+      };
+    });
+
+    const slaData = technicianRows
+      .filter((row) => row.overdue > 0)
+      .sort((left, right) => right.overdue - left.overdue)
+      .slice(0, 7)
+      .map((row) => ({ label: row.name.split(' ')[0], overdue: row.overdue }));
+
+    return { technicianRows, categoryData, weekData, slaData, overdueTotal: tickets.filter(isOverdueTicket).length };
+  }, [agents, tickets]);
+
+  return (
+    <div className="mt-6 grid gap-5 xl:grid-cols-2">
+      <DashboardCard title="Requests by technician" caption="Open, waiting on requester, and tickets beyond the 48-hour SLA">
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[420px] text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-100 text-[10px] uppercase tracking-[0.12em] text-slate-400">
+                <th className="pb-2 font-semibold">Technician</th>
+                <th className="pb-2 text-center font-semibold">Open</th>
+                <th className="pb-2 text-center font-semibold">On hold</th>
+                <th className="pb-2 text-center font-semibold">Overdue</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dashboard.technicianRows.map((row) => (
+                <tr key={row.id} className="border-b border-slate-100 last:border-0">
+                  <td className="py-2.5">
+                    <button type="button" onClick={() => onFilter('assigneeId', row.id)} className="font-medium text-slate-700 hover:text-sky-700">{row.name}</button>
+                  </td>
+                  <td className="py-2.5 text-center font-medium text-slate-600">{row.open}</td>
+                  <td className="py-2.5 text-center font-medium text-slate-600">{row.onHold}</td>
+                  <td className={`py-2.5 text-center font-semibold ${row.overdue > 0 ? 'text-rose-600' : 'text-slate-400'}`}>{row.overdue}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {dashboard.technicianRows.length === 0 && <p className="py-8 text-center text-xs text-slate-400">No technician activity to display.</p>}
+        </div>
+      </DashboardCard>
+
+      <DashboardCard title="Open requests by category" caption={`${dashboard.categoryData.reduce((sum, item) => sum + item.count, 0)} active requests in the current view`}>
+        <div className="mt-3 h-[220px]">
+          {dashboard.categoryData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={dashboard.categoryData} margin={{ top: 8, right: 8, left: -18, bottom: 34 }}>
+                <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+                <XAxis dataKey="label" angle={-22} textAnchor="end" interval={0} height={54} tick={{ fontSize: 10, fill: '#64748b' }} />
+                <YAxis allowDecimals={false} width={30} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <Tooltip cursor={{ fill: '#f8fafc' }} />
+                <Bar dataKey="count" name="Open requests" fill="#1687bd" radius={[4, 4, 0, 0]} onClick={(item) => onFilter('category', String(item.label))} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : <div className="grid h-full place-items-center text-xs text-slate-400">No open requests in the current view.</div>}
+        </div>
+      </DashboardCard>
+
+      <DashboardCard title="Requests last 7 days" caption="New requests compared with their current resolution state">
+        <div className="mt-3 h-[220px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={dashboard.weekData} margin={{ top: 8, right: 8, left: -18, bottom: 8 }}>
+              <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748b' }} />
+              <YAxis allowDecimals={false} width={30} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+              <Tooltip cursor={{ fill: '#f8fafc' }} />
+              <Bar dataKey="received" name="Received" fill="#1687bd" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="pending" name="Pending" fill="#7cc7a5" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="resolved" name="Resolved" fill="#94a3b8" radius={[3, 3, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </DashboardCard>
+
+      <DashboardCard title="SLA attention by technician" caption={`${dashboard.overdueTotal} active ticket${dashboard.overdueTotal === 1 ? '' : 's'} older than 48 hours`}>
+        <div className="mt-3 h-[220px]">
+          {dashboard.slaData.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={dashboard.slaData} margin={{ top: 8, right: 8, left: -18, bottom: 8 }}>
+                <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748b' }} />
+                <YAxis allowDecimals={false} width={30} tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <Tooltip cursor={{ fill: '#fff7ed' }} />
+                <Bar dataKey="overdue" name="Overdue" fill="#e45757" radius={[4, 4, 0, 0]} onClick={(item) => onFilter('assigneeId', dashboard.technicianRows.find((row) => row.name.startsWith(String(item.label)))?.id || '')} />
+              </BarChart>
+            </ResponsiveContainer>
+          ) : <div className="grid h-full place-items-center text-xs text-emerald-600">No active SLA violations.</div>}
+        </div>
+      </DashboardCard>
     </div>
   );
 }
@@ -334,6 +493,10 @@ export default function HelpdeskPortal() {
     setFilters((current) => ({ ...current, [key]: value }));
   }
 
+  function filterFromDashboard(key: 'assigneeId' | 'category', value: string) {
+    if (value) updateFilter(key, value);
+  }
+
   async function submitTicket(event: React.FormEvent) {
     event.preventDefault();
     setIsSaving(true);
@@ -374,6 +537,7 @@ export default function HelpdeskPortal() {
       <div className="mx-auto max-w-[1320px]">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">IT support operations</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Ticket workspace</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Triage scheme issues, route requests to the right specialist, and keep every resolution visible.</p></div><div className="flex flex-wrap gap-2"><a href={getHelpdeskReportUrl(reportFilters())} download className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50"><Download className="h-4 w-4" />Export CSV</a><Button variant="outline" onClick={() => void loadTickets()} disabled={isLoading} className="gap-2 bg-white"><RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button><Button onClick={() => setIsCreateOpen(true)} className="gap-2 bg-sky-600 text-white hover:bg-sky-700"><Plus className="h-4 w-4" />New ticket</Button></div></div>
         <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="All tickets" value={metrics.total} caption="Across every scheme and category" icon={Inbox} tone="bg-slate-100 text-slate-600" /><Metric label="Open" value={metrics.open} caption="Waiting for first response" icon={Ticket} tone="bg-rose-50 text-rose-600" /><Metric label="In progress" value={metrics.active} caption="Being handled by the team" icon={Clock3} tone="bg-sky-50 text-sky-600" /><Metric label="Urgent queue" value={metrics.urgent} caption="Needs immediate attention" icon={AlertCircle} tone="bg-amber-50 text-amber-600" /></div>
+         {meta && <HelpdeskDashboard tickets={tickets} agents={meta.agents} onFilter={filterFromDashboard} />}
 
         {isCreateOpen && meta && <div className="mt-6 rounded-xl border border-sky-200 bg-white p-5 shadow-[0_8px_30px_rgba(14,116,144,0.08)]"><div className="flex items-center justify-between"><div><h2 className="text-base font-bold text-slate-900">Create support ticket</h2><p className="mt-1 text-xs text-slate-500">Capture enough context for the right scheme owner to act quickly.</p></div><button type="button" onClick={() => setIsCreateOpen(false)} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button></div><form onSubmit={submitTicket} className="mt-5 grid gap-4 md:grid-cols-2"><label className="text-xs font-semibold text-slate-600 md:col-span-2">Subject<Input required value={form.subject} onChange={(event) => setForm({ ...form, subject: event.target.value })} placeholder="Briefly describe the issue" className="mt-1.5" /></label><label className="text-xs font-semibold text-slate-600 md:col-span-2">Description<Textarea required value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Include error messages, affected workflow, and expected behavior" className="mt-1.5 min-h-[100px]" /></label><label className="text-xs font-semibold text-slate-600">Category<select required value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Choose category</option>{meta.categories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Scheme<select required value={form.schemeCode} onChange={(event) => setForm({ ...form, schemeCode: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Choose scheme</option>{schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value as HelpdeskPriority })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500">{meta.priorities.map((item) => <option key={item} value={item}>{priorityLabels[item]}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Assign now<select value={form.assigneeId} onChange={(event) => setForm({ ...form, assigneeId: event.target.value })} className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-sky-500"><option value="">Leave unassigned</option>{meta.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {agent.role}</option>)}</select></label><label className="text-xs font-semibold text-slate-600">Requester name<Input required value={form.requesterName} onChange={(event) => setForm({ ...form, requesterName: event.target.value })} className="mt-1.5" /></label><label className="text-xs font-semibold text-slate-600">Requester email<Input required type="email" value={form.requesterEmail} onChange={(event) => setForm({ ...form, requesterEmail: event.target.value })} className="mt-1.5" /></label><div className="md:col-span-2"><p className="mb-1.5 text-xs font-semibold text-slate-600">Attachments</p><FilePicker files={createFiles} onChange={setCreateFiles} onRemove={(index) => setCreateFiles((current) => current.filter((_, item) => item !== index))} disabled={isSaving} /></div><div className="flex justify-end gap-2 md:col-span-2"><Button type="button" variant="outline" onClick={() => setIsCreateOpen(false)}>Cancel</Button><Button type="submit" disabled={isSaving} className="gap-2 bg-sky-600 text-white hover:bg-sky-700">{isSaving && <Loader2 className="h-4 w-4 animate-spin" />}Create ticket</Button></div></form></div>}
 
