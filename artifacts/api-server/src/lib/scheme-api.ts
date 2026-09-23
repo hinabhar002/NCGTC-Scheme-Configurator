@@ -680,12 +680,6 @@ export function saveSchemeApiContract(
           label: status.label?.trim() || "Response",
           description: status.description?.trim(),
         })),
-        validationErrors: endpointItem.validationErrors?.filter((error) => error.code?.trim() && error.message?.trim()).map((error) => ({
-          httpStatus: Number.isInteger(error.httpStatus) && error.httpStatus >= 400 && error.httpStatus <= 599 ? error.httpStatus : 400,
-          code: error.code.trim(),
-          field: error.field?.trim() || undefined,
-          message: error.message.trim(),
-        })),
       };
     });
     const status: ApiEndpointStatus = module.status === "unavailable"
@@ -818,7 +812,6 @@ function openApiOperation(endpointItem: ApiEndpoint, module: ApiModule): Record<
         } : {}),
       },
     ])),
-    "x-ncgtc-validation-errors": endpointItem.validationErrors || [],
   };
   const pathFields = endpointItem.requestFields.filter((field) =>
     endpointItem.path.includes(`{${field.name}}`),
@@ -966,7 +959,6 @@ function cloneContract(contract: ApiCollectionConfig): ApiCollectionConfig {
         ...endpointItem,
         requestFields: endpointItem.requestFields.map((field) => ({ ...field })),
         responseStatuses: endpointItem.responseStatuses?.map((status) => ({ ...status })),
-        validationErrors: endpointItem.validationErrors?.map((error) => ({ ...error })),
       })),
     })),
   };

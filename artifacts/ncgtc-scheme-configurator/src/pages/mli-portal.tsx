@@ -183,13 +183,13 @@ function ApiReferenceEndpoint({ endpoint }: { endpoint: ApiModule['endpoints'][n
   const selectedErrors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === selectedStatus?.code);
 
   return (
-    <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+    <div data-testid={`api-reference-endpoint-${endpoint.id}`} className="rounded-md border border-slate-200 bg-[#fbfcfd] p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-slate-900">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{endpoint.method}</span><h4 className="text-sm font-bold text-[#182b3f]">{endpoint.name}</h4></div><p className="mt-1 break-all font-mono text-[11px] text-slate-500">{endpoint.path}</p><p className="mt-2 text-xs leading-5 text-slate-500">{endpoint.summary}</p></div>
         <span className={`shrink-0 rounded-full border px-2 py-1 font-mono text-[10px] font-semibold ${endpoint.status === 'published' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>{endpoint.status}</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        {statuses.map((status) => <button type="button" key={status.code} title={status.description} onClick={() => setSelectedCode(status.code)} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold transition-colors ${selectedStatus?.code === status.code ? 'ring-2 ring-[#1a628f]/25' : ''} ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}>{status.code} {status.label}</button>)}
+        {statuses.map((status) => <button type="button" key={status.code} data-testid={`api-reference-status-${endpoint.id}-${status.code}`} title={status.description} onClick={() => setSelectedCode(status.code)} className={`rounded-full border px-2 py-1 font-mono text-[10px] font-semibold transition-colors ${selectedStatus?.code === status.code ? 'ring-2 ring-[#1a628f]/25' : ''} ${status.code >= 400 ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100' : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}>{status.code} {status.label}</button>)}
       </div>
       {selectedStatus && (
         <div className="mt-4 rounded-md border border-slate-200 bg-white p-3">

@@ -6,6 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const APP_URL = "http://localhost:80/login/mli";
+const STAFF_LOGIN_URL = "http://localhost:80/login/ncgtc-staff";
+const ADMIN_URL = "http://localhost:80/admin/api-collection";
+const SCHEME_CODE = "CGFEL";
+const MLI_ID = "mli-1001";
+const ASSIGNED_ENDPOINT_IDS = ["new-cg-create", "new-cg-status", "new-cg-submit"];
 const CDP_PORT = 9223;
 const CHROMIUM = "/repl/tools/bin/chromium";
 
@@ -103,7 +108,12 @@ async function waitFor(page, expression, description, timeoutMs = 10_000) {
     if (await page.evaluate(expression)) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`Timed out waiting for ${description}`);
+  const diagnostic = await page.evaluate(`({
+    path: location.pathname,
+    heading: document.querySelector('[data-testid="heading-selected-module"]')?.textContent?.trim() || "",
+    body: document.body.innerText.slice(0, 600),
+  })`).catch(() => ({ path: "unavailable", heading: "", body: "" }));
+  throw new Error(`Timed out waiting for ${description} at ${diagnostic.path}; heading="${diagnostic.heading}"; body="${diagnostic.body.replaceAll("\n", " ").slice(0, 300)}"`);
 }
 
 async function setField(page, selector, value) {
@@ -156,12 +166,90 @@ async function main() {
   ], { stdio: "ignore" });
 
   let page;
+  let originalApiConfig;
   try {
     const version = await waitForJson(`http://127.0.0.1:${CDP_PORT}/json/version`);
     const target = await getJson(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(APP_URL)}`, { method: "PUT" });
     page = await connectToPage(target.webSocketDebuggerUrl || version.webSocketDebuggerUrl);
     await page.send("Runtime.enable");
     await page.send("Page.enable");
+    await page.evaluate(`window.location.href = ${JSON.stringify(STAFF_LOGIN_URL)}`);
+    await waitFor(page, `location.pathname.endsWith("/login/ncgtc-staff")`, "NCGTC staff login page");
+    await waitFor(page, `Boolean(document.querySelector('input[autocomplete="username"]'))`, "NCGTC staff login form");
+    await setField(page, 'input[autocomplete="username"]', "123");
+    await setField(page, 'input[autocomplete="current-password"]', "123");
+    await clickButtonContaining(page, "Sign in");
+    await waitFor(page, `location.pathname.endsWith("/admin")`, "admin portal after staff login");
+    await page.evaluate(`window.location.href = ${JSON.stringify(ADMIN_URL)}`);
+    await waitFor(page, `location.pathname.endsWith("/admin/api-collection")`, "API collection admin page");
+    await waitFor(page, `document.querySelector("h1")?.textContent?.includes("API collection")`, "API collection heading");
+
+    originalApiConfig = await page.evaluate(`
+      fetch("/api/schemes/${SCHEME_CODE}/api-collection").then(async (response) => {
+        if (!response.ok) throw new Error("Could not read the original API collection");
+        return response.json();
+      })
+    `);
+    const publishedEndpointIds = originalApiConfig.modules.flatMap((module) =>
+      module.status === "published"
+        ? module.endpoints.filter((endpoint) => endpoint.status === "published").map((endpoint) => endpoint.id)
+        : [],
+    );
+    assert.ok(
+      ASSIGNED_ENDPOINT_IDS.every((endpointId) => publishedEndpointIds.includes(endpointId)),
+      "The regression fixture must contain the three assigned published endpoints",
+    );
+
+    await page.evaluate(`
+      (() => {
+        const tab = [...document.querySelectorAll('[data-testid="api-collection-mli-tabs"] button')]
+          .find((button) => button.textContent?.includes("State Bank of India"));
+        if (!tab) throw new Error("State Bank of India assignment tab not found");
+        tab.click();
+      })()
+    `);
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="mli-api-assignment-panel"]'))`, "SBI API assignment panel");
+    await page.evaluate(`
+      (() => {
+        const assigned = new Set(${JSON.stringify(ASSIGNED_ENDPOINT_IDS)});
+        for (const checkbox of document.querySelectorAll('input[data-testid^="mli-api-assignment-"]')) {
+          const shouldBeChecked = assigned.has(checkbox.dataset.testid.replace("mli-api-assignment-", ""));
+          if (checkbox.checked !== shouldBeChecked) checkbox.click();
+        }
+      })()
+    `);
+    await waitFor(
+      page,
+      `document.querySelector('[data-testid="mli-api-assignment-panel"]')?.textContent?.includes("3 assigned")`,
+      "three assigned endpoint selections",
+    );
+    await clickButtonContaining(page, "Save access");
+    await waitFor(page, `document.body.innerText.includes("MLI API access saved")`, "assignment save confirmation");
+
+    await page.evaluate(`window.location.reload()`);
+    await waitFor(page, `location.pathname.endsWith("/admin/api-collection")`, "API collection admin page after reload");
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="api-collection-mli-tabs"]'))`, "MLI tabs after admin reload");
+    await page.evaluate(`
+      (() => {
+        const tab = [...document.querySelectorAll('[data-testid="api-collection-mli-tabs"] button')]
+          .find((button) => button.textContent?.includes("State Bank of India"));
+        if (!tab) throw new Error("State Bank of India assignment tab not found after reload");
+        tab.click();
+      })()
+    `);
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="mli-api-assignment-panel"]'))`, "SBI assignment panel after reload");
+    const persistedAssignments = await page.evaluate(`
+      [...document.querySelectorAll('input[data-testid^="mli-api-assignment-"]')]
+        .filter((checkbox) => checkbox.checked)
+        .map((checkbox) => checkbox.dataset.testid.replace("mli-api-assignment-", ""))
+        .sort()
+    `);
+    assert.deepEqual(
+      persistedAssignments,
+      [...ASSIGNED_ENDPOINT_IDS].sort(),
+      "Admin endpoint assignments should persist after reload",
+    );
+
     await page.evaluate(`window.location.href = ${JSON.stringify(APP_URL)}`);
 
     await waitFor(page, `location.pathname.endsWith("/login/mli")`, "MLI login page");
@@ -195,9 +283,44 @@ async function main() {
       }))
     `);
     assert.equal(moduleButtons.some((button) => button.id === "button-module-el-new-cg" && button.text.includes("Education guarantee intake")), true, "Published New CG module should load");
-    assert.equal(moduleButtons.some((button) => button.id === "button-module-el-disbursement" && button.text.includes("Education loan disbursement")), true, "Published Disbursement module should load");
+    assert.equal(moduleButtons.some((button) => button.id === "button-module-el-disbursement"), false, "Unassigned Disbursement module must not load");
 
-    await page.evaluate(`document.querySelector('[data-testid="button-module-el-new-cg"]')?.click()`);
+    await page.evaluate(`document.querySelector('[data-testid="nav-api-reference"]')?.click()`);
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="section-mli-api-reference"]'))`, "MLI API reference");
+    const referenceEndpointIds = await page.evaluate(`
+      [...document.querySelectorAll('[data-testid^="api-reference-endpoint-"]')]
+        .map((element) => element.getAttribute("data-testid").replace("api-reference-endpoint-", ""))
+        .sort()
+    `);
+    assert.deepEqual(
+      referenceEndpointIds,
+      [...ASSIGNED_ENDPOINT_IDS].sort(),
+      "MLI API reference should list only assigned published endpoints",
+    );
+    const expectedStatusCodes = originalApiConfig.modules
+      .flatMap((module) => module.endpoints)
+      .filter((endpoint) => ASSIGNED_ENDPOINT_IDS.includes(endpoint.id) && endpoint.status === "published")
+      .flatMap((endpoint) => (endpoint.responseStatuses?.length ? endpoint.responseStatuses : [{ code: Number(endpoint.responseStatus.split(" ")[0]) || 200 }]))
+      .map((status) => String(status.code))
+      .sort();
+    const visibleStatusCodes = await page.evaluate(`
+      [...document.querySelectorAll('[data-testid^="api-reference-status-"]')]
+        .map((element) => element.textContent?.trim().split(/\\s+/)[0])
+        .sort()
+    `);
+    assert.deepEqual(visibleStatusCodes, expectedStatusCodes, "Assigned endpoint response status codes should remain visible");
+
+    await page.evaluate(`window.location.href = ${JSON.stringify("http://localhost:80/mli/CGFEL/el-disbursement")}`);
+    await waitFor(page, `location.pathname.endsWith("/mli/CGFEL/el-disbursement")`, "unassigned MLI module route");
+    await waitFor(page, `document.body?.innerText.includes("not assigned to your MLI")`, "unassigned module access denial");
+    assert.equal(
+      await page.evaluate(`Boolean(document.querySelector('[data-testid="submission-form"]'))`),
+      false,
+      "An unassigned module route must not expose its submission form",
+    );
+
+    await page.evaluate(`window.location.href = ${JSON.stringify("http://localhost:80/mli-portal/CGFEL/el-new-cg")}`);
+    await waitFor(page, `location.pathname.endsWith("/mli-portal/CGFEL/el-new-cg")`, "assigned MLI module route");
     await waitFor(page, `document.querySelector('[data-testid="heading-selected-module"]')?.textContent?.includes("Education guarantee intake")`, "New CG workspace");
     await clickButtonContaining(page, "Open entry form");
     await waitFor(page, `Boolean(document.querySelector('[data-testid="submission-form"]'))`, "New CG inline form");
@@ -259,8 +382,32 @@ async function main() {
         else localStorage.setItem("ncgtc-scheme-submissions", original);
       })()
     `);
-    console.log(`MLI portal regression passed: ${schemeOptions.map((option) => option.value).join(", ")} visible; ${moduleButtons.length} published modules loaded; submission count ${beforeCount} -> ${afterReloadCount} after reload.`);
+    console.log(`MLI API visibility regression passed: ${referenceEndpointIds.length} assigned endpoints persisted; ${visibleStatusCodes.length} response statuses visible; unassigned module denied.`);
   } finally {
+    if (page && originalApiConfig) {
+      try {
+        const allPublishedEndpointIds = originalApiConfig.modules.flatMap((module) =>
+          module.status === "published"
+            ? module.endpoints.filter((endpoint) => endpoint.status === "published").map((endpoint) => endpoint.id)
+            : [],
+        );
+        const restoredAssignments = {
+          ...(originalApiConfig.mliAssignments || {}),
+          [MLI_ID]: originalApiConfig.mliAssignments?.[MLI_ID] || allPublishedEndpointIds,
+        };
+        await page.evaluate(`
+          fetch("/api/schemes/${SCHEME_CODE}/api-collection", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mliAssignments: ${JSON.stringify(restoredAssignments)} }),
+          }).then((response) => {
+            if (!response.ok) throw new Error("Could not restore API assignments");
+          })
+        `);
+      } catch (error) {
+        console.warn(`Could not restore API assignments after regression: ${error.message}`);
+      }
+    }
     page?.close();
     browser.kill("SIGTERM");
     await new Promise((resolve) => browser.once("exit", resolve));

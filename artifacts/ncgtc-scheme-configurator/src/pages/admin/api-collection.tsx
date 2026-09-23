@@ -5,7 +5,6 @@ import {
   ApiCollectionConfig,
   ApiEndpoint,
   ApiResponseStatus,
-  ApiValidationError,
   ApiRequestField,
   ApiModule,
   fetchApiCollectionConfig,
@@ -13,6 +12,7 @@ import {
   isEndpointAssignedToMli,
   OpenApiDocument,
   saveApiCollectionConfig,
+  validationErrorsFor,
 } from '@/data/api-collection';
 import { ManagedMLI, Scheme } from '@/store/schema';
 import { Badge } from '@/components/ui/badge';
@@ -86,10 +86,6 @@ function parseResponseStatusText(value: string): ApiResponseStatus[] {
   }).filter((status, index, statuses) => statuses.findIndex((item) => item.code === status.code) === index);
 }
 
-function validationErrorsFor(endpoint: ApiEndpoint): ApiValidationError[] {
-  return endpoint.validationErrors || [];
-}
-
 function responseBodyForStatus(endpoint: ApiEndpoint, status: ApiResponseStatus): string {
   if (status.code < 400) return endpoint.responseExample;
   const errors = validationErrorsFor(endpoint).filter((error) => error.httpStatus === status.code);
@@ -100,22 +96,6 @@ function responseBodyForStatus(endpoint: ApiEndpoint, status: ApiResponseStatus)
       ? errors.map((error) => ({ code: error.code, ...(error.field ? { field: error.field } : {}), message: error.message }))
       : [{ code: `HTTP-${status.code}`, message: status.description || status.label }],
   }, null, 2);
-}
-
-function validationErrorsText(endpoint: ApiEndpoint): string {
-  return validationErrorsFor(endpoint).map((error) => `${error.code}|${error.httpStatus}|${error.field || ''}|${error.message}`).join('\n');
-}
-
-function parseValidationErrorsText(value: string): ApiValidationError[] {
-  return value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [code = 'VAL-001', status = '400', field = '', ...messageParts] = line.split('|');
-    return {
-      code: code.trim(),
-      httpStatus: Number(status) || 400,
-      field: field.trim() || undefined,
-      message: messageParts.join('|').trim() || 'Validation error.',
-    };
-  }).filter((error, index, errors) => errors.findIndex((item) => item.code === error.code) === index);
 }
 
 function CodeBlock({ children, label, onCopy }: { children: string; label: string; onCopy: () => void }) {
@@ -367,7 +347,6 @@ function ContractEditor({
                    const responseStatuses = parseResponseStatusText(event.target.value);
                    updateEndpoint(activeModule.id, endpoint.id, { responseStatuses, responseStatus: responseStatuses[0] ? `${responseStatuses[0].code} ${responseStatuses[0].label}` : endpoint.responseStatus });
                  }} placeholder="201 Created, 400 Bad Request, 401 Unauthorized" /><span className="block text-[11px] text-slate-400">Comma-separated codes shown to MLIs and included in the OpenAPI contract.</span></label>
-                 <label className="mt-3 block space-y-1.5"><span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Validation and error codes</span><Textarea value={validationErrorsText(endpoint)} onChange={(event) => updateEndpoint(activeModule.id, endpoint.id, { validationErrors: parseValidationErrorsText(event.target.value) })} placeholder="VAL-001|400|applicationId|Application ID is required." className="min-h-[104px] font-mono text-xs" /><span className="block text-[11px] text-slate-400">One per line: CODE|HTTP status|Field|Message. These entries appear in MLI documentation.</span></label>
                 <div className="mt-4 flex items-center justify-between"><div><h5 className="text-xs font-bold text-slate-700">Request fields</h5><p className="mt-1 text-[11px] text-slate-400">{endpoint.requestFields.length} configured field{endpoint.requestFields.length === 1 ? '' : 's'}</p></div><Button variant="outline" size="sm" className="gap-1.5" onClick={() => applySchemeFields(activeModule, endpoint)} disabled={!scheme?.fields?.length}><RefreshCw className="h-3.5 w-3.5" />Use scheme fields</Button></div>
                 <div className="mt-2 space-y-2">
                   {endpoint.requestFields.map((field) => <div key={`${endpoint.id}-${field.name}`} className="grid gap-2 rounded-md bg-slate-50 p-2 sm:grid-cols-[1.1fr_0.7fr_auto_1.5fr_0.9fr_auto] sm:items-center"><Input aria-label="Field name" value={field.name} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { name: event.target.value })} /><Input aria-label="Field type" value={field.type} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { type: event.target.value })} /><label className="flex items-center gap-1 text-[11px] text-slate-600"><input type="checkbox" checked={field.required} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { required: event.target.checked })} />Required</label><Input aria-label="Field description" value={field.description} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { description: event.target.value })} /><Input aria-label="Field example" value={field.example} onChange={(event) => updateField(activeModule.id, endpoint.id, field.name, { example: event.target.value })} /><button type="button" className="inline-flex justify-center text-slate-400 hover:text-rose-600" onClick={() => updateEndpoint(activeModule.id, endpoint.id, { requestFields: endpoint.requestFields.filter((item) => item.name !== field.name) })} aria-label={`Remove ${field.name}`}><Trash2 className="h-4 w-4" /></button></div>)}
@@ -447,7 +426,7 @@ function MliApiAssignmentPanel({
           const assigned = selectedEndpointIds.includes(endpoint.id);
           return (
             <label key={endpoint.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${assigned ? 'border-emerald-200 bg-emerald-50/50' : 'border-slate-200 bg-white'}`}>
-              <input type="checkbox" checked={assigned} onChange={(event) => toggleEndpoint(endpoint.id, event.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+              <input type="checkbox" data-testid={`mli-api-assignment-${endpoint.id}`} checked={assigned} onChange={(event) => toggleEndpoint(endpoint.id, event.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-800"><span>{endpoint.name}</span><span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">{endpoint.method}</span></span>
                 <span className="mt-1 block truncate font-mono text-[11px] text-slate-500">{endpoint.path}</span>
