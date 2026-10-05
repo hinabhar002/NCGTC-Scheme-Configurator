@@ -4,37 +4,34 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm --filter @workspace/ncgtc-scheme-configurator run dev` — run the configurator microsite
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `mvn -f artifacts/api-server/pom.xml spring-boot:run` — run the local Spring Boot API service
+- `pnpm --filter @workspace/ncgtc-scheme-configurator run dev` — run the configurator in the Replit preview
+- `bash ./run-local.sh` or `run-local.bat` — build and run the combined local-machine app
+- `pnpm run typecheck` — typecheck the frontend and TypeScript packages
+- `mvn -f artifacts/api-server/pom.xml test` — compile and test the Spring Boot API
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Frontend: React, TypeScript, Vite, and pnpm
+- API: Java 17+ with Spring Boot 3.5
+- Persistence: browser local storage and IndexedDB; no database connection
+- Local API sandbox: in-memory synthetic responses
 
 ## Where things live
 
 - `artifacts/ncgtc-scheme-configurator/src/pages/public/` — public scheme directory and detail pages
 - `artifacts/ncgtc-scheme-configurator/src/pages/admin/` — scheme management workspace, EL generator, source template library, change control, operations modules, and reports
 - `artifacts/ncgtc-scheme-configurator/src/pages/admin/api-collection.tsx` and `src/data/api-collection.ts` — Swagger-style scheme API collection with module/endpoint reference, cURL examples, and OpenAPI export.
-- `artifacts/api-server/src/routes/api-sandbox.ts` — safe local request targets used by the API Collection “Try it” console; UAT remains an explicitly selectable environment.
+- `artifacts/api-server/src/main/java/in/ncgtc/localapi/` — Spring Boot API and local sandbox endpoints; UAT remains an explicitly selectable environment in the client.
 - `artifacts/ncgtc-scheme-configurator/src/data/scheme-templates.ts` — reviewed official scheme-family profiles, workflows, source formats, and governance controls
-- `artifacts/ncgtc-scheme-configurator/src/store/` — scheme schema, seed catalogue, and local persistence
+- `artifacts/ncgtc-scheme-configurator/src/store/` — scheme schema, hardcoded seed catalogue, and browser persistence
+- `LOCAL_SETUP.md`, `run-local.sh`, and `run-local.bat` — local-machine prerequisites and launchers
 - `artifacts/ncgtc-scheme-configurator/src/index.css` — NCGTC visual tokens and global styling
 
 ## Architecture decisions
 
 - The public detail page and administrator editor render the same structured scheme model.
-- The first build uses browser-local persistence so the complete create/edit/publish flow works without a backend.
+- Scheme edits and operational records are stored in the user's browser; the API provides only stateless synthetic sandbox responses.
 - Scheme page sections are typed, ordered content blocks; adding a normal scheme does not require a new React page.
 
 ## Product

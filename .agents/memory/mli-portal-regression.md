@@ -3,11 +3,11 @@ name: MLI portal regression timing
 description: Durable testing guidance for stable module routes and API-backed submission counts.
 ---
 
-Keep MLI portal regression checks tied to the module-specific URL when a module is selected, and wait for the selected module workspace before asserting the submission count after a reload.
+Keep MLI portal regression checks tied to the module-specific URL when a module is selected, and wait for browser-local state to hydrate before asserting the submission count after a reload.
 
-**Why:** The portal now hydrates submissions from PostgreSQL asynchronously, so an element can exist while its count still reflects the initial loading state. Stable module URLs also intentionally remain under `/mli-portal/<scheme>/<module>`.
+**Why:** The local setup persists module submissions in the browser profile, so an element can exist while its count still reflects the initial loading state. Stable module URLs intentionally remain under `/mli-portal/<scheme>/<module>`.
 
-**How to apply:** In browser checks, assert the selected module heading first, then read the count; accept both the root portal and module-specific portal paths where navigation is intentionally flexible.
+**How to apply:** In browser checks, use the same browser profile, assert the selected module heading first, then read the count; accept both the root portal and module-specific portal paths where navigation is intentionally flexible.
 
 For assignment regressions, authenticate as NCGTC staff before opening the admin API collection, and restore the target MLI to its original all-published semantics after narrowing access for the test.
 

@@ -233,7 +233,7 @@ export interface Recovery {
 
 export type ReportScheduleFrequency = 'daily' | 'weekly' | 'monthly';
 export type ReportScheduleStatus = 'active' | 'paused';
-export type ReportDeliveryStatus = 'sending' | 'sent' | 'failed';
+export type ReportDeliveryStatus = 'sending' | 'sent' | 'failed' | 'previewed';
 
 export interface ReportSchedule {
   id: string;
@@ -253,7 +253,7 @@ export interface ReportSchedule {
   updatedAt: string;
   source?: 'browser' | 'server';
   lastRunAt?: string | null;
-  lastRunStatus?: 'sent' | 'failed' | null;
+  lastRunStatus?: 'sent' | 'failed' | 'previewed' | null;
   lastError?: string | null;
   recentDeliveries?: Array<{
     id: string;

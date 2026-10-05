@@ -5,6 +5,8 @@ dist
 tmp
 out-tsc
 *.tsbuildinfo
+/artifacts/api-server/target/
+/artifacts/api-server/src/main/resources/static/
 .expo
 .expo-shared
 
