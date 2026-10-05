@@ -1,3 +1,9 @@
+import {
+  buildLocalOpenApiDocument,
+  getLocalApiCollectionConfig,
+  saveLocalApiCollectionConfig,
+} from "./api-collection-local";
+
 export type ApiHttpMethod = "GET" | "POST" | "PATCH";
 export type ApiEndpointStatus = "published" | "draft" | "unavailable";
 export type ApiPublicationStatus = "published" | "draft" | "unavailable";
@@ -76,7 +82,7 @@ export interface ApiCollectionConfig {
   apiVersion: string;
   publishedAt: string;
   publicationStatus: ApiPublicationStatus;
-  source: "api-server";
+  source: "api-server" | "local-browser";
   openApiUrl: string;
   contractCheckUrl: string;
   modules: ApiModule[];
@@ -130,13 +136,7 @@ const API_BASE_PATH = "/api";
 export async function fetchApiCollectionConfig(
   schemeCode: string,
 ): Promise<ApiCollectionConfig> {
-  const response = await fetch(
-    `${API_BASE_PATH}/schemes/${encodeURIComponent(schemeCode)}/api-collection`,
-  );
-  if (!response.ok) {
-    throw new Error(`Live API contract request failed: ${response.status}`);
-  }
-  return (await response.json()) as ApiCollectionConfig;
+  return getLocalApiCollectionConfig(schemeCode);
 }
 
 export async function fetchMliApiCredentials(): Promise<MliApiCredentialSummary[]> {
@@ -166,32 +166,14 @@ export async function revokeMliApiCredentials(mliId: string): Promise<MliApiCred
 export async function fetchOpenApiDocument(
   schemeCode: string,
 ): Promise<OpenApiDocument> {
-  const response = await fetch(
-    `${API_BASE_PATH}/schemes/${encodeURIComponent(schemeCode)}/openapi`,
-  );
-  if (!response.ok) {
-    throw new Error(`Live OpenAPI request failed: ${response.status}`);
-  }
-  return (await response.json()) as OpenApiDocument;
+  return buildLocalOpenApiDocument(getLocalApiCollectionConfig(schemeCode));
 }
 
 export async function saveApiCollectionConfig(
   schemeCode: string,
   config: Partial<Pick<ApiCollectionConfig, 'modules' | 'publicationStatus' | 'mliAssignments'>> & { definition?: SchemeApiDefinition },
 ): Promise<ApiCollectionConfig> {
-  const response = await fetch(
-    `${API_BASE_PATH}/schemes/${encodeURIComponent(schemeCode)}/api-collection`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    },
-  );
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(body?.error || `Saving API contract failed: ${response.status}`);
-  }
-  return (await response.json()) as ApiCollectionConfig;
+  return saveLocalApiCollectionConfig(schemeCode, config);
 }
 
 export function isEndpointAssignedToMli(config: ApiCollectionConfig, mliId: string, endpointId: string): boolean {

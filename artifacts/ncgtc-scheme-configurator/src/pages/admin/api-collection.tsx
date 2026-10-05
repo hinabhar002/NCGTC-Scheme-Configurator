@@ -678,7 +678,7 @@ export default function ApiCollection() {
     anchor.download = `${config.schemeCode}-api-collection.openapi.json`;
     anchor.click();
     URL.revokeObjectURL(url);
-    toast({ title: 'Live OpenAPI file exported', description: `${config.schemeCode} contract downloaded from the API server.` });
+    toast({ title: 'OpenAPI file exported', description: `${config.schemeCode} contract generated from this browser's saved configuration.` });
   };
 
   const handleSavedConfig = async (nextConfig: ApiCollectionConfig) => {
@@ -709,9 +709,9 @@ export default function ApiCollection() {
       <AdminLayout>
         <div className="mx-auto max-w-5xl py-16 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><Server className="h-5 w-5" /></div>
-          <h1 className="mt-5 text-xl font-semibold text-slate-800">Live API contract unavailable</h1>
+          <h1 className="mt-5 text-xl font-semibold text-slate-800">API contract unavailable</h1>
           <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">{loadError}</p>
-          <p className="mt-3 text-xs text-slate-400">The local endpoint reference is intentionally not shown when the server cannot confirm it.</p>
+          <p className="mt-3 text-xs text-slate-400">The contract is generated locally and saved in this browser.</p>
         </div>
       </AdminLayout>
     );
@@ -722,8 +722,8 @@ export default function ApiCollection() {
       <AdminLayout>
         <div className="mx-auto max-w-5xl py-16 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><Server className="h-5 w-5" /></div>
-          <h1 className="mt-5 text-xl font-semibold text-slate-800">Loading live API contract</h1>
-          <p className="mt-2 text-sm text-slate-500">Reading the published scheme endpoints from the API server.</p>
+          <h1 className="mt-5 text-xl font-semibold text-slate-800">Loading API contract</h1>
+          <p className="mt-2 text-sm text-slate-500">Preparing the scheme endpoints from the local contract definition.</p>
         </div>
       </AdminLayout>
     );
