@@ -10,17 +10,17 @@ name = "API Server"
 paths = ["/api"]
 
 [services.development]
-run = "mvn spring-boot:run"
+run = "bash ./run-server.sh"
 
 [services.production]
 
 [services.production.build]
-args = ["mvn", "-f", "artifacts/api-server/pom.xml", "clean", "package", "-DskipTests"]
+args = ["bash", "artifacts/api-server/build.sh"]
 
 
 [services.production.run]
 # we don't run through pnpm to make startup faster in production
-args = ["java", "-jar", "artifacts/api-server/target/ncgtc-local-api.jar", "--server.port=8080"]
+args = ["bash", "artifacts/api-server/run-server.sh"]
 
 [services.production.run.env]
 PORT = "8080"

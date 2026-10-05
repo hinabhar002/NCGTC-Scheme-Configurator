@@ -1,4 +1,5 @@
 - [API collection testing](api-collection-testing.md) — default interactive testing must use the local sandbox; UAT requests are explicit and user-provided.
+- [Local runtime requirements](local-runtime-requirements.md) — the NCGTC local launcher must remain Java 8-compatible, vanilla HTML/CSS/JS, browser-persisted, and database-free.
 - [Frontend build environment](frontend-build-environment.md) — the scheme configurator Vite build requires PORT and BASE_PATH to be provided explicitly.
 - [MLI module entry links](mli-module-entry-links.md) — published API modules need a stable MLI route, with contract-field fallback when scheme fields are absent.
 - [MLI portal regression timing](mli-portal-regression.md) — stable module URLs and API-backed submission counts require waiting for module selection and async hydration after reload.

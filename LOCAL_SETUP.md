@@ -1,22 +1,23 @@
-# Run NCGTC locally
+# Run the NCGTC application locally
 
-The local build uses the existing React/Vite interface and the Spring Boot Java API. It does not require PostgreSQL, Replit secrets, or a cloud storage service.
+The local launcher runs a Java 8-compatible HTTP server and serves the plain HTML, CSS and JavaScript application from the same origin. Scheme records, portal activity and configuration stay in the current browser profile; the local app does not require a database, Node.js, pnpm or Maven.
 
-## Prerequisites
+## Requirements
 
-- Java 17 or newer
-- Maven 3.6.3 or newer
-- Node.js 20 or newer and pnpm
+- Java 8 JDK or newer, with both `java` and `javac` available on `PATH`
+- A modern browser
+
+The server source and bytecode target Java 8 (`-source 1.8 -target 1.8`) and use only the JDK HTTP server and Java standard library.
 
 ## Start
 
-- macOS/Linux: `bash ./run-local.sh`
-- Windows: run `run-local.bat`
+- macOS/Linux: run `./run-local.sh`
+- Windows: run `run-local.bat` from File Explorer or Command Prompt
 
-The launcher installs frontend workspace packages if needed, builds the React app, packages it into the Spring Boot service, and starts the combined app at `http://localhost:8080`. Set `PORT` before running the shell script to choose a different port.
+Open <http://localhost:8080>. Set `PORT=9000` before launching to use a different port.
 
-## Local data
+## Data and API
 
-Seed and reference data are bundled in the app. Scheme edits, API collection changes, reference-data imports, report schedules, helpdesk tickets, comments, and attachment bytes are saved by the browser in local storage or IndexedDB. Data belongs to that browser profile and local app origin; it is not synced to another browser or machine. Clearing the browser's site data resets local edits to the bundled defaults.
+The app saves editable records in browser local storage for the current browser profile and origin. Use the available CSV exports to keep backups. The local sandbox API is served at `/api/sandbox`; `/api/healthz` reports server status. UAT requests are sent only when an operator selects UAT and saves an endpoint URL in the API collection. Local report schedules do not send email.
 
-The API Collection opens in the local sandbox by default. UAT is an explicit environment choice. Report schedules can be saved and downloaded as HTML previews; this local setup does not send email or run schedules while the app is closed.
+Bulk imports accept CSV and XLSX files. The Java 8 server reads the first XLSX worksheet; convert older `.xls` files to XLSX or CSV first. Attachments and records are local to the browser and are not shared between devices.
