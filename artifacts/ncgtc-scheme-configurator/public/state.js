@@ -190,12 +190,12 @@ export function renderTopbar({ dark = false, title = "Scheme Directory", helpdes
   if (helpdesk) {
     const session = helpdeskSession();
     return `<header class="topbar" style="background:#13283d;color:#fff;border-color:#263b4e">
-      <a class="brand" data-nav href="${appHref("/it-helpdesk")}"><span class="brand-mark" style="color:white;border-color:white">NCGTC</span><span><strong style="color:white">NCGTC IT Helpdesk</strong><small style="color:#c6d4df">Support operations</small></span></a>
+      <a class="brand" data-nav href="${appHref("/it-helpdesk")}"><img class="brand-logo" src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong style="color:white">NCGTC IT Helpdesk</strong><small style="color:#c6d4df">Support operations</small></span></a>
       <div class="top-actions"><span>${esc(session?.displayName || "Helpdesk operator")}</span><button class="btn small" data-action="logout-helpdesk">Sign out</button></div>
     </header>`;
   }
   return `<header class="topbar ${dark ? "dark" : ""}">
-    <a class="brand" data-nav href="${appHref("/")}"><span class="brand-mark">NCGTC</span><span><strong>NCGTC</strong><small>${esc(title)}</small></span></a>
+    <a class="brand" data-nav href="${appHref("/")}"><img class="brand-logo" src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong>NCGTC</strong><small>${esc(title)}</small></span></a>
     <nav class="top-actions"><a data-nav href="${appHref("/")}">Directory</a>
       <div class="login-menu"><button class="btn amber" data-action="toggle-login">Login</button>
       <div class="login-options hidden" id="login-options">
@@ -215,7 +215,7 @@ export function adminNav(path) {
     ["/admin/claims", "Claims"], ["/admin/recovery", "Recovery / refund"], ["/admin/reports", "Reports"],
     ["/admin/submissions", "Configured submissions"], ["/admin/api-collection", "API collection"]
   ];
-  return `<aside class="sidebar"><div class="sidebar-brand"><strong style="color:var(--blue)">NCGTC Workspace</strong></div>
+  return `<aside class="sidebar"><div class="sidebar-brand"><a data-nav class="workspace-brand" href="${appHref("/")}"><img src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong>NCGTC Workspace</strong><small>Scheme administration</small></span></a></div>
     <nav>${items.map(([href, label]) => `<a data-nav href="${appHref(href)}" class="${path === href || (href === "/admin/new" && path.includes("/edit")) ? "active" : ""}">${esc(label)}</a>`).join("")}</nav>
     <div class="sidebar-bottom"><strong>Admin User</strong><div class="hint">System Administrator</div><button class="btn small" data-action="logout-staff" style="margin-top:10px">Sign out</button></div>
   </aside>`;

@@ -100,7 +100,7 @@ function loginPage(portal) {
   } else {
     body = `<form data-form="login-staff" class="form-grid">${field("displayName", "Staff name", "Admin User", { required: true, full: true })}<div class="field full"><div class="notice warn">This is a local demo session. It does not authenticate against a live identity provider.</div></div><div class="field full"><button class="btn primary" type="submit">Continue to staff workspace</button></div></form>`;
   }
-  return `${renderTopbar()}<main class="login-wrap"><section class="card login-card"><p class="hint"><a data-nav href="${appHref("/")}">← Return to directory</a></p><h1 class="page-title">${esc(title)}</h1><p class="hint">Local browser session for the NCGTC application.</p>${body}</section></main>${footer()}`;
+  return `${renderTopbar()}<main class="login-wrap"><section class="card login-card"><p class="login-back"><a data-nav href="${appHref("/")}">← Return to NCGTC directory</a></p><div class="login-brand"><img src="${appHref("/ncgtc-logo.webp")}" alt="National Credit Guarantee Trustee Company"><span class="pill blue">Secure access</span></div><h1 class="page-title">${esc(title)}</h1><p class="login-description">Local browser session for the NCGTC application.</p>${body}<p class="login-footnote">Copyright © ${new Date().getFullYear()} NCGTC Ltd. · IT Helpdesk · ithelpdesk@ncgtc.in · 0253 6636 594</p></section></main>${footer()}`;
 }
 
 function adminDashboard() {
