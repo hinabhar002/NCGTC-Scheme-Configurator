@@ -182,6 +182,9 @@ export async function handleClick(target, { render, navigate }) {
   if (!action) return;
   if (action === "toggle-login") {
     document.querySelector("#login-options")?.classList.toggle("hidden");
+  } else if (action === "select-mli") {
+    window.__selectedMli = target.dataset.id;
+    render();
   } else if (action === "group-filter") {
     window.__homeGroup = target.dataset.value;
     render();
@@ -283,7 +286,9 @@ export async function handleSubmit(form, { render, navigate }) {
       navigate("/admin"); toast("Local staff session started."); return;
     }
     if (kind === "login-mli") {
-      const mli = mliById(data.mliId);
+      const mli = data.mliId
+        ? mliById(data.mliId)
+        : state.mlis.find((item) => item.mliCode.toLowerCase() === String(data.userName || "").trim().toLowerCase());
       if (!mli || mli.status !== "active") throw new Error("Select an active member institution.");
       localStorage.setItem("ncgtc_mli_session", JSON.stringify({ mliId: mli.id, role: data.role, userName: data.userName }));
       navigate("/mli-portal"); toast(`Signed in to ${mli.bankName} local portal.`); return;

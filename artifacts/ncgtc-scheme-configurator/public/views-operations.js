@@ -1,4 +1,5 @@
 import { appHref, csvDownload, dateLabel, esc, money, schemeByCode, state, statusPill, today } from "./state.js";
+import { reportCatalog } from "./seed-data.js";
 
 const field = (name, label, value = "", type = "text", required = false) => `<div class="field"><label for="${esc(name)}">${esc(label)}${required ? " *" : ""}</label><input id="${esc(name)}" name="${esc(name)}" type="${type}" value="${esc(value)}" ${required ? "required" : ""} ${type === "number" ? 'step="any"' : ""}></div>`;
 const select = (name, label, choices, selected = "") => `<div class="field"><label for="${esc(name)}">${esc(label)}</label><select id="${esc(name)}" name="${esc(name)}">${choices.map(([value, text]) => `<option value="${esc(value)}" ${String(value) === String(selected) ? "selected" : ""}>${esc(text)}</option>`).join("")}</select></div>`;
@@ -72,13 +73,56 @@ function submissions() {
   return `<section class="card"><div class="button-row" style="justify-content:space-between;margin-bottom:12px"><div><h2 style="margin:0">Configured submissions</h2><p class="hint">Submissions created by the local MLI portal or CSV import.</p></div><button class="btn" data-action="export-records" data-kind="submissions">Export CSV</button></div>${table(["Submission", "Scheme", "Module", "MLI", "Channel", "Submitted", "Status", ""], rows)}</section>`;
 }
 
+function operationMetrics(path) {
+  const total = (items, key) => items.reduce((sum, item) => sum + Number(item[key] || 0), 0);
+  const metrics = {
+    "/admin/disbursement": [
+      ["Reported this cycle", money(total(state.disbursements, "amount")), `${state.disbursements.length} lender files`],
+      ["Borrowers covered", total(state.disbursements, "borrowerCount").toLocaleString("en-IN"), "Across submitted files"],
+      ["Needs attention", String(state.disbursements.filter((item) => item.status === "flagged").length), "Flagged for review"]
+    ],
+    "/admin/npa-marking": [
+      ["Marked accounts", String(state.npaRecords.length), "Recorded in this workspace"],
+      ["Outstanding value", money(total(state.npaRecords, "outstanding")), "Across marked accounts"],
+      ["Under review", String(state.npaRecords.filter((item) => item.status === "under_review").length), "Awaiting standardization"]
+    ],
+    "/admin/npa-standardization": [
+      ["Needs review", String(state.npaRecords.filter((item) => item.status === "under_review").length), "Awaiting a status decision"],
+      ["NPA", String(state.npaRecords.filter((item) => item.status === "npa").length), "Currently marked NPA"],
+      ["Standard", String(state.npaRecords.filter((item) => item.status === "standard").length), "Regularized accounts"]
+    ],
+    "/admin/claims": [
+      ["Total claims", String(state.claims.length), "Across participating schemes"],
+      ["Under review", String(state.claims.filter((item) => item.status === "under_review").length), "Pending assessment"],
+      ["Claim value", money(total(state.claims, "claimAmount")), "Registered claim amount"]
+    ],
+    "/admin/recovery": [
+      ["Transactions", String(state.recoveries.length), "Recovery and refund records"],
+      ["Amounts recorded", money(total(state.recoveries, "amount")), "Across all transactions"],
+      ["Open", String(state.recoveries.filter((item) => item.status !== "settled").length), "Awaiting settlement"]
+    ],
+    "/admin/reports": [
+      ["Saved schedules", String(state.reportSchedules.length), "Configured in this browser"],
+      ["Active schedules", String(state.reportSchedules.filter((item) => item.status === "active").length), "Ready for preview"],
+      ["Available reports", String(reportCatalog.length), "Downloadable report types"]
+    ],
+    "/admin/submissions": [
+      ["Total submissions", String(state.submissions.length), "Form and bulk-upload records"],
+      ["Awaiting review", String(state.submissions.filter((item) => ["submitted", "pending", "under_review"].includes(item.status)).length), "Require administrator attention"],
+      ["Schemes represented", String(new Set(state.submissions.map((item) => item.schemeCode)).size), "With submitted records"]
+    ]
+  }[path];
+  return metrics ? `<div class="stat-grid operation-metrics">${metrics.map(([label, value, detail]) => `<div class="stat"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></div>`).join("")}</div>` : "";
+}
+
 export function renderOperationPage(path) {
-  if (path === "/admin/disbursement") return disbursements();
-  if (path === "/admin/npa-marking") return npaMarking();
-  if (path === "/admin/npa-standardization") return npaStandardization();
-  if (path === "/admin/claims") return claims();
-  if (path === "/admin/recovery") return recovery();
-  if (path === "/admin/reports") return reports();
-  if (path === "/admin/submissions") return submissions();
+  const metrics = operationMetrics(path);
+  if (path === "/admin/disbursement") return `${metrics}${disbursements()}`;
+  if (path === "/admin/npa-marking") return `${metrics}${npaMarking()}`;
+  if (path === "/admin/npa-standardization") return `${metrics}${npaStandardization()}`;
+  if (path === "/admin/claims") return `${metrics}${claims()}`;
+  if (path === "/admin/recovery") return `${metrics}${recovery()}`;
+  if (path === "/admin/reports") return `${metrics}${reports()}`;
+  if (path === "/admin/submissions") return `${metrics}${submissions()}`;
   return `<section class="card"><div class="empty">This operation screen is not available.</div></section>`;
 }

@@ -1,5 +1,7 @@
 import { initialMlis, initialOperations, initialSchemes, reportCatalog } from "./seed-data.js";
 
+export const ncgtcLogoUrl = new URL("./ncgtc-logo.webp", import.meta.url).href;
+
 const stored = (key, fallback) => {
   try {
     const value = localStorage.getItem(key);
@@ -189,15 +191,20 @@ export function helpdeskSession() {
 export function renderTopbar({ dark = false, title = "Scheme Directory", helpdesk = false } = {}) {
   if (helpdesk) {
     const session = helpdeskSession();
-    return `<header class="topbar" style="background:#13283d;color:#fff;border-color:#263b4e">
-      <a class="brand" data-nav href="${appHref("/it-helpdesk")}"><img class="brand-logo" src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong style="color:white">NCGTC IT Helpdesk</strong><small style="color:#c6d4df">Support operations</small></span></a>
+    return `<header class="topbar helpdesk-topbar" style="background:#13283d;color:#fff;border-color:#263b4e">
+      <a class="brand" data-nav href="${appHref("/it-helpdesk")}"><img class="brand-logo" src="${ncgtcLogoUrl}" alt="NCGTC"><span><strong style="color:white">NCGTC IT Helpdesk</strong><small style="color:#c6d4df">Support operations</small></span></a>
       <div class="top-actions"><span>${esc(session?.displayName || "Helpdesk operator")}</span><button class="btn small" data-action="logout-helpdesk">Sign out</button></div>
+      <details class="helpdesk-mobile-menu"><summary aria-label="Open helpdesk navigation">Menu</summary><nav aria-label="Helpdesk navigation">
+        <a data-nav href="${appHref("/it-helpdesk")}">Ticket workspace</a>
+        <a data-nav href="${appHref("/it-helpdesk?view=mine")}">My assigned tickets</a>
+        <a data-nav href="${appHref("/")}">Return to directory</a>
+      </nav></details>
     </header>`;
   }
   return `<header class="topbar ${dark ? "dark" : ""}">
-    <a class="brand" data-nav href="${appHref("/")}"><img class="brand-logo" src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong>NCGTC</strong><small>${esc(title)}</small></span></a>
+    <a class="brand" data-nav href="${appHref("/")}"><img class="brand-logo" src="${ncgtcLogoUrl}" alt="NCGTC"><span><strong>NCGTC</strong><small>${esc(title)}</small></span></a>
     <nav class="top-actions"><a data-nav href="${appHref("/")}">Directory</a>
-      <div class="login-menu"><button class="btn amber" data-action="toggle-login">Login</button>
+      <div class="login-menu"><button class="btn amber" data-action="toggle-login"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M12 3h6a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3h-6"/></svg>Login<svg class="nav-icon chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <div class="login-options hidden" id="login-options">
         <a data-nav href="${appHref("/login/mli")}">MLI Login</a>
         <a data-nav href="${appHref("/login/ncgtc-staff")}">NCGTC Staff Login</a>
@@ -208,17 +215,49 @@ export function renderTopbar({ dark = false, title = "Scheme Directory", helpdes
 }
 
 export function adminNav(path) {
-  const items = [
-    ["/admin", "Scheme catalogue"], ["/admin/new", "New CG scheme"], ["/admin/el-generator", "NCGTC Scheme Generator"],
-    ["/admin/template-library", "Scheme templates & changes"], ["/admin/mli-management", "MLI management"],
-    ["/admin/disbursement", "Disbursement"], ["/admin/npa-marking", "NPA marking"], ["/admin/npa-standardization", "NPA standardization"],
-    ["/admin/claims", "Claims"], ["/admin/recovery", "Recovery / refund"], ["/admin/reports", "Reports"],
-    ["/admin/submissions", "Configured submissions"], ["/admin/api-collection", "API collection"]
-  ];
-  return `<aside class="sidebar"><div class="sidebar-brand"><a data-nav class="workspace-brand" href="${appHref("/")}"><img src="${appHref("/ncgtc-logo.webp")}" alt="NCGTC"><span><strong>NCGTC Workspace</strong><small>Scheme administration</small></span></a></div>
-    <nav>${items.map(([href, label]) => `<a data-nav href="${appHref(href)}" class="${path === href || (href === "/admin/new" && path.includes("/edit")) ? "active" : ""}">${esc(label)}</a>`).join("")}</nav>
+  return `<aside class="sidebar"><div class="sidebar-brand"><a data-nav class="workspace-brand" href="${appHref("/")}"><img src="${ncgtcLogoUrl}" alt="NCGTC"><span><strong>NCGTC Workspace</strong><small>Scheme administration</small></span></a></div>
+    <nav aria-label="Workspace navigation">${adminNavLinks(path)}</nav>
     <div class="sidebar-bottom"><strong>Admin User</strong><div class="hint">System Administrator</div><button class="btn small" data-action="logout-staff" style="margin-top:10px">Sign out</button></div>
   </aside>`;
+}
+
+const adminItems = [
+  ["/admin", "Scheme catalogue", "grid"],
+  ["/admin/new", "New CG scheme", "plus"],
+  ["/admin/el-generator", "NCGTC Scheme Generator", "file"],
+  ["/admin/template-library", "Scheme templates & changes", "layers"],
+  ["/admin/mli-management", "MLI management", "building"],
+  ["/admin/disbursement", "Disbursement", "wallet"],
+  ["/admin/npa-marking", "NPA marking", "flag"],
+  ["/admin/npa-standardization", "NPA standardization", "check"],
+  ["/admin/claims", "Claims", "clipboard"],
+  ["/admin/recovery", "Recovery / refund", "refresh"],
+  ["/admin/reports", "Reports", "chart"],
+  ["/admin/submissions", "Configured submissions", "inbox"],
+  ["/admin/api-collection", "API collection", "brackets"]
+];
+
+const navIcons = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
+  layers: '<path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/>',
+  building: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 21V9h6v12M7 7h.01M12 7h.01M17 7h.01M7 12h.01M17 12h.01"/>',
+  wallet: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 8h18M16 14h.01"/><path d="M6 5V3h12v2"/>',
+  flag: '<path d="M4 22V4"/><path d="M4 4c6-4 10 4 16 0v12c-6 4-10-4-16 0"/>',
+  check: '<path d="m5 12 4 4L19 6"/><circle cx="12" cy="12" r="9"/>',
+  clipboard: '<rect x="5" y="4" width="14" height="18" rx="2"/><path d="M9 4.5V3h6v1.5M8 10h8M8 14h8M8 18h5"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/>',
+  chart: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/>',
+  inbox: '<path d="M4 4h16l2 11h-6l-2 3h-4l-2-3H2L4 4Z"/><path d="M8 9h8"/>',
+  brackets: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'
+};
+
+export function adminNavLinks(path) {
+  return adminItems.map(([href, label, icon]) => {
+    const active = path === href || (href === "/admin/new" && path.includes("/edit"));
+    return `<a data-nav href="${appHref(href)}" class="${active ? "active" : ""}"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${navIcons[icon]}</svg><span>${esc(label)}</span></a>`;
+  }).join("");
 }
 
 export function footer() {

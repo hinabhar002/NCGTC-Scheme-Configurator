@@ -1,6 +1,6 @@
 import { initialMlis, reportCatalog, templates } from "./seed-data.js";
 import {
-  adminNav, appHref, currentPath, dateLabel, esc, footer, helpdeskSession, isStaff,
+  adminNav, adminNavLinks, appHref, currentPath, dateLabel, esc, footer, helpdeskSession, isStaff, ncgtcLogoUrl,
   mliById, mliForSession, money, schemeByCode, state, statusPill, today, renderTopbar
 } from "./state.js";
 import { renderOperationPage } from "./views-operations.js";
@@ -32,13 +32,13 @@ function homePage() {
   const group = window.__homeGroup || "All schemes";
   const results = group === "All schemes" ? published : published.filter((scheme) => scheme.productGroup === group);
   return `${renderTopbar()}<main>
-    <section class="hero"><div class="container"><h1>Empowering India through <span>Credit Guarantees</span></h1>
-      <p>Explore credit guarantee schemes and access the information you need to support lending and enterprise growth.</p>
-      <div class="search"><input id="scheme-search" type="search" placeholder="Search schemes by name or code" aria-label="Search schemes"></div>
+    <section class="hero"><div class="container"><h1>Trust &amp; Growth through <span>Guaranteed</span> Credit</h1>
+      <p>Explore active guarantee schemes facilitating credit flow to priority sectors, SMEs, and educational institutions across India.</p>
+      <div class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg><input id="scheme-search" type="search" placeholder="Search schemes by name, code, or keyword..." aria-label="Search schemes"></div>
     </div></section>
     <section class="directory container">
-      <div class="section-heading"><div><h2>Scheme Directory</h2><p class="hint">Browse active schemes by product group.</p></div>
-        <div class="tabs">${["All schemes", "Product I", "Product II"].map((item) => `<button class="tab ${group === item ? "active" : ""}" data-action="group-filter" data-value="${esc(item)}">${esc(item)}</button>`).join("")}</div>
+      <div class="section-heading"><h2>Active Schemes</h2>
+        <div class="tabs">${["All schemes", "Product I", "Product II"].map((item) => `<button class="tab ${group === item ? "active" : ""}" data-action="group-filter" data-value="${esc(item)}">${item === "All schemes" ? "All Schemes" : esc(item)}</button>`).join("")}</div>
       </div>
       <div id="scheme-results" class="scheme-grid">${results.map((scheme) => schemeCard(scheme)).join("")}</div>
       ${results.length ? "" : `<div class="empty">No schemes match the current filters.</div>`}
@@ -48,8 +48,9 @@ function homePage() {
 
 function schemeCard(scheme) {
   return `<a class="scheme-card" data-nav data-search="${esc(`${scheme.code} ${scheme.name} ${scheme.shortDescription}`.toLowerCase())}" href="${appHref(`/schemes/${scheme.slug}`)}">
-    <span class="pill">${esc(scheme.productGroup)}</span><h3>${esc(scheme.name)}</h3><p>${esc(scheme.shortDescription)}</p>
-    <div class="scheme-card-foot"><span>${esc(scheme.code)}</span><span>${(scheme.mlis || []).length} member institutions →</span></div></a>`;
+    <div class="scheme-card-badges"><span class="pill blue">${esc(scheme.code)}</span><span class="pill scheme-group">${esc(scheme.productGroup)}</span></div>
+    <h3>${esc(scheme.name)}</h3><p>${esc(scheme.shortDescription)}</p>
+    <div class="scheme-card-foot"><span><svg class="mli-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h.01M15 10h.01M9 14h.01M15 14h.01M10 21v-4h4v4"></path></svg>${(scheme.mlis || []).length} MLIs</span><span class="details-link">View details <span aria-hidden="true">›</span></span></div></a>`;
 }
 
 function schemeDetail(slug) {
@@ -86,21 +87,57 @@ function schemeDetail(slug) {
 
 function loginPage(portal) {
   const normalized = portal === "staff" ? "ncgtc-staff" : portal;
-  const title = normalized === "mli" ? "MLI portal login" : normalized === "it-helpdesk" ? "IT Helpdesk login" : "NCGTC staff login";
+  const portalContent = {
+    mli: { title: "MLI portal login", description: "Sign in to access participating MLI services and submissions." },
+    "ncgtc-staff": { title: "NCGTC Staff Login", description: "Sign in to open the NCGTC internal scheme management portal." },
+    "it-helpdesk": { title: "IT Helpdesk Login", description: "Sign in to manage NCGTC support requests, assignments, and scheme issues." }
+  }[normalized] || { title: "NCGTC Staff Login", description: "Sign in to open the NCGTC internal scheme management portal." };
+  const title = portalContent.title;
   let body = "";
   if (normalized === "mli") {
-    body = `<form data-form="login-mli" class="form-grid">
-      ${select("mliId", "Member Lending Institution", mliChoices(), state.mlis[0]?.id, { required: true, full: true })}
-      ${select("role", "Portal role", [["Admin", "Admin"], ["Maker", "Maker"], ["Checker", "Checker"], ["Auditor", "Auditor"], ["Main Auditor", "Main Auditor"]], "Admin", { full: true })}
-      ${field("userName", "User name", "Local demo user", { full: true, required: true })}
-      <div class="field full"><button class="btn primary" type="submit">Continue to MLI portal</button></div>
+    body = `<form data-form="login-mli" class="login-form">
+      <label class="login-field"><span>Portal role</span><select class="login-role-select" name="role"><option value="Creator">MLI Creator</option><option value="Approver">MLI Approver</option></select></label>
+      <label class="login-field"><span>Username</span><input name="userName" autocomplete="username" value="${esc(state.mlis.find((item) => item.status === "active")?.mliCode || "1001")}" required></label>
+      <label class="login-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" value="123" required></label>
+      <p class="login-demo">Demo access: MLI ID <strong>${esc(state.mlis.find((item) => item.status === "active")?.mliCode || "1001")}</strong> and password <strong>123</strong>.</p>
+      <button class="btn primary login-submit" type="submit">Sign in</button>
     </form>`;
   } else if (normalized === "it-helpdesk") {
-    body = `<form data-form="login-helpdesk" class="form-grid">${field("displayName", "Display name", "", { required: true, full: true, placeholder: "Helpdesk operator" })}${field("email", "Work email", "", { type: "email", required: true, full: true })}<div class="field full"><button class="btn primary" type="submit">Open support workspace</button></div></form>`;
+    body = `<form data-form="login-helpdesk" class="login-form">
+      <label class="login-field"><span>Username</span><input name="displayName" autocomplete="username" value="helpdesk" required></label>
+      <label class="login-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" value="123" required></label>
+      <input type="hidden" name="email" value="ithelpdesk@ncgtc.in">
+      <p class="login-demo">Demo access: username <strong>helpdesk</strong> and password <strong>123</strong>.</p>
+      <button class="btn primary login-submit" type="submit">Sign in</button>
+    </form>`;
   } else {
-    body = `<form data-form="login-staff" class="form-grid">${field("displayName", "Staff name", "Admin User", { required: true, full: true })}<div class="field full"><div class="notice warn">This is a local demo session. It does not authenticate against a live identity provider.</div></div><div class="field full"><button class="btn primary" type="submit">Continue to staff workspace</button></div></form>`;
+    body = `<form data-form="login-staff" class="login-form">
+      <label class="login-field"><span>Username</span><input name="displayName" autocomplete="username" value="123" required></label>
+      <label class="login-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" value="123" required></label>
+      <p class="login-demo">Demo credentials: <strong>123</strong> username and <strong>123</strong> password.</p>
+      <button class="btn primary login-submit" type="submit">Sign in</button>
+    </form>`;
   }
-  return `${renderTopbar()}<main class="login-wrap"><section class="card login-card"><p class="login-back"><a data-nav href="${appHref("/")}">← Return to NCGTC directory</a></p><div class="login-brand"><img src="${appHref("/ncgtc-logo.webp")}" alt="National Credit Guarantee Trustee Company"><span class="pill blue">Secure access</span></div><h1 class="page-title">${esc(title)}</h1><p class="login-description">Local browser session for the NCGTC application.</p>${body}<p class="login-footnote">Copyright © ${new Date().getFullYear()} NCGTC Ltd. · IT Helpdesk · ithelpdesk@ncgtc.in · 0253 6636 594</p></section></main>${footer()}`;
+  return `<main class="login-wrap">
+    <div class="login-frame">
+      <p class="login-back"><a data-nav href="${appHref("/")}">← Back to NCGTC directory</a></p>
+      <section class="card login-card">
+        <div class="login-logo"><img src="${ncgtcLogoUrl}" alt="NCGTC Logo"></div>
+        <div class="login-heading">
+          <span class="login-secure"><span class="secure-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19 6v5c0 5-3 8-7 10-4-2-7-5-7-10V6l7-3Z"></path><path d="m9 12 2 2 4-4"></path></svg></span> Secure access</span>
+          <h1 class="page-title">${esc(title)}</h1>
+          <p class="login-description">${esc(portalContent.description)}</p>
+        </div>
+        ${body}
+      <a class="login-forgot" href="mailto:ithelpdesk@ncgtc.in?subject=Password%20assistance">Forgot Password?</a>
+      </section>
+      <footer class="login-footer">
+        <p>Copyright © ${new Date().getFullYear()} NCGTC Ltd.</p>
+        <p>This demo portal is best viewed in a current browser.</p>
+        <p class="login-helpdesk">IT Helpdesk · ithelpdesk@ncgtc.in · 0253 6636 594</p>
+      </footer>
+    </div>
+  </main>`;
 }
 
 function adminDashboard() {
@@ -174,29 +211,73 @@ function templateLibrary() {
 }
 
 function mliManagement() {
-  const rows = state.mlis.map((mli) => `<tr><td><strong>${esc(mli.bankName)}</strong><br><span class="hint">MLI ${esc(mli.mliCode)}</span></td><td>${esc(mli.bankSector)}</td><td>${statusPill(mli.status)}</td><td>${(mli.users || []).length}</td><td><button class="btn small" data-action="toggle-mli-status" data-id="${esc(mli.id)}">${mli.status === "active" ? "Deactivate" : "Activate"}</button></td></tr>`).join("");
   const chosenId = window.__selectedMli || state.mlis[0]?.id;
   const chosen = mliById(chosenId);
   const users = chosen?.users || [];
   const userRows = users.map((user) => `<tr><td>${esc(user.name)}<br><span class="hint">${esc(user.email)}</span></td><td>${esc(user.role)}</td><td>${statusPill(user.status)}</td><td><button class="btn small" data-action="toggle-mli-user" data-mli="${esc(chosen.id)}" data-id="${esc(user.id)}">${user.status === "active" ? "Deactivate" : "Activate"}</button> <button class="btn small danger" data-action="remove-mli-user" data-mli="${esc(chosen.id)}" data-id="${esc(user.id)}">Remove</button></td></tr>`).join("");
-  const accessRows = state.schemes.map((scheme) => `<tr><td><strong>${esc(scheme.code)}</strong> ${esc(scheme.name)}</td>${state.mlis.map((mli) => `<td><input type="checkbox" aria-label="${esc(mli.bankName)} access to ${esc(scheme.code)}" data-change="scheme-access" data-scheme="${esc(scheme.id)}" data-mli="${esc(mli.id)}" ${(scheme.mlis || []).some((item) => item.id === mli.id) ? "checked" : ""}></td>`).join("")}</tr>`).join("");
-  return `${heading("MLI management", "Manage member institutions, portal users and scheme-level access.")}
-    ${card("Member Lending Institutions", `<div class="table-wrap"><table><thead><tr><th>Institution</th><th>Sector</th><th>Status</th><th>Users</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`)}
-    <div class="split" style="margin-top:16px">
-      <section class="card"><h2>Register an institution</h2><form data-form="mli-create" class="form-grid">
-        ${field("bankName", "Institution name", "", { required: true })}${select("bankSector", "Institution sector", [["Public Sector Bank", "Public Sector Bank"], ["Private Sector Bank", "Private Sector Bank"], ["Small Finance Bank", "Small Finance Bank"], ["NBFC", "NBFC"], ["Regional Rural Bank", "Regional Rural Bank"], ["Other", "Other"]], "Public Sector Bank")}
-        <div class="field full"><button class="btn primary" type="submit">Register MLI</button></div></form></section>
-      <section class="card"><h2>Add portal user</h2><form data-form="mli-user" class="form-grid">
-        ${select("mliId", "Institution", mliChoices())}${field("name", "Full name", "", { required: true })}
-        ${field("email", "Email", "", { type: "email", required: true })}${select("role", "Role", [["Admin", "Admin"], ["Maker", "Maker"], ["Checker", "Checker"], ["Auditor", "Auditor"], ["Main Auditor", "Main Auditor"]], "Maker")}
-        <div class="field full"><button class="btn primary" type="submit">Add user</button></div></form></section>
+  const activeMlis = state.mlis.filter((mli) => mli.status === "active").length;
+  const activeUsers = state.mlis.reduce((sum, mli) => sum + (mli.users || []).filter((user) => user.status === "active").length, 0);
+  const assignedCount = chosen ? state.schemes.filter((scheme) => (scheme.mlis || []).some((item) => item.id === chosen.id)).length : 0;
+  const accessCards = chosen ? state.schemes.map((scheme) => {
+    const assigned = (scheme.mlis || []).some((item) => item.id === chosen.id);
+    return `<label class="scheme-access-option ${assigned ? "assigned" : ""}">
+      <input type="checkbox" aria-label="${esc(chosen.bankName)} access to ${esc(scheme.code)}" data-change="scheme-access" data-scheme="${esc(scheme.id)}" data-mli="${esc(chosen.id)}" ${assigned ? "checked" : ""}>
+      <span class="scheme-access-copy"><strong>${esc(scheme.name)}</strong><span>${esc(scheme.code)} · ${esc(scheme.productGroup)}</span></span>${statusPill(scheme.status)}
+    </label>`;
+  }).join("") : "";
+  const institutionList = state.mlis.map((mli) => {
+    const active = mli.id === chosen?.id;
+    const count = (mli.users || []).filter((user) => user.status === "active").length;
+    return `<button type="button" class="mli-choice ${active ? "selected" : ""}" data-action="select-mli" data-id="${esc(mli.id)}" aria-pressed="${active}">
+      <span class="mli-choice-main"><strong>${esc(mli.bankName)}</strong><span>MLI ID ${esc(mli.mliCode)} · ${esc(mli.bankSector)}</span></span>
+      <span class="mli-choice-status">${statusPill(mli.status)}</span><span class="mli-choice-count">${count} active users</span>
+    </button>`;
+  }).join("");
+  const roleChoices = [["Admin", "Admin"], ["Maker", "Maker"], ["Checker", "Checker (Approver)"], ["Auditor", "Auditor"], ["Main Auditor", "Main Auditor"]];
+  return `<div class="stat-grid mli-metrics">
+      <div class="stat"><span>Total MLIs</span><strong>${state.mlis.length}</strong><small>Participating institutions</small></div>
+      <div class="stat"><span>Active MLIs</span><strong>${activeMlis}</strong><small>Currently enabled</small></div>
+      <div class="stat"><span>Active users</span><strong>${activeUsers}</strong><small>Across all MLI portals</small></div>
     </div>
-    <section class="card" style="margin-top:16px"><h2>Portal users</h2>${select("mli-user-select", "Institution", mliChoices(), chosenId)}
-      <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${userRows || `<tr><td colspan="4">No users registered.</td></tr>`}</tbody></table></div>
-    </section>
-    <section class="card" style="margin-top:16px"><h2>Scheme access</h2><p class="hint">MLIs only see assigned, published schemes in their portal. Select access by institution.</p>
-      <div class="table-wrap"><table><thead><tr><th>Scheme</th>${state.mlis.map((mli) => `<th>${esc(mli.bankName)}</th>`).join("")}</tr></thead><tbody>${accessRows}</tbody></table></div>
-    </section>`;
+    <div class="mli-management-layout">
+      <section class="card mli-list-panel">
+        <div class="card-section-heading"><div><h2>All MLIs</h2><p class="hint">Select an institution to manage its users and scheme access.</p></div><span class="pill blue">${state.mlis.length} institutions</span></div>
+        <div class="mli-institution-list">${institutionList || `<div class="empty">No institutions registered yet.</div>`}</div>
+        <details class="mli-add-details"><summary><span class="mli-add-mark" aria-hidden="true">+</span> Add new MLI</summary>
+          <form data-form="mli-create" class="form-grid mli-form">
+            ${field("bankName", "Bank / institution name", "", { required: true })}
+            ${select("bankSector", "Sector", [["Public Sector Bank", "Public Sector Bank"], ["Private Sector Bank", "Private Sector Bank"], ["Regional Rural Bank", "Regional Rural Bank"], ["NBFC / Financial Institution", "NBFC / Financial Institution"], ["Small Finance Bank", "Small Finance Bank"], ["Other", "Other"]], "Public Sector Bank")}
+            <div class="field full"><button class="btn primary" type="submit">Create MLI</button></div>
+          </form>
+          <p class="hint">A unique MLI ID will be generated automatically.</p>
+        </details>
+      </section>
+      ${chosen ? `<section class="card mli-detail-panel">
+        <div class="mli-institution-heading">
+          <div><h2>${esc(chosen.bankName)}</h2><p>MLI ID <strong>${esc(chosen.mliCode)}</strong> · ${esc(chosen.bankSector)}</p></div>
+          ${statusPill(chosen.status)}
+          <button class="btn small" data-action="toggle-mli-status" data-id="${esc(chosen.id)}">${chosen.status === "active" ? "Deactivate MLI" : "Activate MLI"}</button>
+        </div>
+        <section class="mli-inner-section">
+          <div class="card-section-heading"><div><h3>Registered users</h3><p class="hint">Only one active Admin can exist for this MLI.</p></div><span class="pill">${users.length} users</span></div>
+          <div class="mli-user-table">${users.length ? `<div class="table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>${userRows}</tbody></table></div>` : `<div class="mli-empty">No users registered <span>Add the MLI Admin first, then create Maker, Checker, and Auditor users.</span></div>`}</div>
+          <details class="mli-add-details user-add-details"><summary><span class="mli-add-mark" aria-hidden="true">+</span> Add user</summary>
+            <form data-form="mli-user" class="form-grid mli-form">
+              ${select("mliId", "Institution", mliChoices(chosen.id), chosen.id)}
+              ${field("name", "Full name", "", { required: true })}
+              ${field("email", "Email", "", { type: "email", required: true })}
+              ${select("role", "Role", roleChoices, "Maker")}
+              <div class="field full"><button class="btn primary" type="submit">Create user</button></div>
+            </form>
+          </details>
+          <div class="notice mli-policy"><strong>Admin roles are enforced per MLI.</strong> If a new Admin is created, the previous active Admin is deactivated after confirmation.</div>
+        </section>
+        <section class="mli-inner-section">
+          <div class="card-section-heading"><div><h3>Scheme access</h3><p class="hint">Choose which schemes this MLI can access after login.</p></div><span class="pill blue">${assignedCount} assigned</span></div>
+          <div class="scheme-access-list">${accessCards || `<div class="empty">Create a scheme first, then assign it here.</div>`}</div>
+        </section>
+      </section>` : `<section class="card mli-no-selection"><div class="empty"><strong>Create the first MLI</strong><span>Registered institutions will appear here with their user and scheme settings.</span></div></section>`}
+    </div>`;
 }
 
 function mliModule(schemeCode, moduleId) {
@@ -293,15 +374,15 @@ export function renderView(path) {
       "/admin/new": ["New CG scheme", "Create a scheme using configurable fields and section data."],
       "/admin/el-generator": ["NCGTC Scheme Generator", "Generate a new education loan scheme form."],
       "/admin/template-library": ["Scheme templates & changes", "Reuse a scheme template and record changes."],
-      "/admin/mli-management": ["MLI management", "Manage member institutions, users and scheme permissions."],
-      "/admin/disbursement": ["Disbursement", "Review scheme loan disbursement records."],
-      "/admin/npa-marking": ["NPA marking", "Mark borrower accounts as non-performing assets."],
-      "/admin/npa-standardization": ["NPA standardization", "Review and standardize NPA account status."],
-      "/admin/claims": ["Claims", "Track and update guarantee claims."],
-      "/admin/recovery": ["Recovery / refund", "Record and track recovery and refund transactions."],
-      "/admin/reports": ["Reports", "Build downloadable reports and local schedules."],
-      "/admin/submissions": ["Configured submissions", "Review form and bulk-upload submissions."],
-      "/admin/api-collection": ["API collection", "Configure and test scheme API endpoints."],
+      "/admin/mli-management": ["MLI management", "Manage participating lenders, IDs, registered users, and access roles."],
+      "/admin/disbursement": ["Disbursement", "Capture and verify lender disbursement files before they enter the guarantee ledger."],
+      "/admin/npa-marking": ["NPA marking", "Mark borrower accounts that have crossed the scheme’s NPA threshold and keep an auditable reason."],
+      "/admin/npa-standardization": ["NPA standardization", "Review NPA flags, resolve exceptions, and standardize the status sent by member lending institutions."],
+      "/admin/claims": ["Claims", "Register, review, approve and track guarantee claims from submission to payment."],
+      "/admin/recovery": ["Recovery / refund", "Record recovery inflows and refunds, then reconcile settled amounts against claims."],
+      "/admin/reports": ["Reports", "Review scheme performance, exposure, claims movement and recovery outcomes in one place."],
+      "/admin/submissions": ["Configured submissions", "Review records submitted through each scheme’s configured form and Excel channels."],
+      "/admin/api-collection": ["API collection", "Explore and validate scheme API operations in a local sandbox."],
       "/admin/schemes": ["Edit scheme", "Update a scheme record."]
     };
     const routeKey = path.match(/^\/admin\/schemes\/[^/]+\/edit$/) ? "/admin/schemes" : path;
@@ -315,7 +396,13 @@ export function renderView(path) {
     else if (path === "/admin/api-collection") content = renderApiCollection();
     else if (["/admin/disbursement", "/admin/npa-marking", "/admin/npa-standardization", "/admin/claims", "/admin/recovery", "/admin/reports", "/admin/submissions"].includes(path)) content = renderOperationPage(path);
     else return notFound();
-    return `${renderTopbar({ title: "Workspace" })}<div class="admin-shell">${adminNav(path)}<main class="workspace">${heading(title, description)}${content}</main></div>`;
+    return `<div class="admin-shell primary-admin-shell">${adminNav(path)}<div class="admin-main">
+      <header class="admin-mobile-header">
+        <a data-nav href="${appHref("/admin")}" class="admin-mobile-brand"><span class="admin-mobile-shield" aria-hidden="true">N</span><span>Admin</span></a>
+        <details class="admin-mobile-menu"><summary aria-label="Open workspace navigation">Menu</summary><nav aria-label="Workspace navigation">${adminNavLinks(path)}</nav></details>
+      </header>
+      <main class="workspace">${heading(title, description)}${content}</main>
+    </div></div>`;
   }
   return notFound();
 }
