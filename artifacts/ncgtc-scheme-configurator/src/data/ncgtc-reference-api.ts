@@ -1,5 +1,4 @@
 import { demoSchemeOperations, ncgtcReference, ncgtcReferencePrograms, ncgtcReferenceSource } from '@/data/ncgtc-report-reference';
-import { createLocalId, readBrowserValue, writeBrowserValue } from '@/data/browser-store';
 
 export interface ReferenceFigures {
   trustCount: number;
@@ -44,55 +43,43 @@ export const fallbackReferenceSnapshot: ReferenceSnapshot = {
   importedBy: 'frontend-fallback',
 };
 
-const STORAGE_KEY = 'ncgtc-reference-snapshots';
+const API_BASE_PATH = '/api';
 
-function getLocalSnapshots() {
-  const saved = readBrowserValue<{ current: ReferenceSnapshot; history: ReferenceSnapshot[] } | null>(STORAGE_KEY, null);
-  if (saved?.current && Array.isArray(saved.history)) return saved;
-  const seeded = {
-    ...fallbackReferenceSnapshot,
-    id: 'local-reference-seed',
-    importedAt: new Date().toISOString(),
-    importedBy: 'Local sample data',
-  };
-  const initial = { current: seeded, history: [seeded] };
-  writeBrowserValue(STORAGE_KEY, initial);
-  return initial;
+function headers() {
+  return { 'Content-Type': 'application/json', 'X-Admin-Id': 'demo-administrator' };
 }
 
-function storeSnapshot(current: ReferenceSnapshot, history: ReferenceSnapshot[]) {
-  const result = { current, history };
-  writeBrowserValue(STORAGE_KEY, result);
-  return result;
+async function readError(response: Response) {
+  try {
+    const body = await response.json() as { error?: string };
+    return body.error || `Request failed (${response.status})`;
+  } catch {
+    return `Request failed (${response.status})`;
+  }
 }
 
 export async function fetchReferenceSnapshots(): Promise<{ current: ReferenceSnapshot; history: ReferenceSnapshot[] }> {
-  return getLocalSnapshots();
+  const response = await fetch(`${API_BASE_PATH}/ncgtc-reference`, { headers: headers() });
+  if (!response.ok) throw new Error(await readError(response));
+  return await response.json() as { current: ReferenceSnapshot; history: ReferenceSnapshot[] };
 }
 
 export async function importReferenceSnapshot(payload: ReferenceSnapshotImport): Promise<{ current: ReferenceSnapshot; history: ReferenceSnapshot[] }> {
-  if (!payload.source.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(payload.reportingDate) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.effectiveFrom)) {
-    throw new Error('Source, reporting date and effective date are required.');
-  }
-  if (!payload.figures || typeof payload.figures !== 'object' || !Array.isArray(payload.demoOperations)) {
-    throw new Error('The snapshot must include reference figures and demo operations.');
-  }
-  const now = new Date().toISOString();
-  const snapshot: ReferenceSnapshot = {
-    ...payload,
-    id: createLocalId('reference'),
-    source: payload.source.trim(),
-    sourceUrl: payload.sourceUrl?.trim() || null,
-    notes: payload.notes?.trim() || null,
-    importedAt: now,
-    importedBy: 'Local browser user',
-  };
-  const saved = getLocalSnapshots();
-  return storeSnapshot(snapshot, [snapshot, ...saved.history.filter((item) => item.id !== snapshot.id)]);
+  const response = await fetch(`${API_BASE_PATH}/ncgtc-reference/import`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return await response.json() as { current: ReferenceSnapshot; history: ReferenceSnapshot[] };
 }
 
 export async function setDemoOperationsEnabled(enabled: boolean): Promise<{ current: ReferenceSnapshot; history: ReferenceSnapshot[] }> {
-  const saved = getLocalSnapshots();
-  const current = { ...saved.current, demoOperationsEnabled: enabled };
-  return storeSnapshot(current, saved.history.map((item) => item.id === current.id ? current : item));
+  const response = await fetch(`${API_BASE_PATH}/ncgtc-reference/demo-operations`, {
+    method: 'PATCH',
+    headers: headers(),
+    body: JSON.stringify({ enabled }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return await response.json() as { current: ReferenceSnapshot; history: ReferenceSnapshot[] };
 }

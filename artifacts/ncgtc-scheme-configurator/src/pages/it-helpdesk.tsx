@@ -39,8 +39,7 @@ import {
   type HelpdeskPriority,
   type HelpdeskStatus,
   type HelpdeskTicket,
-  createHelpdeskAttachmentObjectUrl,
-  downloadHelpdeskReport,
+  getHelpdeskAttachmentUrl,
   getHelpdeskReportUrl,
   updateHelpdeskTicket,
   uploadHelpdeskAttachment,
@@ -102,44 +101,23 @@ function formatFileSize(size: number) {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function AttachmentLink({ ticketId, attachment }: { ticketId: string; attachment: HelpdeskAttachment }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    let active = true;
-    let objectUrl = '';
-    createHelpdeskAttachmentObjectUrl(ticketId, attachment.id)
-      .then((value) => {
-        if (!active || !value) return;
-        objectUrl = value;
-        setUrl(value);
-      })
-      .catch(() => setUrl(''));
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [ticketId, attachment.id]);
-  return (
-    <a
-      key={attachment.id}
-      href={url || undefined}
-      target="_blank"
-      rel="noreferrer"
-      aria-disabled={!url}
-      className={`inline-flex max-w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 transition-colors ${url ? 'hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700' : 'cursor-wait opacity-60'}`}
-    >
-      <Paperclip className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-      <span className="truncate font-medium">{attachment.name}</span>
-      <span className="shrink-0 text-[10px] text-slate-400">{formatFileSize(attachment.size)}</span>
-    </a>
-  );
-}
-
 function AttachmentList({ ticketId, attachments }: { ticketId: string; attachments: HelpdeskAttachment[] }) {
   if (attachments.length === 0) return null;
   return (
     <div className="mt-3 flex flex-wrap gap-2">
-      {attachments.map((attachment) => <AttachmentLink key={attachment.id} ticketId={ticketId} attachment={attachment} />)}
+      {attachments.map((attachment) => (
+        <a
+          key={attachment.id}
+          href={getHelpdeskAttachmentUrl(ticketId, attachment.id)}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex max-w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700"
+        >
+          <Paperclip className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+          <span className="truncate font-medium">{attachment.name}</span>
+          <span className="shrink-0 text-[10px] text-slate-400">{formatFileSize(attachment.size)}</span>
+        </a>
+      ))}
     </div>
   );
 }
@@ -564,7 +542,7 @@ export default function HelpdeskPortal() {
   return (
     <HelpdeskLayout>
       <div className="mx-auto max-w-[1320px]">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">IT support operations</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Ticket workspace</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Triage scheme issues, route requests to the right specialist, and keep every resolution visible.</p></div><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={() => downloadHelpdeskReport(tickets)} className="gap-2 bg-white"><Download className="h-4 w-4" />Export CSV</Button><Button variant="outline" onClick={() => void loadTickets()} disabled={isLoading} className="gap-2 bg-white"><RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button><Button onClick={() => setIsCreateOpen(true)} className="gap-2 bg-sky-600 text-white hover:bg-sky-700"><Plus className="h-4 w-4" />New ticket</Button></div></div>
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">IT support operations</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Ticket workspace</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Triage scheme issues, route requests to the right specialist, and keep every resolution visible.</p></div><div className="flex flex-wrap gap-2"><a href={getHelpdeskReportUrl(reportFilters())} download className="inline-flex h-10 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50"><Download className="h-4 w-4" />Export CSV</a><Button variant="outline" onClick={() => void loadTickets()} disabled={isLoading} className="gap-2 bg-white"><RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />Refresh</Button><Button onClick={() => setIsCreateOpen(true)} className="gap-2 bg-sky-600 text-white hover:bg-sky-700"><Plus className="h-4 w-4" />New ticket</Button></div></div>
         <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="All tickets" value={metrics.total} caption="Across every scheme and category" icon={Inbox} tone="bg-slate-100 text-slate-600" /><Metric label="Open" value={metrics.open} caption="Waiting for first response" icon={Ticket} tone="bg-rose-50 text-rose-600" /><Metric label="In progress" value={metrics.active} caption="Being handled by the team" icon={Clock3} tone="bg-sky-50 text-sky-600" /><Metric label="Urgent queue" value={metrics.urgent} caption="Needs immediate attention" icon={AlertCircle} tone="bg-amber-50 text-amber-600" /></div>
          {meta && <HelpdeskDashboard tickets={tickets} agents={meta.agents} now={now} onFilter={filterFromDashboard} />}
 
