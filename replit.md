@@ -26,7 +26,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Install Node.js 24 and pnpm, then run `pnpm install` once.
 - Run `pnpm dev:local` and open `http://localhost:21476`.
 - The local launcher starts the API on port 8080 and points the frontend at it. No database URL, Replit object-storage sidecar, or email credentials are required for local development.
-- Keep platform-specific Rollup and Tailwind optional binaries available in pnpm; Windows local development needs them.
+- Keep platform-specific Rollup, Tailwind, and Lightning CSS optional binaries available in pnpm; Windows local development needs them.
 - Scheduled report deliveries run in dry-run mode by default from the local launcher. Set `REPORT_EMAIL_DRY_RUN=false` only when real email delivery is configured.
 
 ## Where things live
