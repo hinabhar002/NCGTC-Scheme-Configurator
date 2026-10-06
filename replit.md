@@ -4,22 +4,29 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API server on `PORT` (use `pnpm dev:local` to set up local ports)
 - `pnpm --filter @workspace/ncgtc-scheme-configurator run dev` — run the configurator microsite
+- `pnpm dev:local` — start both apps locally without PostgreSQL or Replit storage
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
+- API data: code-seeded and in-memory; edits reset when the API process restarts
+- Helpdesk attachments: in-memory local storage; uploads reset when the API process restarts
+- Validation: Zod (`zod/v4`)
 - API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Build: esbuild (ESM bundle)
+
+## Local development
+
+- Install Node.js 24 and pnpm, then run `pnpm install` once.
+- Run `pnpm dev:local` and open `http://localhost:21476`.
+- The local launcher starts the API on port 8080 and points the frontend at it. No database URL, Replit object-storage sidecar, or email credentials are required for local development.
+- Scheduled report deliveries run in dry-run mode by default from the local launcher. Set `REPORT_EMAIL_DRY_RUN=false` only when real email delivery is configured.
 
 ## Where things live
 

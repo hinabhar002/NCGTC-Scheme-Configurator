@@ -1,10 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
-import {
-  db,
-  mliApiCredentialsTable,
-  type MliApiCredentials,
-} from "@workspace/db";
+import { mliApiCredentials, type MliApiCredentialRecord } from "./memory-store";
 
 export interface MliApiCredentialSummary {
   mliId: string;
@@ -48,7 +43,7 @@ function matchesCredential(value: string, storedHash: string): boolean {
   }
 }
 
-function serialize(record: MliApiCredentials): MliApiCredentialSummary {
+function serialize(record: MliApiCredentialRecord): MliApiCredentialSummary {
   return {
     mliId: record.mliId,
     apiKey: record.apiKey,
@@ -61,8 +56,7 @@ function serialize(record: MliApiCredentials): MliApiCredentialSummary {
 }
 
 export async function listMliApiCredentials(): Promise<MliApiCredentialSummary[]> {
-  const records = await db.select().from(mliApiCredentialsTable);
-  return records.map(serialize);
+  return mliApiCredentials.map(serialize);
 }
 
 export async function rotateMliApiCredentials(mliId: string): Promise<IssuedMliApiCredentials> {
@@ -73,42 +67,36 @@ export async function rotateMliApiCredentials(mliId: string): Promise<IssuedMliA
   const token = randomCredential("ncgtc_token");
   const apiKey = randomCredential("ncgtc_key", 18);
   const now = new Date();
-  const existing = await db.select().from(mliApiCredentialsTable).where(eq(mliApiCredentialsTable.mliId, normalizedMliId));
-
-  let record: MliApiCredentials;
-  if (existing[0]) {
-    const [updated] = await db.update(mliApiCredentialsTable)
-      .set({
-        apiKey,
-        secretHash: hashCredential(secret),
-        tokenHash: hashCredential(token),
-        rotatedAt: now,
-        revokedAt: null,
-        lastUsedAt: null,
-      })
-      .where(eq(mliApiCredentialsTable.mliId, normalizedMliId))
-      .returning();
-    record = updated;
+  let record = mliApiCredentials.find((item) => item.mliId === normalizedMliId);
+  if (record) {
+    record.apiKey = apiKey;
+    record.secretHash = hashCredential(secret);
+    record.tokenHash = hashCredential(token);
+    record.rotatedAt = now;
+    record.revokedAt = null;
+    record.lastUsedAt = null;
   } else {
-    const [created] = await db.insert(mliApiCredentialsTable).values({
+    record = {
       mliId: normalizedMliId,
       apiKey,
       secretHash: hashCredential(secret),
       tokenHash: hashCredential(token),
+      createdAt: now,
       rotatedAt: now,
-    }).returning();
-    record = created;
+      revokedAt: null,
+      lastUsedAt: null,
+    };
+    mliApiCredentials.push(record);
   }
 
   return { ...serialize(record), secret, token };
 }
 
 export async function revokeMliApiCredentials(mliId: string): Promise<MliApiCredentialSummary | null> {
-  const [updated] = await db.update(mliApiCredentialsTable)
-    .set({ revokedAt: new Date() })
-    .where(eq(mliApiCredentialsTable.mliId, mliId.trim()))
-    .returning();
-  return updated ? serialize(updated) : null;
+  const record = mliApiCredentials.find((item) => item.mliId === mliId.trim());
+  if (!record) return null;
+  record.revokedAt = new Date();
+  return serialize(record);
 }
 
 export async function authenticateMliCredentials(
@@ -117,13 +105,10 @@ export async function authenticateMliCredentials(
   token: string | undefined,
 ): Promise<AuthenticatedMli | null> {
   if (!apiKey || !secret || !token) return null;
-  const [record] = await db.select().from(mliApiCredentialsTable)
-    .where(eq(mliApiCredentialsTable.apiKey, apiKey));
+  const record = mliApiCredentials.find((item) => item.apiKey === apiKey);
   if (!record || record.revokedAt) return null;
   if (!matchesCredential(secret, record.secretHash) || !matchesCredential(token, record.tokenHash)) return null;
 
-  await db.update(mliApiCredentialsTable)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(mliApiCredentialsTable.mliId, record.mliId));
+  record.lastUsedAt = new Date();
   return { mliId: record.mliId, apiKey: record.apiKey };
 }

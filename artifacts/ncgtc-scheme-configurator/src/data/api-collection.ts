@@ -1,3 +1,4 @@
+import { API_BASE_PATH } from "./api-base";
 import {
   buildLocalOpenApiDocument,
   getLocalApiCollectionConfig,
@@ -130,8 +131,6 @@ export interface OpenApiDocument {
   paths: Record<string, Record<string, unknown>>;
   [key: string]: unknown;
 }
-
-const API_BASE_PATH = "/api";
 
 export async function fetchApiCollectionConfig(
   schemeCode: string,

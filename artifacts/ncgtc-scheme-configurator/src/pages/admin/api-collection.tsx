@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
+import { API_BASE_PATH } from '@/data/api-base';
 import {
   ApiCollectionConfig,
   ApiEndpoint,
@@ -456,7 +457,7 @@ interface RequestHistoryItem {
   duration: number;
 }
 
-const sandboxBaseUrl = '/api/sandbox';
+const sandboxBaseUrl = `${API_BASE_PATH}/sandbox`;
 
 function mliModuleUrl(schemeCode: string, moduleId: string) {
   const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');

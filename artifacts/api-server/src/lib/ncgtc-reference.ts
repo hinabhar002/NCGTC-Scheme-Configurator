@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { desc, eq } from "drizzle-orm";
-import { db, ncgtcReferenceSnapshotsTable, type NCGTCReferencePayload, type NCGTCReferenceSnapshot } from "@workspace/db";
+import {
+  ncgtcReferenceSnapshots,
+  type NCGTCReferencePayload,
+  type NCGTCReferenceSnapshotRecord,
+} from "./memory-store";
 
 const DEFAULT_SOURCE = "Government of India / Department of Financial Services (DFS) reference figures supplied for the NCGTC dashboard";
 const DEFAULT_REPORTING_DATE = "20 Aug 2026";
@@ -71,7 +74,7 @@ export interface ReferenceSnapshotResponse {
   importedBy: string;
 }
 
-function serialize(snapshot: NCGTCReferenceSnapshot): ReferenceSnapshotResponse {
+function serialize(snapshot: NCGTCReferenceSnapshotRecord): ReferenceSnapshotResponse {
   return {
     id: snapshot.id,
     source: snapshot.source,
@@ -128,10 +131,15 @@ export function validateReferenceSnapshotInput(input: Partial<ReferenceSnapshotI
   return null;
 }
 
-async function seedIfEmpty(ownerKey: string): Promise<NCGTCReferenceSnapshot> {
-  const [existing] = await db.select().from(ncgtcReferenceSnapshotsTable).where(eq(ncgtcReferenceSnapshotsTable.ownerKey, ownerKey)).orderBy(desc(ncgtcReferenceSnapshotsTable.effectiveFrom), desc(ncgtcReferenceSnapshotsTable.importedAt)).limit(1);
+async function seedIfEmpty(ownerKey: string): Promise<NCGTCReferenceSnapshotRecord> {
+  const existing = ncgtcReferenceSnapshots
+    .filter((snapshot) => snapshot.ownerKey === ownerKey)
+    .sort((left, right) =>
+      right.effectiveFrom.localeCompare(left.effectiveFrom)
+      || right.importedAt.getTime() - left.importedAt.getTime(),
+    )[0];
   if (existing) return existing;
-  const [seeded] = await db.insert(ncgtcReferenceSnapshotsTable).values({
+  const seeded: NCGTCReferenceSnapshotRecord = {
     id: `reference-${randomUUID()}`,
     ownerKey,
     source: DEFAULT_SOURCE,
@@ -143,18 +151,24 @@ async function seedIfEmpty(ownerKey: string): Promise<NCGTCReferenceSnapshot> {
     demoOperationsEnabled: true,
     importedAt: new Date(),
     importedBy: "system-seed",
-  }).returning();
+  };
+  ncgtcReferenceSnapshots.push(seeded);
   return seeded;
 }
 
 export async function listReferenceSnapshots(ownerKey: string) {
   await seedIfEmpty(ownerKey);
-  const snapshots = await db.select().from(ncgtcReferenceSnapshotsTable).where(eq(ncgtcReferenceSnapshotsTable.ownerKey, ownerKey)).orderBy(desc(ncgtcReferenceSnapshotsTable.effectiveFrom), desc(ncgtcReferenceSnapshotsTable.importedAt));
+  const snapshots = ncgtcReferenceSnapshots
+    .filter((snapshot) => snapshot.ownerKey === ownerKey)
+    .sort((left, right) =>
+      right.effectiveFrom.localeCompare(left.effectiveFrom)
+      || right.importedAt.getTime() - left.importedAt.getTime(),
+    );
   return snapshots.map(serialize);
 }
 
 export async function createReferenceSnapshot(ownerKey: string, importedBy: string, input: ReferenceSnapshotInput) {
-  const [snapshot] = await db.insert(ncgtcReferenceSnapshotsTable).values({
+  const snapshot: NCGTCReferenceSnapshotRecord = {
     id: `reference-${randomUUID()}`,
     ownerKey,
     source: input.source.trim(),
@@ -166,13 +180,14 @@ export async function createReferenceSnapshot(ownerKey: string, importedBy: stri
     demoOperationsEnabled: input.demoOperationsEnabled,
     importedAt: new Date(),
     importedBy: importedBy || "demo-administrator",
-  }).returning();
+  };
+  ncgtcReferenceSnapshots.push(snapshot);
   return serialize(snapshot);
 }
 
 export async function setDemoOperationsEnabled(ownerKey: string, importedBy: string, enabled: boolean) {
   const current = await seedIfEmpty(ownerKey);
-  const [snapshot] = await db.insert(ncgtcReferenceSnapshotsTable).values({
+  const snapshot: NCGTCReferenceSnapshotRecord = {
     id: `reference-${randomUUID()}`,
     ownerKey,
     source: current.source,
@@ -184,6 +199,7 @@ export async function setDemoOperationsEnabled(ownerKey: string, importedBy: str
     demoOperationsEnabled: enabled,
     importedAt: new Date(),
     importedBy: importedBy || "demo-administrator",
-  }).returning();
+  };
+  ncgtcReferenceSnapshots.push(snapshot);
   return serialize(snapshot);
 }

@@ -1,3 +1,5 @@
+import { API_BASE_PATH } from "./api-base";
+
 export type HelpdeskPriority = 'low' | 'medium' | 'high' | 'urgent';
 export type HelpdeskStatus = 'open' | 'in_progress' | 'waiting_on_requester' | 'resolved' | 'closed';
 
@@ -53,8 +55,6 @@ export interface HelpdeskMeta {
   agents: HelpdeskAgent[];
 }
 
-const API_BASE_PATH = '/api';
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_PATH}${path}`, {
     ...init,
@@ -101,28 +101,18 @@ export function addHelpdeskComment(id: string, input: { authorName: string; auth
 }
 
 export async function uploadHelpdeskAttachment(id: string, file: File) {
-  const upload = await request<{
-    uploadURL: string;
-    objectPath: string;
-    metadata: { name: string; size: number; contentType: string };
-  }>(`/helpdesk/tickets/${encodeURIComponent(id)}/attachments/request-url`, {
+  const response = await fetch(`${API_BASE_PATH}/helpdesk/tickets/${encodeURIComponent(id)}/attachments`, {
     method: 'POST',
-    body: JSON.stringify({
-      name: file.name,
-      size: file.size,
-      contentType: file.type || 'application/octet-stream',
-    }),
-  });
-  const response = await fetch(upload.uploadURL, {
-    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-File-Content-Type': file.type || 'application/octet-stream',
+    },
     body: file,
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
   });
-  if (!response.ok) throw new Error('Unable to upload attachment');
-  const ticket = await request<HelpdeskTicket>(`/helpdesk/tickets/${encodeURIComponent(id)}/attachments`, {
-    method: 'POST',
-    body: JSON.stringify({ objectPath: upload.objectPath, ...upload.metadata }),
-  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : 'Unable to upload attachment');
+  const ticket = body as HelpdeskTicket;
   return {
     ticket,
     attachment: ticket.attachments[ticket.attachments.length - 1],

@@ -1,10 +1,52 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq } from "drizzle-orm";
-import { db, insertSchemeSubmissionSchema, schemeSubmissionsTable, type InsertSchemeSubmission } from "@workspace/db";
+import { schemeSubmissions, type SchemeSubmissionRecord } from "../lib/memory-store";
 
 const router: IRouter = Router();
 
-function serialize(record: typeof schemeSubmissionsTable.$inferSelect) {
+type SubmissionInput = Omit<SchemeSubmissionRecord, "createdAt">;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseSubmission(input: unknown): { value?: SubmissionInput; error?: string } {
+  if (!isRecord(input)) return { error: "record: expected an object" };
+  const requiredStrings = ["id", "schemeCode", "moduleId", "channelType", "status"] as const;
+  for (const key of requiredStrings) {
+    if (typeof input[key] !== "string" || !(input[key] as string).trim()) {
+      return { error: `${key}: expected a non-empty string` };
+    }
+  }
+  if (input.mliId != null && typeof input.mliId !== "string") return { error: "mliId: expected a string or null" };
+  if (input.sourceName != null && typeof input.sourceName !== "string") return { error: "sourceName: expected a string or null" };
+  if (input.rowNumber != null && (!Number.isInteger(input.rowNumber) || typeof input.rowNumber !== "number")) {
+    return { error: "rowNumber: expected an integer or null" };
+  }
+  if (!isRecord(input.values)) return { error: "values: expected an object" };
+  if (!Array.isArray(input.validationMessages) || !input.validationMessages.every((item) => typeof item === "string")) {
+    return { error: "validationMessages: expected an array of strings" };
+  }
+  const submittedAt = new Date(String(input.submittedAt ?? ""));
+  if (Number.isNaN(submittedAt.getTime())) return { error: "submittedAt: expected a valid date" };
+
+  return {
+    value: {
+      id: input.id as string,
+      schemeCode: input.schemeCode as string,
+      moduleId: input.moduleId as string,
+      mliId: input.mliId as string | null ?? null,
+      channelType: input.channelType as string,
+      sourceName: input.sourceName as string | null ?? null,
+      rowNumber: input.rowNumber as number | null ?? null,
+      values: input.values,
+      validationMessages: input.validationMessages as string[],
+      status: input.status as string,
+      submittedAt,
+    },
+  };
+}
+
+function serialize(record: SchemeSubmissionRecord) {
   return {
     id: record.id,
     schemeCode: record.schemeCode,
@@ -21,72 +63,43 @@ function serialize(record: typeof schemeSubmissionsTable.$inferSelect) {
   };
 }
 
-function parseSubmission(input: unknown) {
-  const candidate = input && typeof input === "object"
-    ? { ...(input as Record<string, unknown>), submittedAt: new Date(String((input as Record<string, unknown>).submittedAt || "")) }
-    : input;
-  const result = insertSchemeSubmissionSchema.safeParse(candidate);
-  if (!result.success) {
-    return { error: result.error.issues.map((issue) => `${issue.path.join(".") || "record"}: ${issue.message}`).join("; ") };
-  }
-  return { value: result.data };
-}
-
-router.get("/submissions", async (req, res): Promise<void> => {
-  try {
-    const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;
-    const mliId = typeof req.query.mliId === "string" ? req.query.mliId : undefined;
-    const conditions = [
-      schemeCode ? eq(schemeSubmissionsTable.schemeCode, schemeCode) : undefined,
-      mliId ? eq(schemeSubmissionsTable.mliId, mliId) : undefined,
-    ].filter(Boolean) as Array<ReturnType<typeof eq>>;
-    const records = await db.select()
-      .from(schemeSubmissionsTable)
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(schemeSubmissionsTable.submittedAt))
-      .limit(1000);
-    res.json(records.map(serialize));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to read scheme submissions");
-    res.status(500).json({ error: "Unable to read scheme submissions" });
-  }
+router.get("/submissions", (req, res): void => {
+  const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;
+  const mliId = typeof req.query.mliId === "string" ? req.query.mliId : undefined;
+  const records = schemeSubmissions
+    .filter((record) => (!schemeCode || record.schemeCode.toUpperCase() === schemeCode) && (!mliId || record.mliId === mliId))
+    .sort((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime())
+    .slice(0, 1000);
+  res.json(records.map(serialize));
 });
 
-router.post("/submissions", async (req, res): Promise<void> => {
+router.post("/submissions", (req, res): void => {
   const parsed = parseSubmission(req.body);
   if (parsed.error || !parsed.value) {
     res.status(400).json({ error: parsed.error || "Invalid submission" });
     return;
   }
-  try {
-    const [record] = await db.insert(schemeSubmissionsTable).values(parsed.value).returning();
-    res.status(201).json(serialize(record));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to save scheme submission");
-    res.status(500).json({ error: "Unable to save scheme submission" });
-  }
+  const record: SchemeSubmissionRecord = { ...parsed.value, createdAt: new Date() };
+  schemeSubmissions.push(record);
+  res.status(201).json(serialize(record));
 });
 
-router.post("/submissions/bulk", async (req, res): Promise<void> => {
+router.post("/submissions/bulk", (req, res): void => {
   if (!req.body || !Array.isArray(req.body.records) || req.body.records.length === 0) {
     res.status(400).json({ error: "records must be a non-empty array" });
     return;
   }
-  const parsedRecords = req.body.records.map(parseSubmission);
-  const invalid = parsedRecords.find((item: { error?: string }) => item.error);
-  if (invalid?.error || parsedRecords.some((item: { value?: InsertSchemeSubmission }) => !item.value)) {
+  const parsedRecords: Array<{ value?: SubmissionInput; error?: string }> = req.body.records.map(
+    (record: unknown) => parseSubmission(record),
+  );
+  const invalid = parsedRecords.find((item) => item.error);
+  if (invalid?.error || parsedRecords.some((item) => !item.value)) {
     res.status(400).json({ error: invalid?.error || "Invalid submission" });
     return;
   }
-  try {
-    const records = await db.insert(schemeSubmissionsTable)
-      .values(parsedRecords.map((item: { value?: InsertSchemeSubmission }) => item.value!))
-      .returning();
-    res.status(201).json(records.map(serialize));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to save bulk scheme submissions");
-    res.status(500).json({ error: "Unable to save bulk scheme submissions" });
-  }
+  const records = parsedRecords.map((item) => ({ ...item.value!, createdAt: new Date() }));
+  schemeSubmissions.push(...records);
+  res.status(201).json(records.map(serialize));
 });
 
 export default router;

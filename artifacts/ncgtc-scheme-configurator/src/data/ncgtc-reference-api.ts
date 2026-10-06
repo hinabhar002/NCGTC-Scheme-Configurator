@@ -1,4 +1,5 @@
 import { demoSchemeOperations, ncgtcReference, ncgtcReferencePrograms, ncgtcReferenceSource } from '@/data/ncgtc-report-reference';
+import { API_BASE_PATH } from "./api-base";
 
 export interface ReferenceFigures {
   trustCount: number;
@@ -42,8 +43,6 @@ export const fallbackReferenceSnapshot: ReferenceSnapshot = {
   importedAt: new Date(0).toISOString(),
   importedBy: 'frontend-fallback',
 };
-
-const API_BASE_PATH = '/api';
 
 function headers() {
   return { 'Content-Type': 'application/json', 'X-Admin-Id': 'demo-administrator' };

@@ -1,6 +1,5 @@
 import { ReportSchedule } from '@/store/schema';
-
-const API_BASE_PATH = '/api';
+import { API_BASE_PATH } from "./api-base";
 
 export interface ReportSchedulePayload extends Omit<ReportSchedule, 'id' | 'source' | 'lastRunAt' | 'lastRunStatus' | 'lastError' | 'recentDeliveries'> {
   reportSnapshot: {

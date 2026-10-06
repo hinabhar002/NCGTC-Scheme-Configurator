@@ -1,17 +1,27 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, lte } from "drizzle-orm";
-import { db } from "@workspace/db";
 import {
-  reportDeliveriesTable,
-  reportSchedulesTable,
-  type ReportDelivery,
-  type ReportSchedule,
-  type ReportSnapshot,
-} from "@workspace/db";
+  reportDeliveries,
+  reportSchedules,
+  type ReportDeliveryRecord,
+  type StoredReportSchedule,
+} from "./memory-store";
 import { logger } from "./logger";
 
 export type ScheduleFrequency = "daily" | "weekly" | "monthly";
 export type ScheduleStatus = "active" | "paused";
+
+export interface ReportSnapshot {
+  schemeName?: string;
+  generatedAt?: string;
+  disbursements: Array<Record<string, unknown>>;
+  npaRecords: Array<Record<string, unknown>>;
+  claims: Array<Record<string, unknown>>;
+  recoveries: Array<Record<string, unknown>>;
+  submissions: Array<Record<string, unknown>>;
+}
+
+type ReportSchedule = StoredReportSchedule;
+type ReportDelivery = ReportDeliveryRecord;
 
 export interface ScheduleInput {
   id?: string;
@@ -296,25 +306,25 @@ function serializeSchedule(schedule: ReportSchedule, deliveries: ReportDelivery[
 }
 
 export async function listSchedules(ownerKey: string) {
-  const schedules = await db.select().from(reportSchedulesTable).where(eq(reportSchedulesTable.ownerKey, ownerKey)).orderBy(desc(reportSchedulesTable.createdAt));
+  const schedules = reportSchedules
+    .filter((schedule) => schedule.ownerKey === ownerKey)
+    .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
   if (schedules.length === 0) return [];
-  const deliveries = await db
-    .select()
-    .from(reportDeliveriesTable)
-    .where(inArray(reportDeliveriesTable.scheduleId, schedules.map((schedule) => schedule.id)))
-    .orderBy(desc(reportDeliveriesTable.attemptedAt));
+  const scheduleIds = new Set(schedules.map((schedule) => schedule.id));
+  const deliveries = reportDeliveries
+    .filter((delivery) => scheduleIds.has(delivery.scheduleId))
+    .sort((left, right) => right.attemptedAt.getTime() - left.attemptedAt.getTime());
   return schedules.map((schedule) => serializeSchedule(schedule, deliveries.filter((delivery) => delivery.scheduleId === schedule.id).slice(0, 10)));
 }
 
 export async function getSchedule(ownerKey: string, id: string) {
-  const [schedule] = await db.select().from(reportSchedulesTable).where(and(eq(reportSchedulesTable.ownerKey, ownerKey), eq(reportSchedulesTable.id, id))).limit(1);
-  return schedule;
+  return reportSchedules.find((schedule) => schedule.ownerKey === ownerKey && schedule.id === id);
 }
 
 export async function createSchedule(ownerKey: string, input: ScheduleInput) {
   const now = new Date();
   const nextRunAt = input.nextRunAt ? new Date(input.nextRunAt) : nextScheduleRunAt(input.frequency, input.time, input.timezone, input.dayOfWeek, input.dayOfMonth, now);
-  const [schedule] = await db.insert(reportSchedulesTable).values({
+  const schedule: ReportSchedule = {
     id: input.id?.trim() || `report-schedule-${randomUUID()}`,
     ownerKey,
     name: input.name.trim(),
@@ -322,8 +332,8 @@ export async function createSchedule(ownerKey: string, input: ScheduleInput) {
     frequency: input.frequency,
     time: input.time,
     timezone: input.timezone,
-    dayOfWeek: input.frequency === "weekly" ? input.dayOfWeek : null,
-    dayOfMonth: input.frequency === "monthly" ? input.dayOfMonth : null,
+    dayOfWeek: input.frequency === "weekly" ? input.dayOfWeek ?? null : null,
+    dayOfMonth: input.frequency === "monthly" ? input.dayOfMonth ?? null : null,
     schemeCode: input.schemeCode,
     reportKey: input.reportKey,
     reportName: input.reportName,
@@ -332,7 +342,11 @@ export async function createSchedule(ownerKey: string, input: ScheduleInput) {
     nextRunAt,
     createdAt: now,
     updatedAt: now,
-  }).returning();
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastError: null,
+  };
+  reportSchedules.push(schedule);
   return schedule;
 }
 
@@ -342,13 +356,20 @@ export async function updateSchedule(ownerKey: string, id: string, status: Sched
   const nextRunAt = status === "active"
     ? nextScheduleRunAt(schedule.frequency as ScheduleFrequency, schedule.time, schedule.timezone, schedule.dayOfWeek ?? 1, schedule.dayOfMonth ?? 1)
     : schedule.nextRunAt;
-  const [updated] = await db.update(reportSchedulesTable).set({ status, nextRunAt, updatedAt: new Date(), lastError: null }).where(and(eq(reportSchedulesTable.ownerKey, ownerKey), eq(reportSchedulesTable.id, id))).returning();
-  return updated;
+  schedule.status = status;
+  schedule.nextRunAt = nextRunAt;
+  schedule.updatedAt = new Date();
+  schedule.lastError = null;
+  return schedule;
 }
 
 export async function deleteSchedule(ownerKey: string, id: string) {
-  const [deleted] = await db.delete(reportSchedulesTable).where(and(eq(reportSchedulesTable.ownerKey, ownerKey), eq(reportSchedulesTable.id, id))).returning();
-  if (deleted) await db.delete(reportDeliveriesTable).where(eq(reportDeliveriesTable.scheduleId, id));
+  const index = reportSchedules.findIndex((schedule) => schedule.ownerKey === ownerKey && schedule.id === id);
+  if (index < 0) return undefined;
+  const [deleted] = reportSchedules.splice(index, 1);
+  for (let deliveryIndex = reportDeliveries.length - 1; deliveryIndex >= 0; deliveryIndex -= 1) {
+    if (reportDeliveries[deliveryIndex].scheduleId === id) reportDeliveries.splice(deliveryIndex, 1);
+  }
   return deleted;
 }
 
@@ -361,30 +382,35 @@ export async function runSchedule(schedule: ReportSchedule) {
   try {
     for (const recipientEmail of schedule.recipientEmails) {
       const deliveryId = randomUUID();
-      await db.insert(reportDeliveriesTable).values({
+      const delivery: ReportDelivery = {
         id: deliveryId,
         scheduleId: schedule.id,
         recipientEmail,
         status: "sending",
         attemptedAt: runAt,
-      });
+        sentAt: null,
+        providerMessageId: null,
+        error: null,
+      };
+      reportDeliveries.push(delivery);
       try {
         const result = await sendEmail({ to: recipientEmail, ...report });
-        await db.update(reportDeliveriesTable).set({ status: "sent", sentAt: new Date(), providerMessageId: result.providerMessageId }).where(eq(reportDeliveriesTable.id, deliveryId));
+        delivery.status = "sent";
+        delivery.sentAt = new Date();
+        delivery.providerMessageId = result.providerMessageId;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         failure = failure ? `${failure}; ${recipientEmail}: ${message}` : `${recipientEmail}: ${message}`;
-        await db.update(reportDeliveriesTable).set({ status: "failed", error: message }).where(eq(reportDeliveriesTable.id, deliveryId));
+        delivery.status = "failed";
+        delivery.error = message;
       }
     }
     const nextRunAt = nextScheduleRunAt(schedule.frequency as ScheduleFrequency, schedule.time, schedule.timezone, schedule.dayOfWeek ?? 1, schedule.dayOfMonth ?? 1, runAt);
-    await db.update(reportSchedulesTable).set({
-      nextRunAt,
-      lastRunAt: runAt,
-      lastRunStatus: failure ? "failed" : "sent",
-      lastError: failure,
-      updatedAt: new Date(),
-    }).where(eq(reportSchedulesTable.id, schedule.id));
+    schedule.nextRunAt = nextRunAt;
+    schedule.lastRunAt = runAt;
+    schedule.lastRunStatus = failure ? "failed" : "sent";
+    schedule.lastError = failure;
+    schedule.updatedAt = new Date();
   } finally {
     inFlightSchedules.delete(schedule.id);
   }
@@ -392,6 +418,9 @@ export async function runSchedule(schedule: ReportSchedule) {
 }
 
 export async function processDueSchedules() {
-  const due = await db.select().from(reportSchedulesTable).where(and(eq(reportSchedulesTable.status, "active"), lte(reportSchedulesTable.nextRunAt, new Date()))).limit(50);
+  const now = new Date();
+  const due = reportSchedules
+    .filter((schedule) => schedule.status === "active" && schedule.nextRunAt <= now)
+    .slice(0, 50);
   await Promise.all(due.map((schedule) => runSchedule(schedule)));
 }

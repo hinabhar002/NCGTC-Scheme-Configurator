@@ -1,14 +1,11 @@
-import { Readable } from "node:stream";
-import { Router, type IRouter } from "express";
-import { and, desc, eq, gte, ilike, isNull, lt, or } from "drizzle-orm";
+import { raw, Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import {
-  db,
-  helpdeskTicketsTable,
+  helpdeskTickets,
   type HelpdeskAttachment,
   type HelpdeskComment,
   type HelpdeskTicket,
-} from "@workspace/db";
+} from "../lib/memory-store";
 import {
   helpdeskAgent,
   helpdeskAgents,
@@ -20,7 +17,7 @@ import {
 import {
   getHelpdeskObject,
   HelpdeskObjectNotFoundError,
-  requestHelpdeskUpload,
+  storeHelpdeskObject,
 } from "../lib/helpdesk-storage";
 
 const router: IRouter = Router();
@@ -42,7 +39,7 @@ function dateValue(value: unknown, endOfDay = false): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function ticketConditions(query: Record<string, unknown>) {
+function ticketMatches(ticket: HelpdeskTicket, query: Record<string, unknown>): boolean {
   const search = typeof query.search === "string" ? query.search.trim() : "";
   const status = enumValue(query.status, helpdeskStatuses);
   const category = enumValue(query.category, helpdeskCategories);
@@ -57,23 +54,23 @@ function ticketConditions(query: Record<string, unknown>) {
   const createdTo = dateValue(query.createdTo, true);
   const updatedFrom = dateValue(query.updatedFrom);
   const updatedTo = dateValue(query.updatedTo, true);
-  return [
-    status ? eq(helpdeskTicketsTable.status, status) : undefined,
-    category ? eq(helpdeskTicketsTable.category, category) : undefined,
-    priority ? eq(helpdeskTicketsTable.priority, priority) : undefined,
-    schemeCode ? eq(helpdeskTicketsTable.schemeCode, schemeCode) : undefined,
-    assigneeId === "unassigned" ? isNull(helpdeskTicketsTable.assigneeId) : assigneeId ? eq(helpdeskTicketsTable.assigneeId, assigneeId) : undefined,
-    search ? or(
-      ilike(helpdeskTicketsTable.ticketNumber, `%${search}%`),
-      ilike(helpdeskTicketsTable.subject, `%${search}%`),
-      ilike(helpdeskTicketsTable.requesterName, `%${search}%`),
-      ilike(helpdeskTicketsTable.requesterEmail, `%${search}%`),
-    ) : undefined,
-    createdFrom ? gte(helpdeskTicketsTable.createdAt, createdFrom) : undefined,
-    createdTo ? lt(helpdeskTicketsTable.createdAt, new Date(createdTo.getTime() + 1)) : undefined,
-    updatedFrom ? gte(helpdeskTicketsTable.updatedAt, updatedFrom) : undefined,
-    updatedTo ? lt(helpdeskTicketsTable.updatedAt, new Date(updatedTo.getTime() + 1)) : undefined,
-  ].filter(Boolean) as Array<ReturnType<typeof eq>>;
+  const searchValue = search.toLocaleLowerCase();
+  const matchesSearch = !searchValue || [
+    ticket.ticketNumber,
+    ticket.subject,
+    ticket.requesterName,
+    ticket.requesterEmail,
+  ].some((value) => value.toLocaleLowerCase().includes(searchValue));
+  return (!status || ticket.status === status)
+    && (!category || ticket.category === category)
+    && (!priority || ticket.priority === priority)
+    && (!schemeCode || ticket.schemeCode === schemeCode)
+    && (!assigneeId || (assigneeId === "unassigned" ? ticket.assigneeId === null : ticket.assigneeId === assigneeId))
+    && matchesSearch
+    && (!createdFrom || ticket.createdAt >= createdFrom)
+    && (!createdTo || ticket.createdAt <= createdTo)
+    && (!updatedFrom || ticket.updatedAt >= updatedFrom)
+    && (!updatedTo || ticket.updatedAt <= updatedTo);
 }
 
 function csvCell(value: unknown): string {
@@ -104,29 +101,19 @@ router.get("/helpdesk/meta", (_req, res): void => {
   });
 });
 
-router.get("/helpdesk/tickets", async (req, res): Promise<void> => {
-  try {
-    const conditions = ticketConditions(req.query as Record<string, unknown>);
-    const records = await db.select()
-      .from(helpdeskTicketsTable)
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(helpdeskTicketsTable.updatedAt))
-      .limit(500);
-    res.json(records.map(serialize));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to list helpdesk tickets");
-    res.status(500).json({ error: "Unable to list helpdesk tickets" });
-  }
+router.get("/helpdesk/tickets", (req, res): void => {
+  const records = helpdeskTickets
+    .filter((ticket) => ticketMatches(ticket, req.query as Record<string, unknown>))
+    .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
+    .slice(0, 500);
+  res.json(records.map(serialize));
 });
 
-router.get("/helpdesk/tickets/report.csv", async (req, res): Promise<void> => {
-  try {
-    const conditions = ticketConditions(req.query as Record<string, unknown>);
-    const records = await db.select()
-      .from(helpdeskTicketsTable)
-      .where(conditions.length ? and(...conditions) : undefined)
-      .orderBy(desc(helpdeskTicketsTable.createdAt))
-      .limit(5000);
+router.get("/helpdesk/tickets/report.csv", (req, res): void => {
+    const records = helpdeskTickets
+      .filter((ticket) => ticketMatches(ticket, req.query as Record<string, unknown>))
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
+      .slice(0, 5000);
     const header = [
       "Ticket ID", "Subject", "Requester Name", "Requester Email", "Status",
       "Priority", "Category", "Scheme", "Assigned To", "Created Date",
@@ -152,26 +139,15 @@ router.get("/helpdesk/tickets/report.csv", async (req, res): Promise<void> => {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="helpdesk-tickets-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send(csv);
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to export helpdesk report");
-    res.status(500).json({ error: "Unable to export helpdesk report" });
-  }
 });
 
-router.get("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
-  try {
-    const [record] = await db.select()
-      .from(helpdeskTicketsTable)
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId));
-    if (!record) {
-      res.status(404).json({ error: "Helpdesk ticket not found" });
-      return;
-    }
-    res.json(serialize(record));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to read helpdesk ticket");
-    res.status(500).json({ error: "Unable to read helpdesk ticket" });
+router.get("/helpdesk/tickets/:ticketId", (req, res): void => {
+  const record = helpdeskTickets.find((ticket) => ticket.id === req.params.ticketId);
+  if (!record) {
+    res.status(404).json({ error: "Helpdesk ticket not found" });
+    return;
   }
+  res.json(serialize(record));
 });
 
 router.post("/helpdesk/tickets", async (req, res): Promise<void> => {
@@ -189,117 +165,84 @@ router.post("/helpdesk/tickets", async (req, res): Promise<void> => {
     res.status(400).json({ error: "subject, description, category, priority, schemeCode, requesterName and requesterEmail are required" });
     return;
   }
-  try {
-    const now = new Date();
-    const [record] = await db.insert(helpdeskTicketsTable).values({
-      id: `ticket-${randomUUID()}`,
-      ticketNumber: ticketNumber(),
-      subject,
-      description,
-      category,
-      priority,
-      status: "open",
-      schemeCode: schemeCode.toUpperCase(),
-      requesterName,
-      requesterEmail,
-      assigneeId,
-      assigneeName: assignee?.name || null,
-      slaDueAt: calculateHelpdeskSlaDueAt(now, priority, category),
-      attachments: [],
-      comments: [],
-      createdAt: now,
-      updatedAt: now,
-    }).returning();
-    res.status(201).json(serialize(record));
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to create helpdesk ticket");
-    res.status(500).json({ error: "Unable to create helpdesk ticket" });
-  }
+  const now = new Date();
+  const record: HelpdeskTicket = {
+    id: `ticket-${randomUUID()}`,
+    ticketNumber: ticketNumber(),
+    subject,
+    description,
+    category,
+    priority,
+    status: "open",
+    schemeCode: schemeCode.toUpperCase(),
+    requesterName,
+    requesterEmail,
+    assigneeId,
+    assigneeName: assignee?.name || null,
+    slaDueAt: calculateHelpdeskSlaDueAt(now, priority, category),
+    attachments: [],
+    comments: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  helpdeskTickets.push(record);
+  res.status(201).json(serialize(record));
 });
 
-router.post("/helpdesk/tickets/:ticketId/attachments/request-url", async (req, res): Promise<void> => {
-  const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
-  const name = textValue(body.name, 240);
-  const contentType = textValue(body.contentType, 160) || "application/octet-stream";
-  const size = typeof body.size === "number" && Number.isInteger(body.size) ? body.size : 0;
-  if (!name || size <= 0 || size > 25 * 1024 * 1024) {
-    res.status(400).json({ error: "A file name and a size between 1 byte and 25 MB are required" });
-    return;
-  }
-  try {
-    const [ticket] = await db.select({ id: helpdeskTicketsTable.id })
-      .from(helpdeskTicketsTable)
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId));
-    if (!ticket) {
-      res.status(404).json({ error: "Helpdesk ticket not found" });
+router.post(
+  "/helpdesk/tickets/:ticketId/attachments",
+  raw({ type: "application/octet-stream", limit: "25mb" }),
+  (req, res): void => {
+    const nameHeader = req.header("x-file-name");
+    let decodedName = "";
+    try {
+      decodedName = nameHeader ? decodeURIComponent(nameHeader) : "";
+    } catch {
+      decodedName = "";
+    }
+    const name = textValue(decodedName, 240);
+    const contentType = textValue(req.header("x-file-content-type"), 160) || "application/octet-stream";
+    const contents = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!name || !contents || contents.length <= 0 || contents.length > 25 * 1024 * 1024) {
+      res.status(400).json({ error: "A file name and a size between 1 byte and 25 MB are required" });
       return;
     }
-    const upload = await requestHelpdeskUpload(req.params.ticketId);
-    res.json({ ...upload, metadata: { name, size, contentType } });
-  } catch (error) {
-    req.log.error({ err: error }, "Unable to create helpdesk attachment upload");
-    res.status(500).json({ error: "Unable to create attachment upload" });
-  }
-});
 
-router.post("/helpdesk/tickets/:ticketId/attachments", async (req, res): Promise<void> => {
-  const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
-  const name = textValue(body.name, 240);
-  const contentType = textValue(body.contentType, 160) || "application/octet-stream";
-  const size = typeof body.size === "number" && Number.isInteger(body.size) ? body.size : 0;
-  const objectPath = textValue(body.objectPath, 500);
-  if (!name || size <= 0 || size > 25 * 1024 * 1024 || !objectPath?.startsWith("/objects/")) {
-    res.status(400).json({ error: "A valid uploaded attachment is required" });
-    return;
-  }
-  try {
-    await getHelpdeskObject(objectPath);
-    const [current] = await db.select().from(helpdeskTicketsTable).where(eq(helpdeskTicketsTable.id, req.params.ticketId));
+    const current = helpdeskTickets.find((ticket) => ticket.id === req.params.ticketId);
     if (!current) {
       res.status(404).json({ error: "Helpdesk ticket not found" });
       return;
     }
-    if (current.attachments?.some((attachment) => attachment.objectPath === objectPath)) {
-      res.status(409).json({ error: "Attachment already added to this ticket" });
-      return;
-    }
+
+    const objectPath = storeHelpdeskObject(contents);
     const attachment: HelpdeskAttachment = {
       id: `attachment-${randomUUID()}`,
       name,
-      size,
+      size: contents.length,
       contentType,
       objectPath,
       createdAt: new Date().toISOString(),
     };
-    const [record] = await db.update(helpdeskTicketsTable)
-      .set({ attachments: [...(current.attachments || []), attachment], updatedAt: new Date() })
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId))
-      .returning();
-    res.status(201).json(serialize(record));
-  } catch (error) {
-    if (error instanceof HelpdeskObjectNotFoundError) {
-      res.status(400).json({ error: "The uploaded attachment could not be found in storage" });
-      return;
-    }
-    req.log.error({ err: error }, "Unable to add helpdesk attachment");
-    res.status(500).json({ error: "Unable to add helpdesk attachment" });
-  }
-});
+    current.attachments.push(attachment);
+    current.updatedAt = new Date();
+    res.status(201).json(serialize(current));
+  },
+);
 
-router.get("/helpdesk/tickets/:ticketId/attachments/:attachmentId", async (req, res): Promise<void> => {
+router.get("/helpdesk/tickets/:ticketId/attachments/:attachmentId", (req, res): void => {
+  const ticket = helpdeskTickets.find((item) => item.id === req.params.ticketId);
+  const attachment = ticket?.attachments.find((item) => item.id === req.params.attachmentId);
+  if (!attachment) {
+    res.status(404).json({ error: "Helpdesk attachment not found" });
+    return;
+  }
   try {
-    const [ticket] = await db.select().from(helpdeskTicketsTable).where(eq(helpdeskTicketsTable.id, req.params.ticketId));
-    const attachment = ticket?.attachments?.find((item) => item.id === req.params.attachmentId);
-    if (!attachment) {
-      res.status(404).json({ error: "Helpdesk attachment not found" });
-      return;
-    }
-    const file = await getHelpdeskObject(attachment.objectPath);
-    const [metadata] = await file.getMetadata();
-    res.setHeader("Content-Type", metadata.contentType || attachment.contentType);
-    res.setHeader("Content-Disposition", `inline; filename="${attachment.name.replaceAll('"', "")}"`);
-    if (metadata.size) res.setHeader("Content-Length", String(metadata.size));
-    Readable.from(file.createReadStream()).pipe(res);
+    const contents = getHelpdeskObject(attachment.objectPath);
+    const safeName = attachment.name.replace(/[\r\n"\\]/g, "_");
+    res.setHeader("Content-Type", attachment.contentType);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    res.setHeader("Content-Length", String(contents.length));
+    res.send(contents);
   } catch (error) {
     if (error instanceof HelpdeskObjectNotFoundError) {
       res.status(404).json({ error: "Helpdesk attachment not found" });
@@ -312,7 +255,7 @@ router.get("/helpdesk/tickets/:ticketId/attachments/:attachmentId", async (req, 
 
 router.patch("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
   const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
-  const updates: Partial<typeof helpdeskTicketsTable.$inferInsert> = { updatedAt: new Date() };
+  const updates: Partial<HelpdeskTicket> = { updatedAt: new Date() };
   if (body.status !== undefined) {
     const status = enumValue(body.status, helpdeskStatuses);
     if (!status) {
@@ -348,9 +291,7 @@ router.patch("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
     updates.assigneeName = assignee?.name || null;
   }
   try {
-    const [current] = await db.select()
-      .from(helpdeskTicketsTable)
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId));
+    const current = helpdeskTickets.find((ticket) => ticket.id === req.params.ticketId);
     if (!current) {
       res.status(404).json({ error: "Helpdesk ticket not found" });
       return;
@@ -360,11 +301,8 @@ router.patch("/helpdesk/tickets/:ticketId", async (req, res): Promise<void> => {
     if (updates.priority || updates.category || !current.slaDueAt) {
       updates.slaDueAt = calculateHelpdeskSlaDueAt(current.createdAt, nextPriority, nextCategory);
     }
-    const [record] = await db.update(helpdeskTicketsTable)
-      .set(updates)
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId))
-      .returning();
-    res.json(serialize(record));
+    Object.assign(current, updates);
+    res.json(serialize(current));
   } catch (error) {
     req.log.error({ err: error }, "Unable to update helpdesk ticket");
     res.status(500).json({ error: "Unable to update helpdesk ticket" });
@@ -384,7 +322,7 @@ router.post("/helpdesk/tickets/:ticketId/comments", async (req, res): Promise<vo
     return;
   }
   try {
-    const [current] = await db.select().from(helpdeskTicketsTable).where(eq(helpdeskTicketsTable.id, req.params.ticketId));
+    const current = helpdeskTickets.find((ticket) => ticket.id === req.params.ticketId);
     if (!current) {
       res.status(404).json({ error: "Helpdesk ticket not found" });
       return;
@@ -398,11 +336,9 @@ router.post("/helpdesk/tickets/:ticketId/comments", async (req, res): Promise<vo
       attachments,
       createdAt: new Date().toISOString(),
     };
-    const [record] = await db.update(helpdeskTicketsTable)
-      .set({ comments: [...(current.comments || []), comment], updatedAt: new Date() })
-      .where(eq(helpdeskTicketsTable.id, req.params.ticketId))
-      .returning();
-    res.status(201).json(serialize(record));
+    current.comments.push(comment);
+    current.updatedAt = new Date();
+    res.status(201).json(serialize(current));
   } catch (error) {
     req.log.error({ err: error }, "Unable to add helpdesk comment");
     res.status(500).json({ error: "Unable to add helpdesk comment" });
