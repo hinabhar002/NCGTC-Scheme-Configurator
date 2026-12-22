@@ -1,0 +1,30 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "WMVoQxrnf4AawDfY0YyC7"
+uri = "file://generated-artifacts/eclgs-old-upload/ECLGS_OLD_upload.xlsx"
+type = "table"
+title = "ECLGS OLD — New CG Application Upload (ECLGS_OLD_upload.xlsx)"
+description = "Ready-to-upload Excel workbook with 3 Indian MSME sample records matching all 80 New CG Application columns and field-length rules."
+logical_id = "5e30d973-80c6-4a7e-9373-a5b53f170f23"
+content_hash = "sha256:b1cdb882a46050938253e3d4a4cbaa98a3d7360980137ac51ccac50a292e86e5"
+size = 50655
+mtime_ms = 1797930927633
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/5e30d973-80c6-4a7e-9373-a5b53f170f23/ccfc0e65-2f6d-4215-a7ef-5fe01a260be0"
+storage_version_token = "1797930942577252"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "PGmxjn4jQMtNrvZGfJi8p"
+uri = "file://generated-artifacts/eclgs-old-upload/eclgs-old-all-modules-sample-data.zip"
+type = "unspecified"
+title = "ECLGS OLD — All 6 Modules Sample Upload Bundle (.zip)"
+description = "ZIP archive containing linked ECLGS_OLD_upload.xlsx files for New CG Application, Extension Guarantee Details, NPA Marking, NPA Standardization, Interim / Final Claim, and Payment Details."
+logical_id = "119628d6-be6c-49bc-aff3-d2008957364a"
+content_hash = "sha256:9949d4eabf2c6b5803e1e184728838e93ce1aefd8d8c66f315085b67255e6467"
+size = 42043
+mtime_ms = 1797930927981
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/119628d6-be6c-49bc-aff3-d2008957364a/4db5067c-4b71-4773-a89b-36c25a7f7993"
+storage_version_token = "1797930943966895"
+content_type = "application/octet-stream"
