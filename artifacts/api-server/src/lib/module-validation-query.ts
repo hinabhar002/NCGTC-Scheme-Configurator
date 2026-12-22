@@ -99,7 +99,7 @@ function validateTree(root: SqlNode, aliases: Map<string, Set<string>>): void {
         throw new Error(`Qualify ${column} with its table alias because more than one joined table has that field.`);
       }
     }
-    if (["user_variable", "system_variable", "into", "outfile", "dumpfile", "load_file", "assignment"].includes(type)) {
+    if (["var", "user_variable", "system_variable", "into", "outfile", "dumpfile", "load_file", "assignment"].includes(type)) {
       throw new Error("Variables, file access, and data-changing expressions are not allowed in module validations.");
     }
   });
@@ -107,6 +107,19 @@ function validateTree(root: SqlNode, aliases: Map<string, Set<string>>): void {
   for (const source of rootFrom) {
     if (source["join"] && !source["on"] && !source["using"]) {
       throw new Error("Every joined table must have an ON or USING condition.");
+    }
+    if (Array.isArray(source["using"])) {
+      const currentAlias = String(source["as"] || source["table"]).toLowerCase();
+      const currentColumns = aliases.get(currentAlias) || new Set<string>();
+      const joinedColumns = Array.from(aliases.entries())
+        .filter(([alias]) => alias !== currentAlias)
+        .map(([, columns]) => columns);
+      for (const usingField of source["using"] as unknown[]) {
+        const column = String(asNode(usingField)?.["value"] || "").toLowerCase();
+        if (!column || !currentColumns.has(column) || !joinedColumns.some((columns) => columns.has(column))) {
+          throw new Error(`The USING field ${column || "(unknown)"} must exist in both joined application tables.`);
+        }
+      }
     }
   }
 }
@@ -145,11 +158,42 @@ export function validateModuleValidationQuery(
     root["orderby"] ||
     root["limit"] ||
     root["locking_read"] ||
-    asNode(root["into"])?.["table"]
+    root["window"] ||
+    root["_next"] ||
+    root["set_op"] ||
+    Object.keys(asNode(root["into"]) || {}).some((key) => key !== "position")
   ) {
     throw new Error("Write the query as SELECT 1 FROM ... WHERE ...; one matching row will block the submission.");
   }
   const aliases = tableReferences(root, schema);
   validateTree(root, aliases);
   return parser.sqlify(root as unknown as Parameters<typeof parser.sqlify>[0], { database: "MySQL" }).replace(/;\s*$/, "");
+}
+
+export function previewModuleValidationBranch(
+  queryText: string,
+  failureMessage: string,
+  schemeCode: string,
+  schema: ValidationQuerySchema,
+): { querySql: string; branchSql: string } {
+  const querySql = validateModuleValidationQuery(queryText, schema);
+  const normalizedCode = schemeCode.trim().toUpperCase();
+  const message = failureMessage.trim();
+  if (!normalizedCode) throw new Error("A scheme code is required to preview this module validation.");
+  if (!message) throw new Error("A block message is required to preview this module validation.");
+  const encode = (value: string) => {
+    const hex = Buffer.from(value.slice(0, 128), "utf8").toString("hex");
+    return `CONVERT(0x${hex || "00"} USING utf8mb4)`;
+  };
+  return {
+    querySql,
+    branchSql: [
+      `IF p_scheme_code = ${encode(normalizedCode)} THEN`,
+      `  IF EXISTS (${querySql}) THEN`,
+      `    SET v_message = ${encode(message)};`,
+      "    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_message;",
+      "  END IF;",
+      "END IF;",
+    ].join("\n"),
+  };
 }

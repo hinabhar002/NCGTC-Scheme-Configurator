@@ -602,6 +602,7 @@ export default function Configurator() {
 
           <TabsContent value="validations" className="p-6 m-0 border-0 focus-visible:ring-0">
             <ModuleValidationEditor
+              scheme={draft}
               fields={draft.fields || []}
               validations={draft.moduleValidations || []}
               onChange={(moduleValidations) => setDraft((previous) => ({ ...previous, moduleValidations }))}

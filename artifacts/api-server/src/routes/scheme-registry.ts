@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import {
   readSchemeRegistry,
   readSchemeAuditHistory,
+  readMysqlModuleValidationTables,
+  previewMysqlModuleValidation,
   writeSchemeRegistry,
   type SchemeRegistrySnapshot,
 } from "../lib/mysql-store";
@@ -59,6 +61,36 @@ router.put("/scheme-registry", async (req, res): Promise<void> => {
     res.json({ saved: true, auditHistory: await readSchemeAuditHistory() });
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Saving the scheme registry failed." });
+  }
+});
+
+router.post("/scheme-registry/module-validation-preview", async (req, res): Promise<void> => {
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(404).json({ error: "SQL validation previews are available in local MySQL mode only." });
+    return;
+  }
+  if (!isRecord(req.body?.scheme)) {
+    res.status(400).json({ error: "A scheme definition is required to preview the validation." });
+    return;
+  }
+  const queryText = typeof req.body?.queryText === "string" ? req.body.queryText : "";
+  const failureMessage = typeof req.body?.failureMessage === "string" ? req.body.failureMessage : "";
+  try {
+    res.json(await previewMysqlModuleValidation(req.body.scheme, queryText, failureMessage));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Validating the module query failed." });
+  }
+});
+
+router.get("/scheme-registry/module-validation-tables", async (_req, res): Promise<void> => {
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(404).json({ error: "The validation table catalog is available in local MySQL mode only." });
+    return;
+  }
+  try {
+    res.json({ tables: await readMysqlModuleValidationTables() });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "Reading MySQL validation tables failed." });
   }
 });
 

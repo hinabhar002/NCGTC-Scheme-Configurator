@@ -16,13 +16,16 @@ import {
   schemeDataTableForModule,
   type MysqlSchemeDataTable,
 } from "./mysql-scheme-data-tables";
-import type { ValidationQuerySchema } from "./module-validation-query";
+import {
+  previewModuleValidationBranch,
+  type ValidationQuerySchema,
+} from "./module-validation-query.ts";
 import {
   buildMysqlModuleResponseInsert,
   collectMysqlModuleResponseFields,
   createMysqlModuleResponseTableSql,
-  moduleFieldColumnName,
   moduleKeyForFlow,
+  moduleResponseTableName,
   type MysqlModuleResponseField,
 } from "./mysql-module-response-tables";
 import {
@@ -85,6 +88,44 @@ async function readValidationQuerySchema(db: Pool | PoolConnection): Promise<Val
     schema[tableName].push(String(row["COLUMN_NAME"]));
   }
   return schema;
+}
+
+export async function previewMysqlModuleValidation(
+  scheme: Record<string, unknown>,
+  queryText: string,
+  failureMessage: string,
+): Promise<{ querySql: string; branchSql: string }> {
+  const schema = await readValidationQuerySchema(getPool());
+  const addColumns = (tableName: string, columns: string[]) => {
+    const key = tableName.toLowerCase();
+    schema[key] = Array.from(new Set([...(schema[key] || []), ...columns]));
+  };
+  const moduleCoreColumns = [
+    "response_id", "scheme_code", "scheme_version", "module_id", "mli_id", "cgpan",
+    "channel_type", "source_name", "row_number", "payload", "validation_messages", "status",
+    "approval_decision", "approval_decided_at", "approval_decided_by", "submitted_at", "created_at",
+  ];
+  for (const field of collectMysqlModuleResponseFields([scheme])) {
+    addColumns(field.tableName, [...moduleCoreColumns, field.columnName]);
+  }
+  for (const master of collectMysqlPhysicalMasters([scheme], [])) {
+    addColumns(master.tableName, [
+      "master_code", "label", "is_active", "parent_code", "state_code", "district_code", "address", "updated_at",
+    ]);
+  }
+  const schemeCode = String(scheme["code"] || "").trim().toUpperCase();
+  const schemeId = String(scheme["id"] || schemeCode);
+  for (const table of schemeDataTables(scheme)) {
+    addColumns(physicalMysqlTableName(schemeCode, table.name, schemeId), table.columns.map((column) => column.name));
+  }
+  return previewModuleValidationBranch(queryText, failureMessage, schemeCode, schema);
+}
+
+export async function readMysqlModuleValidationTables(): Promise<Array<{ name: string; columns: string[] }>> {
+  const schema = await readValidationQuerySchema(getPool());
+  return Object.entries(schema)
+    .map(([name, columns]) => ({ name, columns }))
+    .sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export async function initializeMysqlStore(): Promise<void> {
@@ -229,8 +270,8 @@ export async function initializeMysqlStore(): Promise<void> {
       status VARCHAR(32) NOT NULL,
       created_at DATETIME(3) NOT NULL,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      KEY idx_mli_user_owner_status (mli_id, status),
-      KEY idx_mli_user_email (email),
+      KEY idx_mli_user_owner_status (mli_id(128), status),
+      KEY idx_mli_user_email (email(191)),
       CONSTRAINT fk_mli_user_master FOREIGN KEY (mli_id) REFERENCES mli_master (mli_id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
@@ -322,8 +363,17 @@ export async function initializeMysqlStore(): Promise<void> {
     await db.query("ALTER TABLE scheme_responses ADD KEY idx_response_approval_lookup (scheme_code, module_id, cgpan, approval_decision)");
   }
   await db.query("SELECT 1");
-  const [schemeRows] = await db.query<RowDataPacket[]>("SELECT data FROM scheme_master");
-  const schemes = schemeRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  const [schemeRows] = await db.query<RowDataPacket[]>("SELECT current_version, data FROM scheme_master");
+  const schemes: Array<Record<string, unknown>> = schemeRows.map((row) => ({
+    ...parseJson<Record<string, unknown>>(row["data"]),
+    versionNumber: Number(row["current_version"]),
+  }));
+  const [schemeVersionRows] = await db.query<RowDataPacket[]>("SELECT version_number, data FROM scheme_versions");
+  const schemeVersions: Array<Record<string, unknown>> = schemeVersionRows.map((row) => ({
+    ...parseJson<Record<string, unknown>>(row["data"]),
+    versionNumber: Number(row["version_number"]),
+  }));
+  const allSchemeVersions = [...schemes, ...schemeVersions];
   const [sharedMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
   const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
   for (const scheme of schemes) {
@@ -346,9 +396,11 @@ export async function initializeMysqlStore(): Promise<void> {
     }
   }
   await ensureLegacyTablesForSchemes(db, schemes);
-  await ensureSharedModuleResponseTables(db, schemes);
+  await ensureSharedModuleResponseTables(db, allSchemeVersions);
   await ensureMysqlPhysicalMasterTables(db, schemes, sharedMasters);
+  await writeMysqlPhysicalMasters(db, schemes, sharedMasters);
   await migrateMliUsersFromLegacyJson(db);
+  await backfillSharedModuleResponseTables(db, allSchemeVersions);
   await replaceValidationProcedures(generateValidationProcedures(schemes, await readValidationQuerySchema(db)));
 }
 
@@ -387,7 +439,9 @@ async function ensureSharedModuleResponseTables(
     }
   }
   const modules = new Map<string, string>();
-  for (const field of fields) modules.set(field.moduleKey, field.flow);
+  for (const field of fields) {
+    if (!modules.has(field.moduleKey)) modules.set(field.moduleKey, field.flow);
+  }
   for (const [moduleKey, displayName] of modules) {
     const tableName = fields.find((field) => field.moduleKey === moduleKey)!.tableName;
     await db.execute(
@@ -417,6 +471,16 @@ async function ensureMysqlPhysicalMasterTables(
   const masters = collectMysqlPhysicalMasters(schemes, sharedMasters);
   for (const master of masters) {
     await db.query(createMysqlPhysicalMasterSql(master.tableName));
+  }
+}
+
+async function writeMysqlPhysicalMasters(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+  sharedMasters: Array<Record<string, unknown>>,
+): Promise<void> {
+  const masters = collectMysqlPhysicalMasters(schemes, sharedMasters);
+  for (const master of masters) {
     await db.execute(
       `INSERT INTO master_table_registry
         (scope_key, scope_type, scheme_code, master_key, table_name, label, source, version_date)
@@ -473,6 +537,75 @@ async function migrateMliUsersFromLegacyJson(db: Pool | PoolConnection): Promise
         ],
       );
     }
+  }
+}
+
+async function backfillSharedModuleResponseTables(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+): Promise<void> {
+  const schemesByCodeVersion = new Map(schemes.map((scheme) => [
+    `${String(scheme["code"] || "").toUpperCase()}:${Number(scheme["versionNumber"] || 0)}`,
+    scheme,
+  ]));
+  const schemesByCode = new Map<string, Record<string, unknown>>();
+  for (const scheme of schemes) {
+    const code = String(scheme["code"] || "").toUpperCase();
+    if (code && !schemesByCode.has(code)) schemesByCode.set(code, scheme);
+  }
+  let lastId = "";
+  while (true) {
+    const [rows] = await db.execute<RowDataPacket[]>(
+      `SELECT id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number,
+              payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by,
+              submitted_at, created_at
+       FROM scheme_responses WHERE id > ? ORDER BY id LIMIT 500`,
+      [lastId],
+    );
+    if (!rows.length) break;
+    for (const row of rows) {
+      const id = String(row["id"]);
+      lastId = id;
+      const schemeCode = String(row["scheme_code"] || "").toUpperCase();
+      const schemeVersion = Number(row["scheme_version"]);
+      const scheme = schemesByCodeVersion.get(`${schemeCode}:${schemeVersion}`) || schemesByCode.get(schemeCode);
+      if (!scheme) continue;
+      const rawMessages = parseJson<unknown[]>(row["validation_messages"]);
+      const values = parseJson<Record<string, unknown>>(row["payload"]);
+      if (row["cgpan"] != null) {
+        const schemeFields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+        for (const field of schemeFields) {
+          const key = String(field["key"] || "");
+          const flow = String(field["flow"] || "General Submission");
+          const isCgpanField = [field["key"], field["label"], field["sourceColumn"]]
+            .some((value) => String(value || "").trim().toLowerCase().includes("cgpan"));
+          if (key && isCgpanField && moduleKeyForFlow(flow) === moduleKeyForFlow(String(row["module_id"]))) {
+            values[key] ??= String(row["cgpan"]);
+          }
+        }
+      }
+      const insert = buildMysqlModuleResponseInsert({
+        id,
+        schemeCode,
+        schemeVersion: Number(row["scheme_version"]),
+        moduleId: String(row["module_id"]),
+        mliId: row["mli_id"] == null ? null : String(row["mli_id"]),
+        cgpan: row["cgpan"] == null ? null : String(row["cgpan"]),
+        channelType: String(row["channel_type"]),
+        sourceName: row["source_name"] == null ? null : String(row["source_name"]),
+        rowNumber: row["row_number"] == null ? null : Number(row["row_number"]),
+        values,
+        validationMessages: Array.isArray(rawMessages) ? rawMessages.map(String) : [],
+        status: String(row["status"]),
+        approvalDecision: row["approval_decision"] == null ? null : String(row["approval_decision"]),
+        approvalDecidedAt: row["approval_decided_at"] == null ? null : row["approval_decided_at"] as Date | string,
+        approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
+        submittedAt: row["submitted_at"] as Date | string,
+        createdAt: row["created_at"] as Date,
+      }, collectMysqlModuleResponseFields([scheme]), true);
+      await db.execute(insert.sql, insert.parameters);
+    }
+    if (rows.length < 500) break;
   }
 }
 
@@ -594,6 +727,31 @@ function describeSchemeChanges(
       events.push({ schemeCode: code, schemeName, action: "field_removed", actor, details: `Removed field “${label}”.` });
     }
   }
+  const priorRules = Array.isArray(previous?.["moduleValidations"])
+    ? previous["moduleValidations"] as Array<Record<string, unknown>>
+    : [];
+  const nextRules = Array.isArray(current["moduleValidations"])
+    ? current["moduleValidations"] as Array<Record<string, unknown>>
+    : [];
+  const ruleId = (rule: Record<string, unknown>) => String(rule["id"] || "");
+  const priorRulesById = new Map(priorRules.map((rule) => [ruleId(rule), rule]));
+  const nextRulesById = new Map(nextRules.map((rule) => [ruleId(rule), rule]));
+  for (const [id, rule] of nextRulesById) {
+    const oldRule = priorRulesById.get(id);
+    const name = String(rule["name"] || id);
+    const moduleId = String(rule["moduleId"] || "module");
+    if (!oldRule) {
+      events.push({ schemeCode: code, schemeName, action: "module_validation_added", actor, details: `Added module validation “${name}” for ${moduleId}.` });
+    } else if (JSON.stringify(oldRule) !== JSON.stringify(rule)) {
+      events.push({ schemeCode: code, schemeName, action: "module_validation_updated", actor, details: `Updated module validation “${name}” for ${moduleId}.` });
+    }
+  }
+  for (const [id, rule] of priorRulesById) {
+    if (!nextRulesById.has(id)) {
+      const name = String(rule["name"] || id);
+      events.push({ schemeCode: code, schemeName, action: "module_validation_removed", actor, details: `Removed module validation “${name}”.` });
+    }
+  }
   if (previous) {
     const priorScheme = { ...previous };
     const nextScheme = { ...current };
@@ -645,6 +803,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
   let schemesChanged = false;
   try {
     await connection.beginTransaction();
+    await writeMysqlPhysicalMasters(connection, snapshot.schemes, sharedMasters);
     const [existingRows] = await connection.query<RowDataPacket[]>(
       "SELECT scheme_code, current_version, data FROM scheme_master",
     );
@@ -1146,6 +1305,14 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
         }
       }
     }
+    const cgpanFields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+    for (const field of cgpanFields) {
+      const key = String(field["key"] || "");
+      const flow = String(field["flow"] || "General Submission");
+      const isCgpanField = [field["key"], field["label"], field["sourceColumn"]]
+        .some((value) => String(value || "").trim().toLowerCase().includes("cgpan"));
+      if (key && isCgpanField && moduleKeyForFlow(flow) === "newcg") values[key] = cgpan;
+    }
   }
   if (!cgpan) {
     const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
@@ -1306,47 +1473,69 @@ export async function updateMysqlSubmissionDecision(
   decision: "approved" | "rejected",
   actor: string,
 ): Promise<SchemeSubmissionRecord | null> {
-  const db = getPool();
-  const [result] = await db.execute<ResultSetHeader>(
-    `UPDATE scheme_responses
-     SET approval_decision = ?, approval_decided_at = UTC_TIMESTAMP(3), approval_decided_by = ?
-     WHERE id = ? AND LOWER(module_id) LIKE '%claim%'`,
-    [decision, actor, id],
-  );
-  if (!result.affectedRows) {
-    const [existingRows] = await db.execute<RowDataPacket[]>(
-      "SELECT id, module_id FROM scheme_responses WHERE id = ? LIMIT 1",
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [result] = await connection.execute<ResultSetHeader>(
+      `UPDATE scheme_responses
+       SET approval_decision = ?, approval_decided_at = UTC_TIMESTAMP(3), approval_decided_by = ?
+       WHERE id = ? AND LOWER(module_id) LIKE '%claim%'`,
+      [decision, actor, id],
+    );
+    if (!result.affectedRows) {
+      const [existingRows] = await connection.execute<RowDataPacket[]>(
+        "SELECT id, module_id FROM scheme_responses WHERE id = ? LIMIT 1",
+        [id],
+      );
+      if (!existingRows.length || !String(existingRows[0]?.["module_id"] || "").toLowerCase().includes("claim")) {
+        await connection.commit();
+        return null;
+      }
+    }
+    const [rows] = await connection.execute<RowDataPacket[]>(
+      `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number,
+              payload, validation_messages, status, approval_decision, approval_decided_at,
+              approval_decided_by, submitted_at, created_at
+       FROM scheme_responses WHERE id = ? LIMIT 1`,
       [id],
     );
-    if (!existingRows.length || !String(existingRows[0]?.["module_id"] || "").toLowerCase().includes("claim")) return null;
+    const row = rows[0];
+    if (!row) {
+      await connection.commit();
+      return null;
+    }
+    const tableName = moduleResponseTableName(String(row["module_id"]));
+    await connection.execute(
+      `UPDATE \`${tableName}\`
+       SET approval_decision = ?, approval_decided_at = ?, approval_decided_by = ?
+       WHERE response_id = ?`,
+      [row["approval_decision"], row["approval_decided_at"], row["approval_decided_by"], id],
+    );
+    await connection.commit();
+    return {
+      id: String(row["id"]),
+      cgpan: row["cgpan"] == null ? null : String(row["cgpan"]),
+      schemeCode: String(row["scheme_code"]),
+      moduleId: String(row["module_id"]),
+      mliId: row["mli_id"] == null ? null : String(row["mli_id"]),
+      channelType: String(row["channel_type"]),
+      sourceName: row["source_name"] == null ? null : String(row["source_name"]),
+      rowNumber: row["row_number"] == null ? null : Number(row["row_number"]),
+      values: parseJson<Record<string, unknown>>(row["payload"]),
+      validationMessages: parseJson<string[]>(row["validation_messages"]),
+      status: String(row["status"]),
+      approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
+      approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
+      approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
+      submittedAt: new Date(row["submitted_at"]),
+      createdAt: new Date(row["created_at"]),
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number,
-            payload, validation_messages, status, approval_decision, approval_decided_at,
-            approval_decided_by, submitted_at, created_at
-     FROM scheme_responses WHERE id = ? LIMIT 1`,
-    [id],
-  );
-  const row = rows[0];
-  if (!row) return null;
-  return {
-    id: String(row["id"]),
-    cgpan: row["cgpan"] == null ? null : String(row["cgpan"]),
-    schemeCode: String(row["scheme_code"]),
-    moduleId: String(row["module_id"]),
-    mliId: row["mli_id"] == null ? null : String(row["mli_id"]),
-    channelType: String(row["channel_type"]),
-    sourceName: row["source_name"] == null ? null : String(row["source_name"]),
-    rowNumber: row["row_number"] == null ? null : Number(row["row_number"]),
-    values: parseJson<Record<string, unknown>>(row["payload"]),
-    validationMessages: parseJson<string[]>(row["validation_messages"]),
-    status: String(row["status"]),
-    approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
-    approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
-    approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
-    submittedAt: new Date(row["submitted_at"]),
-    createdAt: new Date(row["created_at"]),
-  };
 }
 
 export async function saveMysqlSubmissions(records: SchemeSubmissionRecord[]): Promise<SchemeSubmissionRecord[]> {

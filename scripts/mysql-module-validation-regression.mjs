@@ -5,7 +5,10 @@ import process from "node:process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateValidationProcedures } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
-import { validateModuleValidationQuery } from "../artifacts/api-server/src/lib/module-validation-query.ts";
+import {
+  previewModuleValidationBranch,
+  validateModuleValidationQuery,
+} from "../artifacts/api-server/src/lib/module-validation-query.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -124,6 +127,15 @@ assert.match(
   /^SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`\.`scheme_code` = `p_scheme_code`$/,
   "safe query text should be normalized before procedure compilation",
 );
+const preview = previewModuleValidationBranch(
+  "SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code",
+  "Duplicate response is not allowed.",
+  "ECLGS",
+  querySchema,
+);
+assert.ok(preview.branchSql.includes("IF p_scheme_code = CONVERT(0x45434c4753 USING utf8mb4) THEN"));
+assert.ok(preview.branchSql.includes("IF EXISTS (SELECT 1 FROM `scheme_responses`"));
+assert.ok(preview.branchSql.includes("SIGNAL SQLSTATE '45000'"));
 assert.throws(
   () => validateModuleValidationQuery("DELETE FROM scheme_responses", querySchema),
   /SELECT queries only/,
@@ -145,11 +157,31 @@ assert.throws(
   "queries must reference actual table columns",
 );
 assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r JOIN scheme_responses x USING (private_column)", querySchema),
+  /USING field private_column must exist/,
+  "USING joins must reference columns present in both tables",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE @unsafe = 1", querySchema),
+  /Variables/,
+  "user-defined variables must be rejected",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE r.scheme_code = 'X' UNION SELECT 1 FROM scheme_responses", querySchema),
+  /query is not valid|SELECT 1 FROM/,
+  "set operations must be rejected",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r INTO OUTFILE '/tmp/export' WHERE r.scheme_code = 'X'", querySchema),
+  /SELECT 1 FROM/,
+  "file output must be rejected",
+);
+assert.throws(
   () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses; DROP TABLE scheme_responses", querySchema),
-  /one read-only SELECT/,
+  /one SQL query without comments or statement separators/,
   "multiple statements must be rejected",
 );
-console.info("Module-validation compiler regression passed: module procedure, NCGTC-only approval checks, same-CGPAN lookup, and SQL-safety checks.");
+console.info("Module-validation compiler regression passed: module procedures, legacy-rule compatibility, SQL branch generation, and query-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {
   console.info("MySQL procedure execution was skipped. Set MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP=1 with dedicated MYSQL_TEST_* credentials to run the disposable-database cases.");

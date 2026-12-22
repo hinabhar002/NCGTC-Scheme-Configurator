@@ -133,7 +133,7 @@ export function createMysqlModuleResponseTableSql(tableName: string, fields: Mys
     "PRIMARY KEY (`response_id`)",
     "KEY `idx_module_response_scheme` (`scheme_code`, `submitted_at`)",
     "KEY `idx_module_response_cgpan` (`cgpan`)",
-    "KEY `idx_module_response_mli` (`mli_id`, `submitted_at`)",
+    "KEY `idx_module_response_mli` (`mli_id`(128), `submitted_at`)",
   ];
   return `CREATE TABLE IF NOT EXISTS \`${tableName}\` (${definitions.join(", ")}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 }
@@ -151,6 +151,9 @@ export interface MysqlModuleResponseRecord {
   values: Record<string, unknown>;
   validationMessages: string[];
   status: string;
+  approvalDecision?: string | null;
+  approvalDecidedAt?: Date | string | null;
+  approvalDecidedBy?: string | null;
   submittedAt: string | Date;
   createdAt: Date;
 }
@@ -158,6 +161,7 @@ export interface MysqlModuleResponseRecord {
 export function buildMysqlModuleResponseInsert(
   record: MysqlModuleResponseRecord,
   fields: MysqlModuleResponseField[],
+  ignoreExisting = false,
 ): { tableName: string; sql: string; parameters: Array<string | number | boolean | Date | null> } {
   const moduleKey = moduleKeyForFlow(record.moduleId);
   const moduleFields = fields.filter((field) => field.schemeCode === record.schemeCode.toUpperCase() && field.moduleKey === moduleKey);
@@ -169,7 +173,7 @@ export function buildMysqlModuleResponseInsert(
   const columns = [
     "response_id", "scheme_code", "scheme_version", "module_id", "mli_id", "cgpan",
     "channel_type", "source_name", "row_number", "payload", "validation_messages", "status",
-    "submitted_at", "created_at",
+    "approval_decision", "approval_decided_at", "approval_decided_by", "submitted_at", "created_at",
     ...moduleFields.map((field) => field.columnName),
   ];
   const values: Array<string | number | boolean | Date | null> = [
@@ -185,6 +189,9 @@ export function buildMysqlModuleResponseInsert(
     JSON.stringify(record.values),
     JSON.stringify(record.validationMessages),
     record.status,
+    record.approvalDecision || null,
+    record.approvalDecidedAt || null,
+    record.approvalDecidedBy || null,
     record.submittedAt,
     record.createdAt,
   ];
@@ -200,7 +207,7 @@ export function buildMysqlModuleResponseInsert(
   }
   return {
     tableName,
-    sql: `INSERT INTO \`${tableName}\` (${columns.map((column) => `\`${column}\``).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+    sql: `INSERT ${ignoreExisting ? "IGNORE " : ""}INTO \`${tableName}\` (${columns.map((column) => `\`${column}\``).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
     parameters: values,
   };
 }

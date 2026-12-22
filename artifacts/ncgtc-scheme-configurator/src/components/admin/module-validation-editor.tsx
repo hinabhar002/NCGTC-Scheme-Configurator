@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { fetchModuleValidationTables, previewModuleValidation, type ModuleValidationTable } from '@/data/scheme-registry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -9,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type {
+  Scheme,
   SchemeFieldDefinition,
   SchemeModuleValidation,
   SchemeModuleValidationCondition,
@@ -22,12 +24,17 @@ interface ValidationModule {
 }
 
 interface ModuleValidationEditorProps {
+  scheme: Scheme;
   fields: SchemeFieldDefinition[];
   validations: SchemeModuleValidation[];
   onChange: (validations: SchemeModuleValidation[]) => void;
 }
 
 const emptyValue = '__select__';
+
+function queryPreviewSignature(schemeCode: string, rule: SchemeModuleValidation) {
+  return JSON.stringify([schemeCode, rule.moduleId, rule.queryText || '', rule.failureMessage || '']);
+}
 
 const operators: Array<{ value: SchemeModuleValidationOperator; label: string }> = [
   { value: 'equals', label: 'equals' },
@@ -112,13 +119,33 @@ function describeCondition(condition: SchemeModuleValidationCondition, modules: 
   return `${field?.label || condition.fieldKey || 'Current field'} ${condition.operator || 'equals'} ${condition.value || ''}`.trim();
 }
 
-export function ModuleValidationEditor({ fields, validations, onChange }: ModuleValidationEditorProps) {
+export function ModuleValidationEditor({ scheme, fields, validations, onChange }: ModuleValidationEditorProps) {
   const modules = useMemo(() => modulesFromFields(fields), [fields]);
   const [editing, setEditing] = useState<SchemeModuleValidation | null>(null);
   const [formError, setFormError] = useState('');
+  const [queryPreview, setQueryPreview] = useState<{ signature: string; branchSql: string; querySql: string } | null>(null);
+  const [isPreviewingQuery, setIsPreviewingQuery] = useState(false);
+  const [tableCatalog, setTableCatalog] = useState<ModuleValidationTable[]>([]);
+  const [tableCatalogError, setTableCatalogError] = useState('');
+  const [isLoadingTableCatalog, setIsLoadingTableCatalog] = useState(false);
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
   const conditions = editing?.conditions || [];
   const queryMode = editing?.queryText !== undefined;
+  const queryEditingId = queryMode ? editing?.id : undefined;
+
+  useEffect(() => {
+    if (!queryEditingId) return;
+    let current = true;
+    setIsLoadingTableCatalog(true);
+    setTableCatalogError('');
+    void fetchModuleValidationTables()
+      .then((tables) => { if (current) setTableCatalog(tables); })
+      .catch((error: unknown) => {
+        if (current) setTableCatalogError(error instanceof Error ? error.message : 'Unable to load the MySQL table catalog.');
+      })
+      .finally(() => { if (current) setIsLoadingTableCatalog(false); });
+    return () => { current = false; };
+  }, [queryEditingId]);
 
   function updateCondition(id: string, patch: Partial<SchemeModuleValidationCondition>) {
     if (!editing) return;
@@ -149,6 +176,10 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
     }
     if (queryMode && !editing.queryText?.trim()) {
       setFormError('Enter a read-only SELECT query. A returned row blocks the submission.');
+      return;
+    }
+    if (queryMode && queryPreview?.signature !== queryPreviewSignature(scheme.code, editing)) {
+      setFormError('Validate the query and review its generated procedure branch before saving this rule.');
       return;
     }
     if (!queryMode && !conditions.length) {
@@ -218,6 +249,34 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
       : [...validations, cleanRule]);
     setFormError('');
     setEditing(null);
+    setQueryPreview(null);
+  }
+
+  async function previewQuery() {
+    if (!editing || !editing.queryText?.trim()) {
+      setFormError('Enter a read-only SELECT query before validating it.');
+      return;
+    }
+    setIsPreviewingQuery(true);
+    setFormError('');
+    try {
+      const moduleValidations = [...validations.filter((item) => item.id !== editing.id), editing];
+      const result = await previewModuleValidation(
+        { ...scheme, fields, moduleValidations },
+        editing.queryText,
+        editing.failureMessage,
+      );
+      setQueryPreview({
+        signature: queryPreviewSignature(scheme.code, editing),
+        querySql: result.querySql,
+        branchSql: result.branchSql,
+      });
+    } catch (error) {
+      setQueryPreview(null);
+      setFormError(error instanceof Error ? error.message : 'Validating the module query failed.');
+    } finally {
+      setIsPreviewingQuery(false);
+    }
   }
 
   return (
@@ -234,7 +293,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
           <h3 className="font-semibold text-foreground">Configured rules</h3>
           <p className="mt-1 text-xs text-muted-foreground">{validations.length} validation rule{validations.length === 1 ? '' : 's'} across {modules.length} module{modules.length === 1 ? '' : 's'}.</p>
         </div>
-        <Button type="button" size="sm" className="gap-2" disabled={!modules.length} onClick={() => { setEditing(newRule(modules)); setFormError(''); }}>
+        <Button type="button" size="sm" className="gap-2" disabled={!modules.length} onClick={() => { setEditing(newRule(modules)); setFormError(''); setQueryPreview(null); }}>
           <Plus className="h-4 w-4" />Add module rule
         </Button>
       </div>
@@ -269,7 +328,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                     <p className="mt-2 text-xs text-rose-700">Blocks with: {rule.failureMessage}</p>
                   </div>
                   <div className="flex gap-1">
-                    <Button type="button" size="sm" variant="outline" onClick={() => { setEditing({ ...rule, conditions: rule.conditions.map((condition) => ({ ...condition })) }); setFormError(''); }}>Edit</Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => { setEditing({ ...rule, conditions: rule.conditions.map((condition) => ({ ...condition })) }); setFormError(''); setQueryPreview(null); }}>Edit</Button>
                     <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={`Delete ${rule.name}`} onClick={() => onChange(validations.filter((item) => item.id !== rule.id))}><Trash2 className="h-4 w-4" /></Button>
                   </div>
                 </div>
@@ -279,7 +338,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
         </div>
       )}
 
-      <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) { setEditing(null); setFormError(''); } }}>
+      <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) { setEditing(null); setFormError(''); setQueryPreview(null); } }}>
         <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
           <DialogHeader><DialogTitle>{validations.some((item) => item.id === editing?.id) ? 'Edit module validation' : 'Add module validation'}</DialogTitle></DialogHeader>
           {editing && (
@@ -314,11 +373,45 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                       className="mt-1.5 min-h-48 font-mono text-xs leading-5"
                       spellCheck={false}
                     />
+                    <Button type="button" size="sm" variant="outline" className="mt-2" onClick={previewQuery} disabled={isPreviewingQuery}>
+                      {isPreviewingQuery ? 'Validating…' : 'Validate query and preview procedure branch'}
+                    </Button>
                     <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
                       <p><strong>Rule meaning:</strong> if this query returns one or more rows, the submission is blocked.</p>
                       <p><strong>Available procedure values:</strong> <code>p_payload</code> (current module JSON), <code>p_scheme_code</code>, and <code>p_module_id</code>.</p>
                       <p>Use one <code>SELECT 1 FROM … WHERE …</code> query. It can read application tables and join them. Writes, system schemas, comments, multiple statements, nested SELECTs, and unsafe functions are rejected.</p>
                     </div>
+                    <details className="mt-2 rounded-md border border-slate-200 bg-white p-3">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                        Browse MySQL tables and fields{tableCatalog.length ? ` (${tableCatalog.length})` : ''}
+                      </summary>
+                      {isLoadingTableCatalog ? (
+                        <p className="mt-2 text-xs text-slate-500">Loading tables…</p>
+                      ) : tableCatalogError ? (
+                        <p className="mt-2 text-xs text-amber-700">{tableCatalogError} Run this editor with the local MySQL app to browse tables.</p>
+                      ) : (
+                        <div className="mt-2 max-h-56 space-y-2 overflow-auto">
+                          {tableCatalog.map((table) => (
+                            <div key={table.name} className="rounded bg-slate-50 px-2 py-1.5 text-xs">
+                              <p className="font-mono font-semibold text-slate-800">{table.name}</p>
+                              <p className="mt-0.5 break-words font-mono leading-5 text-slate-500">{table.columns.join(', ')}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </details>
+                    {queryPreview?.signature === queryPreviewSignature(scheme.code, editing) && (
+                      <div className="mt-3 space-y-2">
+                        <div>
+                          <p className="mb-1 text-xs font-semibold text-slate-700">Validated query</p>
+                          <pre className="max-h-32 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">{queryPreview.querySql}</pre>
+                        </div>
+                        <div>
+                          <p className="mb-1 text-xs font-semibold text-slate-700">Generated scheme branch</p>
+                          <pre className="max-h-48 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">{queryPreview.branchSql}</pre>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -452,12 +545,12 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
 
               <div>
                 <Label htmlFor="module-validation-message">Block message</Label>
-                <Textarea id="module-validation-message" maxLength={2000} value={editing.failureMessage} onChange={(event) => setEditing({ ...editing, failureMessage: event.target.value })} placeholder="An approved claim for this CGPAN is required before recovery." className="mt-1.5 min-h-20" />
+                <Textarea id="module-validation-message" maxLength={2000} value={editing.failureMessage} onChange={(event) => setEditing({ ...editing, failureMessage: event.target.value })} placeholder="This response does not meet the scheme requirement." className="mt-1.5 min-h-20" />
               </div>
               {formError && <p className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p>}
             </div>
           )}
-          <DialogFooter><Button type="button" variant="outline" onClick={() => setEditing(null)}>Cancel</Button><Button type="button" onClick={saveRule}>Save rule</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => { setEditing(null); setQueryPreview(null); }}>Cancel</Button><Button type="button" onClick={saveRule} disabled={isPreviewingQuery}>Save rule</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

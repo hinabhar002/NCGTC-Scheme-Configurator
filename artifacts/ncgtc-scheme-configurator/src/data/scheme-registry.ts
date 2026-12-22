@@ -18,6 +18,43 @@ export interface SchemeAuditEvent {
   timestamp: string;
 }
 
+export interface ModuleValidationPreview {
+  querySql: string;
+  branchSql: string;
+}
+
+export interface ModuleValidationTable {
+  name: string;
+  columns: string[];
+}
+
+export async function fetchModuleValidationTables(): Promise<ModuleValidationTable[]> {
+  const response = await fetch(`${API_BASE_PATH}/scheme-registry/module-validation-tables`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Loading MySQL validation tables failed: ${response.status}`);
+  }
+  const result = await response.json() as { tables?: ModuleValidationTable[] };
+  return result.tables || [];
+}
+
+export async function previewModuleValidation(
+  scheme: object,
+  queryText: string,
+  failureMessage: string,
+): Promise<ModuleValidationPreview> {
+  const response = await fetch(`${API_BASE_PATH}/scheme-registry/module-validation-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scheme, queryText, failureMessage }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Validating the module query failed: ${response.status}`);
+  }
+  return await response.json() as ModuleValidationPreview;
+}
+
 export async function fetchSchemeRegistry(): Promise<SchemeRegistrySnapshot | null> {
   const response = await fetch(`${API_BASE_PATH}/scheme-registry`);
   if (!response.ok) {

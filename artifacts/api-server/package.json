@@ -8,6 +8,7 @@
     "build": "node ./build.mjs",
     "validate-contract": "pnpm run build && node ./dist/contract-validation.mjs",
     "test:mysql-module-validations": "node --experimental-strip-types ../../scripts/mysql-module-validation-regression.mjs",
+    "test:mysql-module-storage": "node --experimental-strip-types ../../scripts/mysql-module-storage-regression.mjs",
     "test:mysql-legacy-tables": "node --experimental-strip-types ../../scripts/mysql-legacy-tables-regression.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"

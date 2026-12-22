@@ -98,7 +98,7 @@ export function createMysqlPhysicalMasterSql(tableName: string): string {
     \`address\` TEXT NULL,
     \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (\`master_code\`),
-    KEY \`idx_master_parent\` (\`parent_code\`),
-    KEY \`idx_master_state_district\` (\`state_code\`, \`district_code\`)
+    KEY \`idx_master_parent\` (\`parent_code\`(128)),
+    KEY \`idx_master_state_district\` (\`state_code\`(64), \`district_code\`(64))
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 }
