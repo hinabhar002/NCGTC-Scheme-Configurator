@@ -5,6 +5,7 @@ import process from "node:process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { generateValidationProcedures } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
+import { validateModuleValidationQuery } from "../artifacts/api-server/src/lib/module-validation-query.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -93,6 +94,60 @@ assert.throws(
   }]),
   /outside its target module/,
   "validation rules must not reference fields outside their target module",
+);
+
+const querySchema = {
+  scheme_responses: ["scheme_code", "module_id", "cgpan", "payload"],
+};
+const queryScheme = {
+  ...scheme,
+  moduleValidations: [{
+    id: "no-duplicate-cgpan",
+    moduleId: "scheme-workflow-recovery",
+    name: "Prevent duplicate recovery entries",
+    failureMessage: "A recovery entry already exists for this CGPAN.",
+    conditions: [],
+    queryText: `SELECT 1
+      FROM scheme_responses r
+      WHERE r.scheme_code = p_scheme_code
+        AND r.module_id = 'scheme-workflow-recovery'
+        AND r.cgpan = JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.recovery_cgpan'))`,
+  }],
+};
+const queryProcedure = generateValidationProcedures([queryScheme], querySchema)
+  .find((item) => item.name.startsWith("sp_validate_recovery_"));
+assert.ok(queryProcedure?.sql.includes("IF EXISTS (SELECT 1 FROM `scheme_responses`"), "read-only queries should compile into module-specific procedure branches");
+assert.ok(queryProcedure?.sql.includes("`p_scheme_code`"), "procedure parameters should remain available to custom validation queries");
+assert.ok(queryProcedure?.sql.includes("JSON_EXTRACT(`p_payload`"), "current response values should be available through the JSON payload parameter");
+assert.match(
+  validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code", querySchema),
+  /^SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`\.`scheme_code` = `p_scheme_code`$/,
+  "safe query text should be normalized before procedure compilation",
+);
+assert.throws(
+  () => validateModuleValidationQuery("DELETE FROM scheme_responses", querySchema),
+  /SELECT queries only/,
+  "data-changing statements must be rejected",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM information_schema.tables", querySchema),
+  /current application database only/,
+  "system schemas must be rejected",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE SLEEP(1) = 0", querySchema),
+  /function SLEEP is not allowed/,
+  "non-allowlisted and potentially expensive functions must be rejected",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE r.private_column = 1", querySchema),
+  /unknown field/,
+  "queries must reference actual table columns",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM scheme_responses; DROP TABLE scheme_responses", querySchema),
+  /one read-only SELECT/,
+  "multiple statements must be rejected",
 );
 console.info("Module-validation compiler regression passed: module procedure, NCGTC-only approval checks, same-CGPAN lookup, and SQL-safety checks.");
 

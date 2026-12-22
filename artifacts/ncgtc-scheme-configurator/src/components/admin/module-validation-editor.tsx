@@ -63,6 +63,7 @@ function newRule(modules: ValidationModule[]): SchemeModuleValidation {
     name: '',
     failureMessage: 'This submission does not meet the configured module validation.',
     conditions: [],
+    queryText: '',
   };
 }
 
@@ -117,6 +118,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
   const [formError, setFormError] = useState('');
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
   const conditions = editing?.conditions || [];
+  const queryMode = editing?.queryText !== undefined;
 
   function updateCondition(id: string, patch: Partial<SchemeModuleValidationCondition>) {
     if (!editing) return;
@@ -145,11 +147,15 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
       setFormError('Enter the message shown when the validation blocks a submission.');
       return;
     }
-    if (!conditions.length) {
+    if (queryMode && !editing.queryText?.trim()) {
+      setFormError('Enter a read-only SELECT query. A returned row blocks the submission.');
+      return;
+    }
+    if (!queryMode && !conditions.length) {
       setFormError('Add at least one condition.');
       return;
     }
-    for (const condition of conditions) {
+    for (const condition of queryMode ? [] : conditions) {
       if (condition.kind === 'currentField') {
         if (!condition.fieldKey || !targetModule.fields.some((field) => field.key === condition.fieldKey)) {
           setFormError('Choose a current-submission field for every current-field condition.');
@@ -200,6 +206,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
       ...editing,
       name: editing.name.trim(),
       failureMessage: editing.failureMessage.trim(),
+      ...(queryMode ? { queryText: editing.queryText?.trim() || '' } : {}),
       conditions: editing.conditions.map((condition) => ({
         ...condition,
         value: condition.value?.trim() || undefined,
@@ -218,7 +225,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
       <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm leading-6 text-indigo-950">
         <p className="font-semibold">Module-level validation rules</p>
         <p className="mt-1 text-indigo-900">
-          Add reusable checks that run before a module accepts a form or Excel row. A rule can require an NCGTC-approved claim with the same CGPAN, or match other fields from an earlier module. Conditions within a rule are combined with AND. The app compiles these settings into one safe MySQL validation procedure per module. Executable SQL is not accepted.
+          Each module has one MySQL validation procedure, with a separate branch for every scheme code. New rules use a restricted, read-only SQL query and can inspect any table in the application database. The query is parsed against the live table and column names before the procedure is updated.
         </p>
       </div>
 
@@ -238,7 +245,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
         </div>
       ) : validations.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          No module-level rules yet. Add a rule such as “Recovery requires an approved claim for the same CGPAN.”
+          No module-level rules yet. Add a read-only query to define a business check for one module.
         </div>
       ) : (
         <div className="space-y-3">
@@ -252,9 +259,13 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                       <h4 className="font-semibold text-slate-900">{rule.name}</h4>
                       <Badge variant="secondary">{module?.flow || 'Missing module'}</Badge>
                     </div>
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">
-                      {rule.conditions.map((condition) => <li key={condition.id}>{describeCondition(condition, modules)}</li>)}
-                    </ul>
+                    {rule.queryText !== undefined ? (
+                      <pre className="mt-2 max-h-28 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">{rule.queryText || 'Query not entered'}</pre>
+                    ) : (
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">
+                        {rule.conditions.map((condition) => <li key={condition.id}>{describeCondition(condition, modules)}</li>)}
+                      </ul>
+                    )}
                     <p className="mt-2 text-xs text-rose-700">Blocks with: {rule.failureMessage}</p>
                   </div>
                   <div className="flex gap-1">
@@ -276,7 +287,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <Label htmlFor="module-validation-name">Rule name</Label>
-                  <Input id="module-validation-name" maxLength={255} value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} placeholder="Recovery requires an approved claim" className="mt-1.5" />
+                    <Input id="module-validation-name" maxLength={255} value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} placeholder="Prevent duplicate submissions" className="mt-1.5" />
                 </div>
                 <div>
                   <Label>Applies before this module</Label>
@@ -290,6 +301,27 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                 </div>
               </div>
 
+              {queryMode ? (
+                <div className="space-y-3">
+                  <div>
+                    <Label htmlFor="module-validation-query">Read-only SQL query</Label>
+                    <Textarea
+                      id="module-validation-query"
+                      maxLength={12000}
+                      value={editing.queryText || ''}
+                      onChange={(event) => setEditing({ ...editing, queryText: event.target.value })}
+                      placeholder={"SELECT 1\nFROM scheme_responses r\nWHERE r.scheme_code = p_scheme_code\n  AND r.module_id = 'scheme-workflow-new-cg'\n  AND r.cgpan = JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.cgpan'))"}
+                      className="mt-1.5 min-h-48 font-mono text-xs leading-5"
+                      spellCheck={false}
+                    />
+                    <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                      <p><strong>Rule meaning:</strong> if this query returns one or more rows, the submission is blocked.</p>
+                      <p><strong>Available procedure values:</strong> <code>p_payload</code> (current module JSON), <code>p_scheme_code</code>, and <code>p_module_id</code>.</p>
+                      <p>Use one <code>SELECT 1 FROM … WHERE …</code> query. It can read application tables and join them. Writes, system schemas, comments, multiple statements, nested SELECTs, and unsafe functions are rejected.</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div><h4 className="text-sm font-semibold text-slate-900">Conditions</h4><p className="mt-1 text-xs text-slate-500">Every condition must pass. Use an earlier response condition to match a key such as CGPAN across modules.</p></div>
@@ -416,6 +448,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                   );
                 })}
               </div>
+              )}
 
               <div>
                 <Label htmlFor="module-validation-message">Block message</Label>

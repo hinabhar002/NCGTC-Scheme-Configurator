@@ -1,0 +1,155 @@
+import sqlParserPackage from "node-sql-parser";
+
+const parser = new sqlParserPackage.Parser();
+const allowedFunctions = new Set([
+  "ABS",
+  "CEIL",
+  "CHAR_LENGTH",
+  "COALESCE",
+  "CONVERT",
+  "FLOOR",
+  "IFNULL",
+  "JSON_EXTRACT",
+  "JSON_UNQUOTE",
+  "LENGTH",
+  "LOWER",
+  "NULLIF",
+  "ROUND",
+  "TRIM",
+  "UPPER",
+]);
+const procedureParameters = new Set(["p_payload", "p_scheme_code", "p_module_id"]);
+
+export type ValidationQuerySchema = Record<string, string[]>;
+
+type SqlNode = Record<string, unknown> & { type?: string };
+
+function asNode(value: unknown): SqlNode | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as SqlNode : null;
+}
+
+function functionName(node: SqlNode): string {
+  const name = asNode(node["name"]);
+  const parts = Array.isArray(name?.["name"]) ? name["name"] as Array<Record<string, unknown>> : [];
+  return parts.map((part) => String(part["value"] || "")).join(".").toUpperCase();
+}
+
+function visit(node: unknown, callback: (value: SqlNode) => void, seen = new Set<object>()): void {
+  if (Array.isArray(node)) {
+    for (const item of node) visit(item, callback, seen);
+    return;
+  }
+  const object = asNode(node);
+  if (!object || seen.has(object)) return;
+  seen.add(object);
+  callback(object);
+  for (const value of Object.values(object)) visit(value, callback, seen);
+}
+
+function tableReferences(root: SqlNode, schema: ValidationQuerySchema): Map<string, Set<string>> {
+  const from = Array.isArray(root["from"]) ? root["from"] as Array<Record<string, unknown>> : [];
+  if (!from.length) throw new Error("The validation query must read at least one application table.");
+  const aliases = new Map<string, Set<string>>();
+  for (const source of from) {
+    if (typeof source["table"] !== "string" || source["db"]) {
+      throw new Error("Use tables from the current application database only; subqueries and other schemas are not allowed.");
+    }
+    const tableName = source["table"].toLowerCase();
+    const columns = schema[tableName];
+    if (!columns) throw new Error(`The validation query references a table that is not available in this application database: ${source["table"]}.`);
+    const alias = String(source["as"] || source["table"]).toLowerCase();
+    if (aliases.has(alias)) throw new Error(`The validation query uses the table alias ${alias} more than once.`);
+    const joinType = String(source["join"] || "").toUpperCase();
+    if (joinType && !["INNER JOIN", "LEFT JOIN", "RIGHT JOIN"].includes(joinType)) {
+      throw new Error("Use INNER, LEFT, or RIGHT joins in module validation queries.");
+    }
+    aliases.set(alias, new Set(columns.map((column) => column.toLowerCase())));
+  }
+  return aliases;
+}
+
+function validateTree(root: SqlNode, aliases: Map<string, Set<string>>): void {
+  const rootFrom = root["from"] as Array<Record<string, unknown>>;
+  const joinedAliases = new Set(aliases.keys());
+  visit(root, (node) => {
+    const type = String(node["type"] || "").toLowerCase();
+    if (type === "select" && node !== root) {
+      throw new Error("Nested SELECT statements are not allowed in module validations.");
+    }
+    if (type === "function") {
+      const name = functionName(node);
+      if (!allowedFunctions.has(name)) throw new Error(`The SQL function ${name || "(unknown)"} is not allowed in module validations.`);
+      if (node["over"]) throw new Error("Window functions are not allowed in module validations.");
+    }
+    if (type === "column_ref") {
+      const column = String(node["column"] || "").toLowerCase();
+      const qualifier = String(node["table"] || "").toLowerCase();
+      if (!qualifier && procedureParameters.has(column)) return;
+      if (column === "*" || node["db"]) throw new Error("Use explicit application fields in module validation queries.");
+      if (qualifier) {
+        const columns = aliases.get(qualifier);
+        if (!columns) throw new Error(`The validation query references an unknown table alias: ${qualifier}.`);
+        if (!columns.has(column)) throw new Error(`The validation query references an unknown field: ${qualifier}.${column}.`);
+        return;
+      }
+      if (procedureParameters.has(column)) return;
+      const matches = Array.from(aliases.values()).filter((columns) => columns.has(column));
+      if (!matches.length) throw new Error(`The validation query references a field that is not present in its application tables: ${column}.`);
+      if (matches.length > 1 && rootFrom.length > 1) {
+        throw new Error(`Qualify ${column} with its table alias because more than one joined table has that field.`);
+      }
+    }
+    if (["user_variable", "system_variable", "into", "outfile", "dumpfile", "load_file", "assignment"].includes(type)) {
+      throw new Error("Variables, file access, and data-changing expressions are not allowed in module validations.");
+    }
+  });
+
+  for (const source of rootFrom) {
+    if (source["join"] && !source["on"] && !source["using"]) {
+      throw new Error("Every joined table must have an ON or USING condition.");
+    }
+  }
+}
+
+export function validateModuleValidationQuery(
+  input: string,
+  schema: ValidationQuerySchema,
+): string {
+  const sql = input.trim().replace(/;\s*$/, "").trim();
+  if (!sql) throw new Error("Enter a read-only SELECT query for this module validation.");
+  if (sql.length > 12000) throw new Error("Module validation queries must be 12,000 characters or fewer.");
+  if (sql.includes(";") || /--|\/\*|\*\/|(^|\s)#/.test(sql)) {
+    throw new Error("Use one SQL query without comments or statement separators.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = parser.astify(sql, { database: "MySQL" });
+  } catch {
+    throw new Error("The module validation query is not valid MySQL SELECT syntax.");
+  }
+  if (Array.isArray(parsed)) throw new Error("Only one read-only SELECT query is allowed.");
+  const root = asNode(parsed);
+  if (!root || String(root["type"] || "").toLowerCase() !== "select") {
+    throw new Error("Module validations accept SELECT queries only.");
+  }
+  const projection = Array.isArray(root["columns"]) ? root["columns"] as Array<Record<string, unknown>> : [];
+  const expression = asNode(projection[0]?.["expr"]);
+  if (
+    projection.length !== 1 ||
+    expression?.["type"] !== "number" ||
+    String(expression["value"]) !== "1" ||
+    root["with"] ||
+    root["distinct"] ||
+    root["groupby"] ||
+    root["having"] ||
+    root["orderby"] ||
+    root["limit"] ||
+    root["locking_read"] ||
+    asNode(root["into"])?.["table"]
+  ) {
+    throw new Error("Write the query as SELECT 1 FROM ... WHERE ...; one matching row will block the submission.");
+  }
+  const aliases = tableReferences(root, schema);
+  validateTree(root, aliases);
+  return parser.sqlify(root as unknown as Parameters<typeof parser.sqlify>[0], { database: "MySQL" }).replace(/;\s*$/, "");
+}

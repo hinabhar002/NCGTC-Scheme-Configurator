@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { validateModuleValidationQuery, type ValidationQuerySchema } from "./module-validation-query.ts";
 
 interface PlainRule {
   operator: "required" | "min" | "max" | "greaterThan" | "lessThan" | "between";
@@ -40,6 +41,7 @@ interface ModuleValidationLike extends Record<string, unknown> {
   name?: unknown;
   failureMessage?: unknown;
   conditions?: unknown;
+  queryText?: unknown;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -273,9 +275,16 @@ function moduleRuleStatement(
   targetFields: SchemeFieldLike[],
   allFields: SchemeFieldLike[],
   schemeCode: string,
+  querySchema?: ValidationQuerySchema,
 ): string {
   const message = String(rule["failureMessage"] || "").trim();
   if (!message) throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} needs a block message.`);
+  const queryText = String(rule["queryText"] || "").trim();
+  if (queryText) {
+    if (!querySchema) throw new Error("A current MySQL application schema is required to compile module validation queries.");
+    const query = validateModuleValidationQuery(queryText, querySchema);
+    return `IF EXISTS (${query}) THEN ${signalStatement(message)} END IF;`;
+  }
   const conditions = moduleRuleConditions(rule, targetFields, allFields, schemeCode);
   return `IF NOT (${conditions.join(" AND ")}) THEN ${signalStatement(message)} END IF;`;
 }
@@ -348,7 +357,10 @@ export function validationProcedureHasBranch(moduleId: string, scheme: SchemeLik
   return fields.some((field) => procedureName(moduleKey(String(field["flow"] || "General Submission"))) === procedure);
 }
 
-export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ name: string; sql: string }> {
+export function generateValidationProcedures(
+  schemes: SchemeLike[],
+  querySchema?: ValidationQuerySchema,
+): Array<{ name: string; sql: string }> {
   const grouped = new Map<string, Array<{
     schemeCode: string;
     moduleIds: string[];
@@ -430,6 +442,7 @@ export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ nam
           branch.fields,
           branch.allFields,
           branch.schemeCode,
+          querySchema,
         )),
       ];
       const statements = tests.length ? tests.join("\n    ") : "DO 0;";

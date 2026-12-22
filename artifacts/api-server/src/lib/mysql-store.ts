@@ -16,6 +16,19 @@ import {
   schemeDataTableForModule,
   type MysqlSchemeDataTable,
 } from "./mysql-scheme-data-tables";
+import type { ValidationQuerySchema } from "./module-validation-query";
+import {
+  buildMysqlModuleResponseInsert,
+  collectMysqlModuleResponseFields,
+  createMysqlModuleResponseTableSql,
+  moduleFieldColumnName,
+  moduleKeyForFlow,
+  type MysqlModuleResponseField,
+} from "./mysql-module-response-tables";
+import {
+  collectMysqlPhysicalMasters,
+  createMysqlPhysicalMasterSql,
+} from "./mysql-master-tables";
 
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
@@ -56,6 +69,22 @@ function getPool(): Pool {
     timezone: "Z",
   });
   return pool;
+}
+
+async function readValidationQuerySchema(db: Pool | PoolConnection): Promise<ValidationQuerySchema> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT TABLE_NAME, COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+     ORDER BY TABLE_NAME, ORDINAL_POSITION`,
+  );
+  const schema: ValidationQuerySchema = {};
+  for (const row of rows) {
+    const tableName = String(row["TABLE_NAME"]).toLowerCase();
+    schema[tableName] ||= [];
+    schema[tableName].push(String(row["COLUMN_NAME"]));
+  }
+  return schema;
 }
 
 export async function initializeMysqlStore(): Promise<void> {
@@ -183,12 +212,70 @@ export async function initializeMysqlStore(): Promise<void> {
       module_id VARCHAR(191) NOT NULL,
       rule_name VARCHAR(255) NOT NULL,
       failure_message TEXT NOT NULL,
+      query_text LONGTEXT NULL,
       conditions JSON NOT NULL,
       display_order INT NOT NULL,
       PRIMARY KEY (scheme_code, rule_id),
       KEY idx_module_validation_target (scheme_code, module_id, display_order)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS mli_user (
+      mli_user_id VARCHAR(191) PRIMARY KEY,
+      mli_id VARCHAR(191) NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      email VARCHAR(320) NOT NULL,
+      role VARCHAR(64) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      created_at DATETIME(3) NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_mli_user_owner_status (mli_id, status),
+      KEY idx_mli_user_email (email),
+      CONSTRAINT fk_mli_user_master FOREIGN KEY (mli_id) REFERENCES mli_master (mli_id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS module_response_table_registry (
+      module_key VARCHAR(100) PRIMARY KEY,
+      display_name VARCHAR(191) NOT NULL,
+      table_name VARCHAR(64) NOT NULL UNIQUE,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_module_field_columns (
+      scheme_code VARCHAR(100) NOT NULL,
+      module_key VARCHAR(100) NOT NULL,
+      field_key VARCHAR(191) NOT NULL,
+      field_type VARCHAR(64) NOT NULL,
+      table_name VARCHAR(64) NOT NULL,
+      column_name VARCHAR(64) NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (scheme_code, module_key, field_key, field_type),
+      KEY idx_module_field_columns_table (table_name, column_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS master_table_registry (
+      scope_key VARCHAR(191) PRIMARY KEY,
+      scope_type VARCHAR(16) NOT NULL,
+      scheme_code VARCHAR(100) NULL,
+      master_key VARCHAR(100) NOT NULL,
+      table_name VARCHAR(64) NOT NULL UNIQUE,
+      label VARCHAR(255) NOT NULL,
+      source TEXT NOT NULL,
+      version_date VARCHAR(32) NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_master_table_scope (scope_type, scheme_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  const [queryTextColumn] = await db.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_module_validations' AND COLUMN_NAME = 'query_text'`,
+  );
+  if (queryTextColumn.length === 0) {
+    await db.query("ALTER TABLE scheme_module_validations ADD COLUMN query_text LONGTEXT NULL AFTER failure_message");
+  }
   const [customValidationColumn] = await db.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_field_master' AND COLUMN_NAME = 'custom_validation'`,
@@ -237,6 +324,8 @@ export async function initializeMysqlStore(): Promise<void> {
   await db.query("SELECT 1");
   const [schemeRows] = await db.query<RowDataPacket[]>("SELECT data FROM scheme_master");
   const schemes = schemeRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  const [sharedMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
+  const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
   for (const scheme of schemes) {
     const schemeCode = String(scheme["code"] || "").toUpperCase();
     const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
@@ -257,12 +346,134 @@ export async function initializeMysqlStore(): Promise<void> {
     }
   }
   await ensureLegacyTablesForSchemes(db, schemes);
-  await replaceValidationProcedures(generateValidationProcedures(schemes));
+  await ensureSharedModuleResponseTables(db, schemes);
+  await ensureMysqlPhysicalMasterTables(db, schemes, sharedMasters);
+  await migrateMliUsersFromLegacyJson(db);
+  await replaceValidationProcedures(generateValidationProcedures(schemes, await readValidationQuerySchema(db)));
 }
 
 function parseJson<T>(value: unknown): T {
   if (typeof value === "string") return JSON.parse(value) as T;
   return value as T;
+}
+
+async function ensureSharedModuleResponseTables(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+): Promise<MysqlModuleResponseField[]> {
+  const fields = collectMysqlModuleResponseFields(schemes);
+  const byTable = new Map<string, MysqlModuleResponseField[]>();
+  for (const field of fields) {
+    byTable.set(field.tableName, [...(byTable.get(field.tableName) || []), field]);
+  }
+  for (const [tableName, tableFields] of byTable) {
+    await db.query(createMysqlModuleResponseTableSql(tableName, tableFields));
+    const [columnRows] = await db.execute<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
+    );
+    const existing = new Set(columnRows.map((row) => String(row["COLUMN_NAME"]).toLowerCase()));
+    const coreColumns = new Set([
+      "response_id", "scheme_code", "scheme_version", "module_id", "mli_id", "cgpan", "channel_type",
+      "source_name", "row_number", "payload", "validation_messages", "status", "approval_decision",
+      "approval_decided_at", "approval_decided_by", "submitted_at", "created_at",
+    ]);
+    const added = new Set<string>();
+    for (const field of tableFields) {
+      const column = field.columnName.toLowerCase();
+      if (coreColumns.has(column) || existing.has(column) || added.has(column)) continue;
+      await db.query(`ALTER TABLE \`${tableName}\` ADD COLUMN \`${field.columnName}\` ${field.mysqlType} NULL`);
+      added.add(column);
+    }
+  }
+  const modules = new Map<string, string>();
+  for (const field of fields) modules.set(field.moduleKey, field.flow);
+  for (const [moduleKey, displayName] of modules) {
+    const tableName = fields.find((field) => field.moduleKey === moduleKey)!.tableName;
+    await db.execute(
+      `INSERT INTO module_response_table_registry (module_key, display_name, table_name)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), table_name = VALUES(table_name)`,
+      [moduleKey, displayName, tableName],
+    );
+  }
+  for (const field of fields) {
+    await db.execute(
+      `INSERT INTO scheme_module_field_columns
+        (scheme_code, module_key, field_key, field_type, table_name, column_name)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE table_name = VALUES(table_name), column_name = VALUES(column_name)`,
+      [field.schemeCode, field.moduleKey, field.fieldKey, field.fieldType, field.tableName, field.columnName],
+    );
+  }
+  return fields;
+}
+
+async function ensureMysqlPhysicalMasterTables(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+  sharedMasters: Array<Record<string, unknown>>,
+): Promise<void> {
+  const masters = collectMysqlPhysicalMasters(schemes, sharedMasters);
+  for (const master of masters) {
+    await db.query(createMysqlPhysicalMasterSql(master.tableName));
+    await db.execute(
+      `INSERT INTO master_table_registry
+        (scope_key, scope_type, scheme_code, master_key, table_name, label, source, version_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         scope_type = VALUES(scope_type), scheme_code = VALUES(scheme_code), master_key = VALUES(master_key),
+         table_name = VALUES(table_name), label = VALUES(label), source = VALUES(source), version_date = VALUES(version_date)`,
+      [
+        master.scopeKey, master.scopeType, master.schemeCode, master.masterKey, master.tableName,
+        master.label, master.source, master.versionDate,
+      ],
+    );
+    for (const value of master.values) {
+      await db.execute(
+        `INSERT INTO \`${master.tableName}\`
+          (master_code, label, is_active, parent_code, state_code, district_code, address)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE label = VALUES(label), is_active = VALUES(is_active),
+           parent_code = VALUES(parent_code), state_code = VALUES(state_code),
+           district_code = VALUES(district_code), address = VALUES(address)`,
+        [
+          value.code, value.label, value.active ? 1 : 0, value.parentCode,
+          value.stateCode, value.districtCode, value.address,
+        ],
+      );
+    }
+  }
+}
+
+async function migrateMliUsersFromLegacyJson(db: Pool | PoolConnection): Promise<void> {
+  const [rows] = await db.query<RowDataPacket[]>("SELECT mli_id, users FROM mli_master");
+  for (const row of rows) {
+    const mliId = String(row["mli_id"] || "");
+    const users = parseJson<unknown[]>(row["users"]);
+    if (!mliId || !Array.isArray(users)) continue;
+    for (const item of users) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const user = item as Record<string, unknown>;
+      const userId = String(user["id"] || "").trim();
+      if (!userId) continue;
+      const createdAtValue = user["createdAt"] ? new Date(String(user["createdAt"])) : new Date();
+      const createdAt = Number.isNaN(createdAtValue.getTime()) ? new Date() : createdAtValue;
+      await db.execute(
+        `INSERT IGNORE INTO mli_user (mli_user_id, mli_id, name, email, role, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId,
+          mliId,
+          String(user["name"] || ""),
+          String(user["email"] || ""),
+          String(user["role"] || "Maker"),
+          String(user["status"] || "active"),
+          createdAt,
+        ],
+      );
+    }
+  }
 }
 
 function schemeDataTables(scheme: Record<string, unknown>): MysqlSchemeDataTable[] {
@@ -297,13 +508,30 @@ export async function readSchemeRegistry(): Promise<SchemeRegistrySnapshot | nul
   if (rows.length === 0) return null;
   const schemes = rows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
   const [mliRows] = await db.query<RowDataPacket[]>("SELECT mli_id, mli_code, bank_name, bank_sector, status, users FROM mli_master ORDER BY bank_name");
+  const [mliUserRows] = await db.query<RowDataPacket[]>(
+    "SELECT mli_user_id, mli_id, name, email, role, status, created_at FROM mli_user ORDER BY name",
+  );
+  const usersByMli = new Map<string, Array<Record<string, unknown>>>();
+  for (const row of mliUserRows) {
+    const mliId = String(row["mli_id"]);
+    usersByMli.set(mliId, [...(usersByMli.get(mliId) || []), {
+      id: String(row["mli_user_id"]),
+      name: String(row["name"]),
+      email: String(row["email"]),
+      role: String(row["role"]),
+      status: String(row["status"]),
+      createdAt: row["created_at"] instanceof Date
+        ? row["created_at"].toISOString()
+        : new Date(String(row["created_at"])).toISOString(),
+    }]);
+  }
   const mlis = mliRows.map((row) => ({
     id: row["mli_id"],
     mliCode: row["mli_code"],
     bankName: row["bank_name"],
     bankSector: row["bank_sector"],
     status: row["status"],
-    users: parseJson<unknown[]>(row["users"]),
+    users: usersByMli.get(String(row["mli_id"])) ?? parseJson<unknown[]>(row["users"]),
   }));
   const [masterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
   const sharedMasters = masterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
@@ -401,11 +629,18 @@ export async function readSchemeAuditHistory(): Promise<SchemeAuditEvent[]> {
 
 export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, actor: string): Promise<void> {
   const db = getPool();
-  const plannedProcedures = generateValidationProcedures(snapshot.schemes);
   const codes = snapshot.schemes.map((scheme) => String(scheme["code"] || "").toUpperCase());
   if (codes.some((code) => !code)) throw new Error("Every scheme requires a code before it can be saved.");
   if (new Set(codes).size !== codes.length) throw new Error("Scheme codes must be unique.");
   await ensureLegacyTablesForSchemes(db, snapshot.schemes);
+  let sharedMasters = snapshot.sharedMasters || [];
+  if (snapshot.sharedMasters === undefined) {
+    const [existingMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
+    sharedMasters = existingMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  }
+  await ensureSharedModuleResponseTables(db, snapshot.schemes);
+  await ensureMysqlPhysicalMasterTables(db, snapshot.schemes, sharedMasters);
+  const plannedProcedures = generateValidationProcedures(snapshot.schemes, await readValidationQuerySchema(db));
   const connection = await db.getConnection();
   let schemesChanged = false;
   try {
@@ -487,14 +722,15 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       for (const [order, rule] of moduleValidations.entries()) {
         await connection.execute(
           `INSERT INTO scheme_module_validations
-            (scheme_code, rule_id, module_id, rule_name, failure_message, conditions, display_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            (scheme_code, rule_id, module_id, rule_name, failure_message, query_text, conditions, display_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             code,
             String(rule["id"] || `rule-${order + 1}`),
             String(rule["moduleId"] || ""),
             String(rule["name"] || ""),
             String(rule["failureMessage"] || ""),
+            String(rule["queryText"] || "").trim() || null,
             JSON.stringify(Array.isArray(rule["conditions"]) ? rule["conditions"] : []),
             order,
           ],
@@ -509,24 +745,41 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       }
     }
 
+    await connection.query("DELETE FROM mli_user");
     await connection.query("DELETE FROM mli_master");
     for (const mli of snapshot.mlis) {
+      const mliId = String(mli["id"] || "");
       await connection.execute(
         "INSERT INTO mli_master (mli_id, mli_code, bank_name, bank_sector, status, users) VALUES (?, ?, ?, ?, ?, ?)",
         [
-          String(mli["id"] || ""), String(mli["mliCode"] || ""), String(mli["bankName"] || ""),
+          mliId, String(mli["mliCode"] || ""), String(mli["bankName"] || ""),
           String(mli["bankSector"] || ""), String(mli["status"] || "inactive"),
           JSON.stringify(Array.isArray(mli["users"]) ? mli["users"] : []),
         ],
       );
+      const users = Array.isArray(mli["users"]) ? mli["users"] as Array<Record<string, unknown>> : [];
+      for (const user of users) {
+        const userId = String(user["id"] || "").trim();
+        if (!userId) continue;
+        const createdAtValue = user["createdAt"] ? new Date(String(user["createdAt"])) : new Date();
+        const createdAt = Number.isNaN(createdAtValue.getTime()) ? new Date() : createdAtValue;
+        await connection.execute(
+          `INSERT INTO mli_user (mli_user_id, mli_id, name, email, role, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            userId, mliId, String(user["name"] || ""), String(user["email"] || ""),
+            String(user["role"] || "Maker"), String(user["status"] || "active"), createdAt,
+          ],
+        );
+      }
     }
     if (snapshot.sharedMasters !== undefined) {
-      await connection.query("DELETE FROM shared_master_data");
       for (const master of snapshot.sharedMasters) {
         const key = String(master["key"] || "").trim().toLowerCase();
         if (!key) throw new Error("Every shared master requires a key.");
         await connection.execute(
-          "INSERT INTO shared_master_data (master_key, data) VALUES (?, ?)",
+          `INSERT INTO shared_master_data (master_key, data) VALUES (?, ?)
+           ON DUPLICATE KEY UPDATE data = VALUES(data)`,
           [key, JSON.stringify(master)],
         );
       }
@@ -955,6 +1208,24 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
     await connection.execute(legacyInsert.sql, legacyInsert.parameters);
   }
   const createdAt = new Date();
+  const moduleResponseFields = collectMysqlModuleResponseFields([scheme]);
+  const moduleResponseInsert = buildMysqlModuleResponseInsert({
+    id: record.id,
+    schemeCode: record.schemeCode,
+    schemeVersion: Number(schemeRow["current_version"]),
+    moduleId: record.moduleId,
+    mliId: record.mliId,
+    cgpan,
+    channelType: record.channelType,
+    sourceName: record.sourceName,
+    rowNumber: record.rowNumber,
+    values,
+    validationMessages: record.validationMessages,
+    status: record.status,
+    submittedAt: record.submittedAt,
+    createdAt,
+  }, moduleResponseFields);
+  await connection.execute(moduleResponseInsert.sql, moduleResponseInsert.parameters);
   await connection.execute(
     `INSERT INTO scheme_responses
       (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at)
