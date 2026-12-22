@@ -159,7 +159,7 @@ CREATE TABLE scheme_responses (
   mli_id VARCHAR(191) NULL,
   channel_type VARCHAR(32) NOT NULL,
   source_name VARCHAR(255) NULL,
-  row_number INT NULL,
+  \`row_number\` INT NULL,
   payload JSON NOT NULL,
   validation_messages JSON NOT NULL,
   status VARCHAR(32) NOT NULL,
@@ -187,7 +187,7 @@ INSERT INTO scheme_mli_access (scheme_code, mli_id)
 VALUES ('TEST-SCHEME', 'test-mli-id');
 INSERT INTO scheme_responses
   (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type,
-   source_name, row_number, payload, validation_messages, status, submitted_at, created_at)
+   source_name, \`row_number\`, payload, validation_messages, status, submitted_at, created_at)
 VALUES
   ('response-restore-test', 'CGPAN-RESTORE-TEST', 'TEST-SCHEME', 3,
    'test-module-id', 'test-mli-id', 'portal', NULL, NULL,

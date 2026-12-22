@@ -16,3 +16,9 @@ Avoid literal `DEFAULT` values on `TEXT`, `LONGTEXT`, or `JSON` columns. MySQL 8
 **Why:** Local initialization stopped at the scheme field table, leaving only the first four core tables created.
 
 **How to apply:** Keep validation text columns nullable without defaults, and mirror schema changes in the local initializer and backup/restore integration fixtures.
+
+MySQL 8 treats `ROW_NUMBER` as reserved. Quote the `row_number` column in schema definitions and every SQL query that references it.
+
+**Why:** Local API startup failed while creating the shared response index table.
+
+**How to apply:** Keep the existing column name for compatibility, but escape it with backticks in MySQL DDL, selects, and inserts.

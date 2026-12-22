@@ -220,7 +220,7 @@ export async function initializeMysqlStore(): Promise<void> {
       mli_id VARCHAR(191) NULL,
       channel_type VARCHAR(32) NOT NULL,
       source_name VARCHAR(255) NULL,
-      row_number INT NULL,
+      \`row_number\` INT NULL,
       payload JSON NOT NULL,
       validation_messages JSON NOT NULL,
       status VARCHAR(32) NOT NULL,
@@ -556,7 +556,7 @@ async function backfillSharedModuleResponseTables(
   let lastId = "";
   while (true) {
     const [rows] = await db.execute<RowDataPacket[]>(
-      `SELECT id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number,
+      `SELECT id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, \`row_number\`,
               payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by,
               submitted_at, created_at
        FROM scheme_responses WHERE id > ? ORDER BY id LIMIT 500`,
@@ -1395,7 +1395,7 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
   await connection.execute(moduleResponseInsert.sql, moduleResponseInsert.parameters);
   await connection.execute(
     `INSERT INTO scheme_responses
-      (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at)
+      (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, \`row_number\`, payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
     [
       record.id, cgpan, record.schemeCode.toUpperCase(), Number(schemeRow["current_version"]), record.moduleId,
@@ -1443,7 +1443,7 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status,
+    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, \`row_number\`, payload, validation_messages, status,
             approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at
      FROM scheme_responses ${where} ORDER BY submitted_at DESC LIMIT 1000`,
     parameters,
@@ -1493,7 +1493,7 @@ export async function updateMysqlSubmissionDecision(
       }
     }
     const [rows] = await connection.execute<RowDataPacket[]>(
-      `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number,
+      `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, \`row_number\`,
               payload, validation_messages, status, approval_decision, approval_decided_at,
               approval_decided_by, submitted_at, created_at
        FROM scheme_responses WHERE id = ? LIMIT 1`,
