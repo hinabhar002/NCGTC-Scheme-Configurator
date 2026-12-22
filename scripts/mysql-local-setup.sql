@@ -19,6 +19,18 @@ CREATE DATABASE IF NOT EXISTS ncgtc_local
 -- Optional integration test against a disposable MySQL server/database. Use
 -- separate test-server credentials with permission to create and drop databases;
 -- never point MYSQL_TEST_* at a production or important local server:
+--   MYSQL_LOCAL_INIT_TEST_ALLOW_CREATE_DROP=1
+--   MYSQL_TEST_HOST=127.0.0.1
+--   MYSQL_TEST_PORT=3306
+--   MYSQL_TEST_USER=mysql_test_admin
+--   MYSQL_TEST_PASSWORD=<test-server-password>
+--   pnpm --filter @workspace/api-server test:mysql-local-initializer
+-- The test creates an empty ncgtc_local_init_it_* database, starts the local API
+-- initializer, stores fixture scheme data, removes only generated dynamic tables
+-- and procedures in that database, then restarts the initializer and verifies
+-- that those structures are recreated. It drops only its generated database.
+--
+-- Backup/restore integration test:
 --   MYSQL_BACKUP_TEST_ALLOW_CREATE_DROP=1
 --   MYSQL_TEST_HOST=127.0.0.1
 --   MYSQL_TEST_PORT=3306

@@ -1,0 +1,405 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import net from "node:net";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const apiServerDir = path.join(rootDir, "artifacts", "api-server");
+const require = createRequire(import.meta.url);
+const mysql = require(require.resolve("mysql2/promise", { paths: [apiServerDir] }));
+
+const coreTables = [
+  "scheme_master",
+  "scheme_versions",
+  "scheme_audit_history",
+  "shared_master_data",
+  "scheme_field_master",
+  "mli_master",
+  "scheme_mli_access",
+  "scheme_responses",
+  "scheme_response_sequences",
+  "scheme_validation_procedure_registry",
+  "scheme_module_validations",
+  "mli_user",
+  "module_response_table_registry",
+  "scheme_module_field_columns",
+  "master_table_registry",
+];
+
+function testConfig() {
+  if (process.env["MYSQL_LOCAL_INIT_TEST_ALLOW_CREATE_DROP"] !== "1") {
+    console.info(
+      "MySQL local-initializer integration test skipped. Set MYSQL_LOCAL_INIT_TEST_ALLOW_CREATE_DROP=1 and dedicated MYSQL_TEST_* credentials to run it.",
+    );
+    return null;
+  }
+
+  const required = ["MYSQL_TEST_HOST", "MYSQL_TEST_USER", "MYSQL_TEST_PASSWORD"];
+  const missing = required.filter((name) => !process.env[name]);
+  if (missing.length) {
+    throw new Error(`Set dedicated test-server values: ${missing.join(", ")}.`);
+  }
+  const port = Number(process.env["MYSQL_TEST_PORT"] || "3306");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("MYSQL_TEST_PORT must be a valid TCP port.");
+  }
+  return {
+    host: process.env["MYSQL_TEST_HOST"],
+    port,
+    user: process.env["MYSQL_TEST_USER"],
+    password: process.env["MYSQL_TEST_PASSWORD"],
+  };
+}
+
+function quoteIdentifier(value) {
+  if (!/^[A-Za-z0-9_]+$/.test(value)) {
+    throw new Error("Refusing to use an unexpected disposable database name.");
+  }
+  return `\`${value}\``;
+}
+
+async function configuredApplicationDatabase() {
+  const envPath = process.env["DOTENV_CONFIG_PATH"]
+    ? path.resolve(process.env["DOTENV_CONFIG_PATH"])
+    : path.join(rootDir, ".env");
+  let fileValues = {};
+  try {
+    const dotenv = require(require.resolve("dotenv", { paths: [apiServerDir] }));
+    fileValues = dotenv.parse(await readFile(envPath));
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return process.env["MYSQL_DATABASE"] || fileValues["MYSQL_DATABASE"] || "";
+}
+
+async function reservePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Could not select a local API port for the integration test.");
+  }
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return address.port;
+}
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function startApi(database, envFile) {
+  const port = await reservePort();
+  const output = [];
+  const server = spawn(process.execPath, ["dev.mjs"], {
+    cwd: apiServerDir,
+    detached: process.platform !== "win32",
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      DATA_STORE: "mysql",
+      DOTENV_CONFIG_PATH: envFile,
+      MYSQL_HOST: process.env["MYSQL_TEST_HOST"],
+      MYSQL_PORT: process.env["MYSQL_TEST_PORT"] || "3306",
+      MYSQL_DATABASE: database,
+      MYSQL_USER: process.env["MYSQL_TEST_USER"],
+      MYSQL_PASSWORD: process.env["MYSQL_TEST_PASSWORD"],
+      PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  server.stdout.on("data", (chunk) => output.push(chunk));
+  server.stderr.on("data", (chunk) => output.push(chunk));
+  const closed = new Promise((resolve) => server.once("close", resolve));
+  const baseUrl = `http://127.0.0.1:${port}/api`;
+  const deadline = Date.now() + 90_000;
+
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error(`The local API exited during startup:\n${Buffer.concat(output).toString("utf8")}`);
+    }
+    try {
+      const response = await fetch(`${baseUrl}/scheme-registry`, { signal: AbortSignal.timeout(1_000) });
+      if (response.ok) {
+        return {
+          server,
+          closed,
+          baseUrl,
+          output,
+        };
+      }
+    } catch {
+      // The server may still be building or initializing its database.
+    }
+    await wait(250);
+  }
+  await stopApi({ server, closed });
+  throw new Error(`The local API did not become ready:\n${Buffer.concat(output).toString("utf8")}`);
+}
+
+async function stopApi(api) {
+  if (api.server.exitCode !== null) return;
+  try {
+    if (process.platform === "win32") api.server.kill("SIGTERM");
+    else process.kill(-api.server.pid, "SIGTERM");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
+  const exited = await Promise.race([api.closed.then(() => true), wait(2_000).then(() => false)]);
+  if (!exited) {
+    try {
+      if (process.platform === "win32") api.server.kill("SIGKILL");
+      else process.kill(-api.server.pid, "SIGKILL");
+    } catch (error) {
+      if (error?.code !== "ESRCH") throw error;
+    }
+    await api.closed;
+  }
+}
+
+async function tableNames(db) {
+  const [rows] = await db.query(
+    "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'",
+  );
+  return new Set(rows.map((row) => String(row["TABLE_NAME"]).toLowerCase()));
+}
+
+async function assertCoreSchema(db) {
+  const names = await tableNames(db);
+  for (const table of coreTables) {
+    assert.ok(names.has(table), `the empty-database initializer must create ${table}`);
+  }
+  const [foreignKeys] = await db.execute(
+    `SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mli_user'
+       AND CONSTRAINT_TYPE = 'FOREIGN KEY' AND CONSTRAINT_NAME = 'fk_mli_user_master'`,
+  );
+  assert.equal(foreignKeys.length, 1, "relational MLI users must reference their parent MLI");
+  const [schemes] = await db.query("SELECT COUNT(*) AS total FROM scheme_master");
+  assert.equal(Number(schemes[0]["total"]), 0, "the first launch must begin with an empty scheme registry");
+}
+
+async function saveFixture(api) {
+  const snapshot = {
+    schemes: [{
+      id: "local-init-test-scheme",
+      code: "LOCAL-INIT-TEST",
+      name: "Local Initializer Test",
+      status: "published",
+      fields: [
+        { id: "new-cg-cgpan", key: "cgpan", label: "CGPAN", type: "Text", flow: "New CG" },
+        { id: "claim-cgpan", key: "claim_cgpan", label: "Claim CGPAN", type: "Text", flow: "Claim" },
+        { id: "recovery-cgpan", key: "recovery_cgpan", label: "Recovery CGPAN", type: "Text", flow: "Recovery" },
+        { id: "recovery-amount", key: "recovery_amount", label: "Recovery amount", type: "Currency", flow: "Recovery" },
+      ],
+      masters: [{
+        key: "test_sector",
+        label: "Test sectors",
+        source: "integration fixture",
+        versionDate: "2026-12-22",
+        values: [{ code: "AGRI", label: "Agriculture", active: true }],
+      }],
+      moduleValidations: [{
+        id: "approved-claim-required",
+        moduleId: "scheme-workflow-recovery",
+        name: "Require an approved claim",
+        failureMessage: "An approved claim is required.",
+        conditions: [
+          {
+            id: "positive-recovery",
+            kind: "currentField",
+            fieldKey: "recovery_amount",
+            operator: "greaterThan",
+            value: "0",
+          },
+          {
+            id: "matching-approved-claim",
+            kind: "priorApproval",
+            sourceModuleId: "scheme-workflow-claim",
+            currentMatchFieldKey: "recovery_cgpan",
+          },
+        ],
+      }],
+    }],
+    mlis: [{
+      id: "local-init-test-mli",
+      mliCode: "INIT-TEST",
+      bankName: "Local Initializer Test Bank",
+      bankSector: "public",
+      status: "active",
+      users: [{
+        id: "local-init-test-user",
+        name: "Integration User",
+        email: "integration-user@example.invalid",
+        role: "Maker",
+        status: "active",
+        createdAt: "2026-12-22T00:00:00.000Z",
+      }],
+    }],
+    sharedMasters: [{
+      key: "test_region",
+      label: "Test regions",
+      source: "integration fixture",
+      versionDate: "2026-12-22",
+      values: [{ code: "WEST", label: "West", active: true }],
+    }],
+  };
+  const response = await fetch(`${api.baseUrl}/scheme-registry`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...snapshot, actor: "mysql-local-initializer-test" }),
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200, `saving initializer fixtures failed: ${JSON.stringify(body)}`);
+}
+
+async function removeDynamicStructures(db) {
+  const [tables] = await db.query(
+    `SELECT table_name FROM module_response_table_registry
+     UNION
+     SELECT table_name FROM master_table_registry`,
+  );
+  for (const row of tables) {
+    const table = String(row["table_name"]);
+    assert.match(table, /^[a-z][a-z0-9_]{0,63}$/i, "only registered generated tables may be removed");
+    await db.query(`DROP TABLE IF EXISTS \`${table}\``);
+  }
+
+  const [procedures] = await db.query("SELECT procedure_name FROM scheme_validation_procedure_registry");
+  for (const row of procedures) {
+    const procedure = String(row["procedure_name"]);
+    assert.match(procedure, /^sp_validate_[a-z0-9_]+$/);
+    await db.query(`DROP PROCEDURE IF EXISTS \`${procedure}\``);
+  }
+}
+
+async function assertInitializedStructures(db, api) {
+  const names = await tableNames(db);
+  const [moduleRows] = await db.query(
+    "SELECT module_key, table_name FROM module_response_table_registry ORDER BY module_key",
+  );
+  const moduleTables = new Map(moduleRows.map((row) => [String(row["module_key"]), String(row["table_name"])]));
+  assert.equal(moduleTables.get("newcg"), "newcg_response");
+  assert.equal(moduleTables.get("claim"), "claim_response");
+  assert.equal(moduleTables.get("recovery_refund"), "recovery_refund_response");
+  for (const table of moduleTables.values()) {
+    assert.ok(names.has(table), `the initializer must recreate shared module table ${table}`);
+  }
+
+  const [masters] = await db.query("SELECT scope_type, table_name FROM master_table_registry ORDER BY scope_type");
+  assert.equal(masters.length, 2, "scheme and shared masters must each receive a physical table");
+  for (const master of masters) {
+    const table = String(master["table_name"]);
+    assert.ok(names.has(table), `the initializer must recreate master table ${table}`);
+  }
+  assert.deepEqual(new Set(masters.map((master) => String(master["scope_type"]))), new Set(["scheme", "shared"]));
+
+  const [users] = await db.execute(
+    `SELECT mli_user_id, mli_id, email FROM mli_user WHERE mli_user_id = ?`,
+    ["local-init-test-user"],
+  );
+  assert.deepEqual(
+    users.map((user) => [String(user["mli_user_id"]), String(user["mli_id"]), String(user["email"])]),
+    [["local-init-test-user", "local-init-test-mli", "integration-user@example.invalid"]],
+    "MLI users must be stored relationally and linked to their MLI",
+  );
+
+  const [registeredProcedures] = await db.query(
+    "SELECT procedure_name FROM scheme_validation_procedure_registry ORDER BY procedure_name",
+  );
+  const procedureNames = registeredProcedures.map((row) => String(row["procedure_name"]));
+  assert.ok(procedureNames.includes("sp_validate_newcg"), "the New CG procedure must be installed");
+  assert.ok(procedureNames.some((name) => name.startsWith("sp_validate_claim_")), "the Claim procedure must be installed");
+  const recoveryProcedure = procedureNames.find((name) => name.startsWith("sp_validate_recovery_"));
+  assert.ok(recoveryProcedure, "the Recovery procedure with its configured module rule must be installed");
+  const [routines] = await db.query(
+    `SELECT ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES
+     WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'`,
+  );
+  const installedRoutines = new Set(routines.map((row) => String(row["ROUTINE_NAME"])));
+  for (const procedure of procedureNames) {
+    assert.ok(installedRoutines.has(procedure), `procedure ${procedure} must exist in MySQL`);
+  }
+
+  await assert.rejects(
+    db.query(`CALL \`${recoveryProcedure}\`(?, ?, ?)`, [
+      "LOCAL-INIT-TEST",
+      "scheme-workflow-recovery",
+      JSON.stringify({ recovery_cgpan: "CGPAN-1", recovery_amount: 100 }),
+    ]),
+    (error) => error?.code === "ER_SIGNAL_EXCEPTION" || error?.errno === 1644,
+    "the installed module validation procedure must execute and reject a recovery without an approved claim",
+  );
+
+  const saved = await fetch(`${api.baseUrl}/scheme-registry`);
+  assert.equal(saved.status, 200);
+  const registry = await saved.json();
+  assert.equal(registry.schemes.length, 1);
+  assert.equal(registry.mlis[0].users[0].id, "local-init-test-user");
+}
+
+async function main() {
+  const config = testConfig();
+  if (!config) return;
+
+  const database = `ncgtc_local_init_it_${process.pid}_${randomBytes(5).toString("hex")}`;
+  const quotedDatabase = quoteIdentifier(database);
+  const applicationDatabase = await configuredApplicationDatabase();
+  assert.notEqual(
+    database.toLowerCase(),
+    applicationDatabase.toLowerCase(),
+    "refusing to use the configured application database",
+  );
+
+  const admin = await mysql.createConnection({
+    ...config,
+    multipleStatements: true,
+  });
+  let databaseCreated = false;
+  let testDb;
+  let api;
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "mysql-local-initializer-"));
+  const emptyEnvFile = path.join(tempDir, "empty.env");
+  await writeFile(emptyEnvFile, "", { mode: 0o600 });
+  try {
+    const [existing] = await admin.execute(
+      "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ?",
+      [database],
+    );
+    assert.equal(existing.length, 0, "refusing to use an existing database");
+    await admin.query(`CREATE DATABASE ${quotedDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    databaseCreated = true;
+
+    testDb = await mysql.createConnection({ ...config, database, multipleStatements: true });
+    api = await startApi(database, emptyEnvFile);
+    await assertCoreSchema(testDb);
+
+    await saveFixture(api);
+    await stopApi(api);
+    api = undefined;
+
+    // Remove only generated structures recorded by this disposable database. The next
+    // server launch must rebuild them from the saved scheme and master definitions.
+    await removeDynamicStructures(testDb);
+    api = await startApi(database, emptyEnvFile);
+    await assertInitializedStructures(testDb, api);
+    console.info(
+      "MySQL local-initializer integration test passed: an empty database received all shared tables, and a subsequent startup recreated module/master tables, relational MLI users, and executable validation procedures.",
+    );
+  } finally {
+    if (api) await stopApi(api);
+    if (testDb) await testDb.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE ${quotedDatabase}`);
+    await admin.end();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+await main();
