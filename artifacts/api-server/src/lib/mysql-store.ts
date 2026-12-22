@@ -8,6 +8,14 @@ import {
   validationProcedureHasBranch,
   validationProcedureForSubmission,
 } from "./scheme-validation-procedure";
+import {
+  buildMysqlLegacyInsert,
+  createMysqlSchemeDataTableSql,
+  parseMysqlSchemeDataTable,
+  physicalMysqlTableName,
+  schemeDataTableForModule,
+  type MysqlSchemeDataTable,
+} from "./mysql-scheme-data-tables";
 
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
@@ -189,12 +197,39 @@ export async function initializeMysqlStore(): Promise<void> {
   await db.query("SELECT 1");
   const [schemeRows] = await db.query<RowDataPacket[]>("SELECT data FROM scheme_master");
   const schemes = schemeRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  await ensureLegacyTablesForSchemes(db, schemes);
   await replaceValidationProcedures(generateValidationProcedures(schemes));
 }
 
 function parseJson<T>(value: unknown): T {
   if (typeof value === "string") return JSON.parse(value) as T;
   return value as T;
+}
+
+function schemeDataTables(scheme: Record<string, unknown>): MysqlSchemeDataTable[] {
+  if (!Array.isArray(scheme["dataTables"])) return [];
+  return scheme["dataTables"].map(parseMysqlSchemeDataTable);
+}
+
+async function ensureLegacyTablesForSchemes(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+): Promise<void> {
+  const physicalTableOwners = new Map<string, string>();
+  for (const scheme of schemes) {
+    const schemeCode = String(scheme["code"] || "").toUpperCase();
+    const schemeId = String(scheme["id"] || schemeCode);
+    for (const table of schemeDataTables(scheme)) {
+      const physicalName = physicalMysqlTableName(schemeCode, table.name, schemeId);
+      const physicalKey = physicalName.toLowerCase();
+      const priorOwner = physicalTableOwners.get(physicalKey);
+      if (priorOwner) {
+        throw new Error(`Schemes or modules ${priorOwner} and ${schemeCode}:${table.name} resolve to the same physical table ${physicalName}.`);
+      }
+      physicalTableOwners.set(physicalKey, `${schemeCode}:${table.name}`);
+      await db.query(createMysqlSchemeDataTableSql(schemeCode, table, schemeId));
+    }
+  }
 }
 
 export async function readSchemeRegistry(): Promise<SchemeRegistrySnapshot | null> {
@@ -308,6 +343,10 @@ export async function readSchemeAuditHistory(): Promise<SchemeAuditEvent[]> {
 export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, actor: string): Promise<void> {
   const db = getPool();
   const plannedProcedures = generateValidationProcedures(snapshot.schemes);
+  const codes = snapshot.schemes.map((scheme) => String(scheme["code"] || "").toUpperCase());
+  if (codes.some((code) => !code)) throw new Error("Every scheme requires a code before it can be saved.");
+  if (new Set(codes).size !== codes.length) throw new Error("Scheme codes must be unique.");
+  await ensureLegacyTablesForSchemes(db, snapshot.schemes);
   const connection = await db.getConnection();
   let schemesChanged = false;
   try {
@@ -319,9 +358,6 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       String(row["scheme_code"]),
       { version: Number(row["current_version"]), data: parseJson<Record<string, unknown>>(row["data"]) },
     ]));
-    const codes = snapshot.schemes.map((scheme) => String(scheme["code"] || "").toUpperCase());
-    if (codes.some((code) => !code)) throw new Error("Every scheme requires a code before it can be saved.");
-    if (new Set(codes).size !== codes.length) throw new Error("Scheme codes must be unique.");
     const mlis = new Map(snapshot.mlis.map((mli) => [String(mli["id"] || ""), mli]));
     for (const [code, prior] of existing) {
       if (!codes.includes(code)) {
@@ -743,6 +779,39 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
   mastersByKey.set("mli-bank-codes", mliBankCodeMaster);
   const schemeForValidation = { ...scheme, masters: Array.from(mastersByKey.values()) };
   const values = applyCalculatedResponseValues(schemeForValidation, record.moduleId, record.values);
+  const dataTables = schemeDataTables(scheme);
+  const physicalTable = schemeDataTableForModule(dataTables, record.moduleId);
+  if (dataTables.length && !physicalTable) {
+    throw new Error(`No physical response table is mapped to module ${record.moduleId} for scheme ${record.schemeCode}.`);
+  }
+  const procedure = validationProcedureForSubmission(record.moduleId, scheme);
+  let cgpan: string | null = null;
+  if (procedure === "sp_validate_newcg") {
+    const sequenceYear = new Date().getUTCFullYear();
+    await connection.execute(
+      `INSERT INTO scheme_response_sequences (scheme_code, sequence_year, last_sequence)
+       VALUES (?, ?, LAST_INSERT_ID(1))
+       ON DUPLICATE KEY UPDATE last_sequence = LAST_INSERT_ID(last_sequence + 1)`,
+      [record.schemeCode.toUpperCase(), sequenceYear],
+    );
+    const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
+    const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
+    if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
+    cgpan = `CGPAN-${record.schemeCode.toUpperCase()}-${sequenceYear}-${String(sequence).padStart(6, "0")}`;
+    if (physicalTable) {
+      const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+      for (const field of fields) {
+        if (
+          String(field["sourceTable"] || "").toLowerCase() === physicalTable.name.toLowerCase() &&
+          String(field["flow"] || "").toLowerCase() === physicalTable.workflow.toLowerCase() &&
+          String(field["sourceColumn"] || "").toUpperCase() === "CGPAN"
+        ) {
+          const key = String(field["key"] || "");
+          if (key) values[key] = cgpan;
+        }
+      }
+    }
+  }
   const bankCodeField = validationFieldsForModule(schemeForValidation, record.moduleId)
     .find((field) => field["masterKey"] === "mli-bank-codes");
   const bankCodeKey = String(bankCodeField?.["key"] || (
@@ -760,7 +829,6 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
     ...validateCgfelSharedMasters(schemeForValidation, record.moduleId, values),
   ];
   if (validationMessages.length) throw new Error(validationMessages.join(" "));
-  const procedure = validationProcedureForSubmission(record.moduleId, scheme);
   if (procedure && validationProcedureHasBranch(record.moduleId, scheme)) {
     const [procedureRows] = await connection.execute<RowDataPacket[]>(
       `SELECT 1 FROM INFORMATION_SCHEMA.ROUTINES
@@ -775,20 +843,17 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       ]);
     }
   }
-
-  let cgpan: string | null = null;
-  if (procedure === "sp_validate_newcg") {
-    const sequenceYear = new Date().getUTCFullYear();
-    await connection.execute(
-      `INSERT INTO scheme_response_sequences (scheme_code, sequence_year, last_sequence)
-       VALUES (?, ?, LAST_INSERT_ID(1))
-       ON DUPLICATE KEY UPDATE last_sequence = LAST_INSERT_ID(last_sequence + 1)`,
-      [record.schemeCode.toUpperCase(), sequenceYear],
+  if (physicalTable) {
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+    const legacyInsert = buildMysqlLegacyInsert(
+      record.schemeCode.toUpperCase(),
+      String(scheme["id"] || record.schemeCode.toUpperCase()),
+      physicalTable,
+      record.moduleId,
+      fields,
+      values,
     );
-    const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
-    const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
-    if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
-    cgpan = `CGPAN-${record.schemeCode.toUpperCase()}-${sequenceYear}-${String(sequence).padStart(6, "0")}`;
+    await connection.execute(legacyInsert.sql, legacyInsert.parameters);
   }
   const createdAt = new Date();
   await connection.execute(
@@ -797,7 +862,7 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       record.id, cgpan, record.schemeCode.toUpperCase(), Number(schemeRow["current_version"]), record.moduleId,
-      record.mliId, record.channelType, record.sourceName, record.rowNumber, JSON.stringify(record.values),
+      record.mliId, record.channelType, record.sourceName, record.rowNumber, JSON.stringify(values),
       JSON.stringify(record.validationMessages), record.status, record.submittedAt, createdAt,
     ],
   );

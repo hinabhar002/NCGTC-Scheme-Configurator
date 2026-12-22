@@ -7,6 +7,7 @@
     "dev": "node ./dev.mjs",
     "build": "node ./build.mjs",
     "validate-contract": "pnpm run build && node ./dist/contract-validation.mjs",
+    "test:mysql-legacy-tables": "node --experimental-strip-types ../../scripts/mysql-legacy-tables-regression.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
