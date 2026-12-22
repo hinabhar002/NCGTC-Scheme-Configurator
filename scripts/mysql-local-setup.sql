@@ -9,3 +9,9 @@ CREATE DATABASE IF NOT EXISTS ncgtc_local
 --   CREATE ROUTINE, ALTER ROUTINE, EXECUTE
 --   ON ncgtc_local.* TO 'ncgtc_app'@'localhost';
 -- FLUSH PRIVILEGES;
+
+-- Back up and restore the configured local database from the project root:
+--   pnpm db:backup
+--   pnpm db:restore -- backups/mysql/<database>-<timestamp>.sql
+-- Restore replaces matching tables. The command asks you to type the configured
+-- database name before it imports the SQL file.

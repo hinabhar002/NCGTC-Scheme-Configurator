@@ -6,6 +6,8 @@
     "preinstall": "node ./scripts/preinstall.mjs",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "dev:local": "node ./scripts/dev-local.mjs",
+    "db:backup": "node ./scripts/mysql-backup.mjs backup",
+    "db:restore": "node ./scripts/mysql-backup.mjs restore",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
   },

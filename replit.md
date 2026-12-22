@@ -31,6 +31,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - The shared `scheme_responses` table stores responses for every scheme, indexed by scheme, module, and MLI. It does not create separate response tables per scheme.
 - New CG responses receive a server-generated, per-scheme/year CGPAN in the format `CGPAN-{SCHEME_CODE}-{YYYY}-{SEQUENCE}`.
 - Scheme-specific plain-language validations use a restricted supported rule grammar and are compiled into module-level MySQL validation procedures; never execute user-provided SQL or infer unsupported phrases.
+- Back up the configured local MySQL database with `pnpm db:backup`. This writes a dated SQL dump under `backups/mysql/`, which Git and deployment ignore. Restore with `pnpm db:restore -- backups/mysql/<database>-<timestamp>.sql`; confirm by typing the configured database name. Restore imports the full dump and replaces matching tables, including scheme definitions, fields, MLIs, scheme assignments, and responses. The backup and restore commands use the same `.env` settings as the local API and do not put passwords in command arguments or output.
 - Keep platform-specific Rollup, Tailwind, and Lightning CSS optional binaries available in pnpm; Windows local development needs them.
 - Scheduled report deliveries run in dry-run mode by default from the local launcher. Set `REPORT_EMAIL_DRY_RUN=false` only when real email delivery is configured.
 
