@@ -180,7 +180,7 @@ export async function initializeMysqlStore(): Promise<void> {
       requirement VARCHAR(32) NOT NULL,
       description TEXT NOT NULL,
       validation TEXT NOT NULL,
-      custom_validation TEXT NOT NULL DEFAULT '',
+      custom_validation LONGTEXT NULL,
       flow VARCHAR(191) NOT NULL,
       master_key VARCHAR(191) NULL,
       rules JSON NULL,
@@ -322,7 +322,7 @@ export async function initializeMysqlStore(): Promise<void> {
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_field_master' AND COLUMN_NAME = 'custom_validation'`,
   );
   if (customValidationColumn.length === 0) {
-    await db.query("ALTER TABLE scheme_field_master ADD COLUMN custom_validation TEXT NOT NULL DEFAULT '' AFTER validation");
+    await db.query("ALTER TABLE scheme_field_master ADD COLUMN custom_validation LONGTEXT NULL AFTER validation");
   }
   const [cgpanColumn] = await db.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS

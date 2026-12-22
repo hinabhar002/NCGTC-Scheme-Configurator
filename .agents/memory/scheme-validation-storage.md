@@ -8,3 +8,11 @@ The target scheme model uses a scheme master linked to field definitions and aud
 **Why:** The user described this as the intended data model for the NCGTC configurator and corrected an earlier design that focused narrowly on claim approval.
 
 **How to apply:** Treat this as the target architecture when discussing or changing scheme persistence and validation. Namespace scheme-specific module columns to handle different field sets and incompatible types. Do not execute unchecked user-entered SQL; parse and validate read-only queries against application-owned tables before compiling them into module procedures.
+
+## MySQL DDL compatibility
+
+Avoid literal `DEFAULT` values on `TEXT`, `LONGTEXT`, or `JSON` columns. MySQL 8.0.39 rejects them during table creation; nullable columns with explicit values on insert work for the current scheme-field validation data.
+
+**Why:** Local initialization stopped at the scheme field table, leaving only the first four core tables created.
+
+**How to apply:** Keep validation text columns nullable without defaults, and mirror schema changes in the local initializer and backup/restore integration fixtures.

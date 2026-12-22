@@ -128,7 +128,7 @@ CREATE TABLE scheme_field_master (
   requirement VARCHAR(32) NOT NULL,
   description TEXT NOT NULL,
   validation TEXT NOT NULL,
-  custom_validation TEXT NOT NULL DEFAULT '',
+  custom_validation LONGTEXT NULL,
   flow VARCHAR(191) NOT NULL,
   master_key VARCHAR(191) NULL,
   rules JSON NULL,

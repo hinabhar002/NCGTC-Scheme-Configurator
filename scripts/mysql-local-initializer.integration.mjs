@@ -182,6 +182,14 @@ async function assertCoreSchema(db) {
        AND CONSTRAINT_TYPE = 'FOREIGN KEY' AND CONSTRAINT_NAME = 'fk_mli_user_master'`,
   );
   assert.equal(foreignKeys.length, 1, "relational MLI users must reference their parent MLI");
+  const [customValidationColumns] = await db.execute(
+    `SELECT COLUMN_DEFAULT, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_field_master'
+       AND COLUMN_NAME = 'custom_validation'`,
+  );
+  assert.equal(customValidationColumns.length, 1, "the field validation column should be present");
+  assert.equal(customValidationColumns[0]?.["COLUMN_DEFAULT"], null, "TEXT fields must not use unsupported literal defaults on MySQL");
+  assert.equal(customValidationColumns[0]?.["IS_NULLABLE"], "YES");
   const [schemes] = await db.query("SELECT COUNT(*) AS total FROM scheme_master");
   assert.equal(Number(schemes[0]["total"]), 0, "the first launch must begin with an empty scheme registry");
 }

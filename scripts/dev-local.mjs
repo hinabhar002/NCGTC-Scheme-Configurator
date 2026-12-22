@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -57,11 +57,20 @@ function stop(exitCode = 0) {
   stopping = true;
   process.exitCode = exitCode;
   for (const { child } of children) {
-    if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
+    if (child.exitCode !== null) continue;
+    if (windows && child.pid) {
+      const result = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      if ((result.error || result.status !== 0) && !child.killed) child.kill("SIGTERM");
+    } else if (!child.killed) {
+      child.kill("SIGTERM");
+    }
   }
   setTimeout(() => {
     for (const { child } of children) {
-      if (child.exitCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
     }
   }, 3000).unref();
 }
