@@ -37,13 +37,9 @@ const scheme = {
         },
         {
           id: "same-cgpan-approved-claim",
-          kind: "priorResponse",
+          kind: "priorApproval",
           sourceModuleId: "scheme-workflow-claim",
           currentMatchFieldKey: "recovery_cgpan",
-          sourceMatchFieldKey: "claim_cgpan",
-          sourceFieldKey: "claim_approval",
-          sourceOperator: "equals",
-          sourceValue: "APPROVED",
         },
       ],
     },
@@ -55,11 +51,13 @@ const recoveryProcedure = procedures.find((item) => item.name.startsWith("sp_val
 assert.ok(recoveryProcedure, "a dedicated recovery procedure should be generated");
 assert.ok(recoveryProcedure.sql.includes("scheme_responses prior_response"), "cross-module rules should read earlier responses");
 assert.ok(recoveryProcedure.sql.includes("prior_response.module_id IN"), "cross-module lookups must be scoped to the selected source module");
+assert.ok(recoveryProcedure.sql.includes("prior_response.approval_decision = 'approved'"), "claim approval must use the NCGTC decision column");
+assert.ok(recoveryProcedure.sql.includes("prior_response.cgpan ="), "approved claims must match the stored CGPAN, not an MLI approval field");
 assert.ok(recoveryProcedure.sql.includes("IF NOT ("), "module rules should block when their conditions are not all met");
 assert.ok(recoveryProcedure.sql.includes("DECIMAL(30,8)"), "numeric comparisons should use numeric casts");
 const failureMessageHex = Buffer.from("An NCGTC-approved claim for this CGPAN is required before recovery.", "utf8").toString("hex");
 assert.ok(recoveryProcedure.sql.includes(`CONVERT(0x${failureMessageHex} USING utf8mb4)`), "the configured failure message should be safely encoded in the generated procedure");
-assert.ok(!recoveryProcedure.sql.includes("'APPROVED'"), "user values should be SQL-escaped rather than interpolated as literals");
+assert.ok(!recoveryProcedure.sql.includes("claim_approval"), "an MLI-provided approval field must not satisfy the decision rule");
 assert.ok(procedures.some((item) => item.name === "sp_validate_newcg"), "New CG should retain its module procedure");
 
 assert.throws(
@@ -96,7 +94,7 @@ assert.throws(
   /outside its target module/,
   "validation rules must not reference fields outside their target module",
 );
-console.info("Module-validation compiler regression passed: module procedure, multi-field rules, cross-module same-key lookup, and SQL-safety checks.");
+console.info("Module-validation compiler regression passed: module procedure, NCGTC-only approval checks, same-CGPAN lookup, and SQL-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {
   console.info("MySQL procedure execution was skipped. Set MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP=1 with dedicated MYSQL_TEST_* credentials to run the disposable-database cases.");
@@ -143,6 +141,8 @@ try {
       CREATE TABLE scheme_responses (
         scheme_code VARCHAR(100) NOT NULL,
         module_id VARCHAR(191) NOT NULL,
+        cgpan VARCHAR(191) NULL,
+        approval_decision VARCHAR(16) NULL,
         payload JSON NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
@@ -158,21 +158,26 @@ try {
     };
     await blocked(current, "recovery should be blocked when no matching claim exists");
     await testDb.execute(
-      "INSERT INTO scheme_responses (scheme_code, module_id, payload) VALUES (?, ?, ?)",
-      ["ECLGS", "scheme-workflow-claim", JSON.stringify({ claim_cgpan: current.recovery_cgpan, claim_approval: "PENDING" })],
+      "INSERT INTO scheme_responses (scheme_code, module_id, cgpan, approval_decision, payload) VALUES (?, ?, ?, ?, ?)",
+      ["ECLGS", "scheme-workflow-claim", current.recovery_cgpan, null, JSON.stringify({ claim_cgpan: current.recovery_cgpan, claim_approval: "APPROVED" })],
     );
     await blocked(current, "recovery should be blocked when the matching claim is not approved");
     await testDb.execute(
-      "UPDATE scheme_responses SET payload = ? WHERE scheme_code = ? AND module_id = ?",
-      [JSON.stringify({ claim_cgpan: "CGPAN-ECLGS-2026-OTHER", claim_approval: "APPROVED" }), "ECLGS", "scheme-workflow-claim"],
+      "UPDATE scheme_responses SET cgpan = ?, approval_decision = ? WHERE scheme_code = ? AND module_id = ?",
+      ["CGPAN-ECLGS-2026-OTHER", "approved", "ECLGS", "scheme-workflow-claim"],
     );
     await blocked(current, "an approved claim with a different CGPAN must not authorize recovery");
     await testDb.execute(
-      "UPDATE scheme_responses SET payload = ? WHERE scheme_code = ? AND module_id = ?",
-      [JSON.stringify({ claim_cgpan: current.recovery_cgpan, claim_approval: "APPROVED" }), "ECLGS", "scheme-workflow-claim"],
+      "UPDATE scheme_responses SET cgpan = ?, approval_decision = ? WHERE scheme_code = ? AND module_id = ?",
+      [current.recovery_cgpan, null, "ECLGS", "scheme-workflow-claim"],
+    );
+    await blocked(current, "an MLI-provided approval value must not authorize recovery without the NCGTC decision");
+    await testDb.execute(
+      "UPDATE scheme_responses SET cgpan = ?, approval_decision = ? WHERE scheme_code = ? AND module_id = ?",
+      [current.recovery_cgpan, "approved", "ECLGS", "scheme-workflow-claim"],
     );
     await testDb.query(call, ["ECLGS", "scheme-workflow-recovery", JSON.stringify(current)]);
-    console.info("MySQL procedure execution regression passed: missing, pending, and mismatched claims are blocked; an approved same-CGPAN claim is allowed.");
+    console.info("MySQL procedure execution regression passed: missing, pending, and mismatched claims are blocked; only an approved same-CGPAN claim is allowed.");
   } finally {
     await testDb.end();
   }

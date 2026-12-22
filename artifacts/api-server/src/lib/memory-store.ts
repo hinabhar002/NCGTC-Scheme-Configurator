@@ -10,6 +10,9 @@ export interface SchemeSubmissionRecord {
   values: Record<string, unknown>;
   validationMessages: string[];
   status: string;
+  approvalDecision?: "approved" | "rejected" | null;
+  approvalDecidedAt?: Date | null;
+  approvalDecidedBy?: string | null;
   submittedAt: Date;
   createdAt: Date;
 }

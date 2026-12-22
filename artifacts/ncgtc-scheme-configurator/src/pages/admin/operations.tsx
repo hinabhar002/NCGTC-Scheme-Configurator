@@ -297,12 +297,25 @@ function NpaModule({ standardization = false }: { standardization?: boolean }) {
 }
 
 function ClaimsModule() {
-  const { claims, addClaim, updateClaim } = useStore();
+  const { claims, addClaim, updateClaim, submissions, schemes, mlis, refreshSubmissions, updateSubmissionDecision } = useStore();
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
   const [form, setForm] = useState({ claimNumber: '', schemeCode: 'CGFEL', mliName: '', claimAmount: '' });
+  const [decisionBusyId, setDecisionBusyId] = useState('');
+  const [decisionError, setDecisionError] = useState('');
   const filtered = claims.filter((item) => `${item.claimNumber} ${item.mliName} ${item.schemeCode}`.toLowerCase().includes(query.toLowerCase()));
   const openClaims = claims.filter((claim) => !['paid', 'rejected'].includes(claim.status));
+  const submittedClaims = submissions.filter((submission) => {
+    const scheme = schemes.find((item) => item.code === submission.schemeCode);
+    const hasClaimFlow = scheme?.fields?.some((field) => field.flow.toLowerCase().includes('claim'));
+    return Boolean(hasClaimFlow && submission.moduleId?.toLowerCase().includes('claim'));
+  });
+
+  useEffect(() => {
+    void refreshSubmissions().catch((error: unknown) => {
+      setDecisionError(error instanceof Error ? error.message : 'Could not load submitted claims.');
+    });
+  }, [refreshSubmissions]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -317,6 +330,19 @@ function ClaimsModule() {
     if (next !== claim.status) {
       updateClaim(claim.id, { ...claim, status: next });
       setNotice(`Claim ${claim.claimNumber} moved to ${next.replaceAll('_', ' ')}.`);
+    }
+  }
+
+  async function decideClaim(submissionId: string, decision: 'approved' | 'rejected') {
+    setDecisionBusyId(submissionId);
+    setDecisionError('');
+    try {
+      await updateSubmissionDecision(submissionId, decision);
+      setNotice(`Submitted claim ${decision}.`);
+    } catch (error) {
+      setDecisionError(error instanceof Error ? error.message : 'Could not save the claim decision.');
+    } finally {
+      setDecisionBusyId('');
     }
   }
 
@@ -340,6 +366,42 @@ function ClaimsModule() {
           </form>
         </CardContent>
       </Card>
+      <section className="mb-6">
+        <div className="mb-3">
+          <h3 className="text-base font-semibold text-slate-900">Submitted claims</h3>
+          <p className="mt-1 text-sm text-slate-500">Record NCGTC’s decision separately from the MLI-submitted response.</p>
+        </div>
+        {decisionError && <p role="alert" className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{decisionError}</p>}
+        <Card className="overflow-hidden border-slate-200 shadow-sm">
+          {submittedClaims.length ? (
+            <SimpleTable headers={['Scheme', 'CGPAN', 'MLI / bank', 'Submitted', 'NCGTC decision', 'Action']}>
+              {submittedClaims.map((submission) => (
+                <tr key={submission.id} className="border-t border-slate-100">
+                  <td className="font-semibold">{submission.schemeCode}</td>
+                  <td className="max-w-40 break-all text-xs">{submission.cgpan || 'No CGPAN'}</td>
+                  <td>{mlis.find((mli) => mli.id === submission.mliId)?.bankName || submission.mliId || 'NCGTC entry'}</td>
+                  <td>{formatDate(submission.submittedAt)}</td>
+                  <td>
+                    <StatusPill tone={submission.approvalDecision === 'approved' ? 'success' : submission.approvalDecision === 'rejected' ? 'danger' : 'warning'}>
+                      {submission.approvalDecision || 'awaiting decision'}
+                    </StatusPill>
+                    {submission.approvalDecidedBy && <p className="mt-1 text-[11px] text-slate-500">By {submission.approvalDecidedBy}</p>}
+                  </td>
+                  <td className="text-right">
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" size="sm" variant="outline" disabled={!submission.cgpan || decisionBusyId === submission.id} onClick={() => void decideClaim(submission.id, 'approved')}>Approve</Button>
+                      <Button type="button" size="sm" variant="outline" className="text-rose-700 hover:text-rose-800" disabled={!submission.cgpan || decisionBusyId === submission.id} onClick={() => void decideClaim(submission.id, 'rejected')}>Reject</Button>
+                    </div>
+                    {!submission.cgpan && <p className="mt-1 text-[11px] text-slate-500">A CGPAN is required for review.</p>}
+                  </td>
+                </tr>
+              ))}
+            </SimpleTable>
+          ) : (
+            <div className="p-8 text-center text-sm text-slate-500">No configured claim submissions are available for review.</div>
+          )}
+        </Card>
+      </section>
       <DataTableToolbar query={query} setQuery={setQuery} placeholder="Search claim number, lender or scheme..." />
       <Card className="mt-3 overflow-hidden border-slate-200 shadow-sm">
         <SimpleTable headers={['Claim', 'Scheme', 'MLI / bank', 'Amount', 'Submitted', 'Status', '']}>

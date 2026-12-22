@@ -1,4 +1,4 @@
-import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
+import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import type { PoolConnection } from "mysql2/promise";
 import type { SchemeSubmissionRecord } from "./memory-store";
 import {
@@ -154,6 +154,9 @@ export async function initializeMysqlStore(): Promise<void> {
       payload JSON NOT NULL,
       validation_messages JSON NOT NULL,
       status VARCHAR(32) NOT NULL,
+      approval_decision VARCHAR(16) NULL,
+      approval_decided_at DATETIME(3) NULL,
+      approval_decided_by VARCHAR(120) NULL,
       submitted_at DATETIME(3) NOT NULL,
       created_at DATETIME(3) NOT NULL,
       KEY idx_response_scheme_module (scheme_code, module_id, submitted_at),
@@ -200,16 +203,59 @@ export async function initializeMysqlStore(): Promise<void> {
   if (cgpanColumn.length === 0) {
     await db.query("ALTER TABLE scheme_responses ADD COLUMN cgpan VARCHAR(191) NULL AFTER id");
   }
-  const [cgpanIndex] = await db.query<RowDataPacket[]>(
-    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses' AND INDEX_NAME = 'uq_scheme_response_cgpan'`,
+  const [approvalColumns] = await db.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses'
+       AND COLUMN_NAME IN ('approval_decision', 'approval_decided_at', 'approval_decided_by')`,
   );
-  if (cgpanIndex.length === 0) {
-    await db.query("ALTER TABLE scheme_responses ADD UNIQUE KEY uq_scheme_response_cgpan (cgpan)");
+  const existingApprovalColumns = new Set(approvalColumns.map((row) => String(row["COLUMN_NAME"])));
+  if (!existingApprovalColumns.has("approval_decision")) {
+    await db.query("ALTER TABLE scheme_responses ADD COLUMN approval_decision VARCHAR(16) NULL AFTER status");
+  }
+  if (!existingApprovalColumns.has("approval_decided_at")) {
+    await db.query("ALTER TABLE scheme_responses ADD COLUMN approval_decided_at DATETIME(3) NULL AFTER approval_decision");
+  }
+  if (!existingApprovalColumns.has("approval_decided_by")) {
+    await db.query("ALTER TABLE scheme_responses ADD COLUMN approval_decided_by VARCHAR(120) NULL AFTER approval_decided_at");
+  }
+  const [uniqueCgpanIndex] = await db.query<RowDataPacket[]>(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses'
+       AND INDEX_NAME = 'uq_scheme_response_cgpan' AND NON_UNIQUE = 0`,
+  );
+  if (uniqueCgpanIndex.length) {
+    await db.query("ALTER TABLE scheme_responses DROP INDEX uq_scheme_response_cgpan");
+  }
+  const [approvalLookupIndex] = await db.query<RowDataPacket[]>(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses'
+       AND INDEX_NAME = 'idx_response_approval_lookup'`,
+  );
+  if (approvalLookupIndex.length === 0) {
+    await db.query("ALTER TABLE scheme_responses ADD KEY idx_response_approval_lookup (scheme_code, module_id, cgpan, approval_decision)");
   }
   await db.query("SELECT 1");
   const [schemeRows] = await db.query<RowDataPacket[]>("SELECT data FROM scheme_master");
   const schemes = schemeRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  for (const scheme of schemes) {
+    const schemeCode = String(scheme["code"] || "").toUpperCase();
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+    const cgpanFields = fields.filter((field) =>
+      [field["key"], field["label"], field["sourceColumn"]]
+        .some((value) => String(value || "").trim().toLowerCase().includes("cgpan")),
+    );
+    for (const cgpanField of cgpanFields) {
+      const cgpanKey = String(cgpanField["key"] || "");
+      if (schemeCode && cgpanKey) {
+        await db.execute(
+          `UPDATE scheme_responses
+           SET cgpan = NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(payload, ?))), '')
+           WHERE scheme_code = ? AND cgpan IS NULL`,
+          [`$.${JSON.stringify(cgpanKey)}`, schemeCode],
+        );
+      }
+    }
+  }
   await ensureLegacyTablesForSchemes(db, schemes);
   await replaceValidationProcedures(generateValidationProcedures(schemes));
 }
@@ -848,6 +894,21 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       }
     }
   }
+  if (!cgpan) {
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+    const cgpanFields = fields.filter((field) =>
+      [field["key"], field["label"], field["sourceColumn"]]
+        .some((value) => String(value || "").trim().toLowerCase().includes("cgpan")),
+    );
+    for (const cgpanField of cgpanFields) {
+      const key = String(cgpanField["key"] || "");
+      const submittedCgpan = key ? asText(values[key]).trim() : "";
+      if (submittedCgpan) {
+        cgpan = submittedCgpan;
+        break;
+      }
+    }
+  }
   const bankCodeField = validationFieldsForModule(schemeForValidation, record.moduleId)
     .find((field) => field["masterKey"] === "mli-bank-codes");
   const bankCodeKey = String(bankCodeField?.["key"] || (
@@ -896,8 +957,8 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
   const createdAt = new Date();
   await connection.execute(
     `INSERT INTO scheme_responses
-      (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
     [
       record.id, cgpan, record.schemeCode.toUpperCase(), Number(schemeRow["current_version"]), record.moduleId,
       record.mliId, record.channelType, record.sourceName, record.rowNumber, JSON.stringify(values),
@@ -944,7 +1005,8 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at
+    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status,
+            approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at
      FROM scheme_responses ${where} ORDER BY submitted_at DESC LIMIT 1000`,
     parameters,
   );
@@ -960,9 +1022,60 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
     values: parseJson<Record<string, unknown>>(row["payload"]),
     validationMessages: parseJson<string[]>(row["validation_messages"]),
     status: String(row["status"]),
+    approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
+    approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
+    approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
     submittedAt: new Date(row["submitted_at"]),
     createdAt: new Date(row["created_at"]),
   }));
+}
+
+export async function updateMysqlSubmissionDecision(
+  id: string,
+  decision: "approved" | "rejected",
+  actor: string,
+): Promise<SchemeSubmissionRecord | null> {
+  const db = getPool();
+  const [result] = await db.execute<ResultSetHeader>(
+    `UPDATE scheme_responses
+     SET approval_decision = ?, approval_decided_at = UTC_TIMESTAMP(3), approval_decided_by = ?
+     WHERE id = ? AND LOWER(module_id) LIKE '%claim%'`,
+    [decision, actor, id],
+  );
+  if (!result.affectedRows) {
+    const [existingRows] = await db.execute<RowDataPacket[]>(
+      "SELECT id, module_id FROM scheme_responses WHERE id = ? LIMIT 1",
+      [id],
+    );
+    if (!existingRows.length || !String(existingRows[0]?.["module_id"] || "").toLowerCase().includes("claim")) return null;
+  }
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number,
+            payload, validation_messages, status, approval_decision, approval_decided_at,
+            approval_decided_by, submitted_at, created_at
+     FROM scheme_responses WHERE id = ? LIMIT 1`,
+    [id],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: String(row["id"]),
+    cgpan: row["cgpan"] == null ? null : String(row["cgpan"]),
+    schemeCode: String(row["scheme_code"]),
+    moduleId: String(row["module_id"]),
+    mliId: row["mli_id"] == null ? null : String(row["mli_id"]),
+    channelType: String(row["channel_type"]),
+    sourceName: row["source_name"] == null ? null : String(row["source_name"]),
+    rowNumber: row["row_number"] == null ? null : Number(row["row_number"]),
+    values: parseJson<Record<string, unknown>>(row["payload"]),
+    validationMessages: parseJson<string[]>(row["validation_messages"]),
+    status: String(row["status"]),
+    approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
+    approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
+    approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
+    submittedAt: new Date(row["submitted_at"]),
+    createdAt: new Date(row["created_at"]),
+  };
 }
 
 export async function saveMysqlSubmissions(records: SchemeSubmissionRecord[]): Promise<SchemeSubmissionRecord[]> {

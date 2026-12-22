@@ -168,6 +168,11 @@ function fieldsForFlow(fields: SchemeFieldLike[], flow: string): SchemeFieldLike
   return fields.filter((field) => String(field["flow"] || "General Submission").trim().toLowerCase() === normalized);
 }
 
+function isCgpanField(field: SchemeFieldLike): boolean {
+  return [field["key"], field["label"], field["sourceColumn"]]
+    .some((value) => String(value || "").trim().toLowerCase().includes("cgpan"));
+}
+
 function moduleRuleConditions(
   rule: ModuleValidationLike,
   targetFields: SchemeFieldLike[],
@@ -185,6 +190,37 @@ function moduleRuleConditions(
       if (!field) throw new Error(`Module validation ${String(rule["name"] || "")} references a current field outside its target module.`);
       const expression = jsonValueExpression(fieldKey);
       return compareExpression(expression, condition["operator"], condition["value"], String(field["type"] || "Text"), `Module validation ${String(rule["name"] || "")}`);
+    }
+    if (condition["kind"] === "priorApproval") {
+      const sourceModuleId = String(condition["sourceModuleId"] || "");
+      const sourceFlow = allFlows.find((flow) => moduleIdPatterns(flow).includes(sourceModuleId));
+      const targetModuleId = String(rule["moduleId"] || "");
+      const targetFlow = allFlows.find((flow) => moduleIdPatterns(flow).includes(targetModuleId));
+      if (!sourceFlow || !sourceFlow.toLowerCase().includes("claim")) {
+        throw new Error(`Module validation ${String(rule["name"] || "")} must reference a claim module.`);
+      }
+      const sourceFields = fieldsForFlow(allFields, sourceFlow);
+      if (!sourceFields.some(isCgpanField)) {
+        throw new Error(`Module validation ${String(rule["name"] || "")} requires a CGPAN field in the earlier claim module.`);
+      }
+      const currentMatchKey = String(condition["currentMatchFieldKey"] || "");
+      const currentMatchField = targetFieldMap.get(currentMatchKey);
+      if (!currentMatchField || !isCgpanField(currentMatchField)) {
+        throw new Error(`Module validation ${String(rule["name"] || "")} must match the current CGPAN field.`);
+      }
+      if (targetFlow && sourceFlow === targetFlow) {
+        throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier claim module.`);
+      }
+      const currentExpression = jsonValueExpression(currentMatchKey);
+      const predicates = [
+        `prior_response.scheme_code = ${sqlText(schemeCode)}`,
+        `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
+        `prior_response.approval_decision = 'approved'`,
+        `prior_response.cgpan = ${currentExpression}`,
+        `${currentExpression} IS NOT NULL`,
+        `TRIM(${currentExpression}) <> ''`,
+      ];
+      return `EXISTS (SELECT 1 FROM scheme_responses prior_response WHERE ${predicates.join(" AND ")} LIMIT 1)`;
     }
     if (condition["kind"] !== "priorResponse") {
       throw new Error(`Module validation ${String(rule["name"] || "")} has an unsupported condition type.`);

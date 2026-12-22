@@ -106,7 +106,7 @@ export type SchemeModuleValidationOperator =
 
 export interface SchemeModuleValidationCondition {
   id: string;
-  kind: 'currentField' | 'priorResponse';
+  kind: 'currentField' | 'priorResponse' | 'priorApproval';
   fieldKey?: string;
   operator?: SchemeModuleValidationOperator;
   value?: string;
@@ -176,6 +176,9 @@ export interface SchemeSubmission {
   values: Record<string, unknown>;
   validationMessages: string[];
   status: SchemeSubmissionStatus;
+  approvalDecision?: 'approved' | 'rejected' | null;
+  approvalDecidedAt?: string | null;
+  approvalDecidedBy?: string | null;
   submittedAt: string;
   cgpan?: string;
 }

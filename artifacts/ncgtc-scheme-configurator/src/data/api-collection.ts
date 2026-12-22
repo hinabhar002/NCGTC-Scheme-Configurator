@@ -117,6 +117,9 @@ export interface StoredSchemeSubmission {
   values: Record<string, unknown>;
   validationMessages: string[];
   status: "submitted" | "needs_review";
+  approvalDecision?: "approved" | "rejected" | null;
+  approvalDecidedAt?: string | null;
+  approvalDecidedBy?: string | null;
   submittedAt: string;
   createdAt?: string;
 }
@@ -234,4 +237,20 @@ export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; ml
   const response = await fetch(`${API_BASE_PATH}/submissions${query.toString() ? `?${query.toString()}` : ""}`);
   if (!response.ok) throw new Error(`Reading submissions failed: ${response.status}`);
   return (await response.json()) as StoredSchemeSubmission[];
+}
+
+export async function decideSchemeSubmission(
+  id: string,
+  decision: "approved" | "rejected",
+): Promise<StoredSchemeSubmission> {
+  const response = await fetch(`${API_BASE_PATH}/submissions/${encodeURIComponent(id)}/decision`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", "X-Admin-Id": "demo-administrator" },
+    body: JSON.stringify({ decision }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Saving claim decision failed: ${response.status}`);
+  }
+  return (await response.json()) as StoredSchemeSubmission;
 }

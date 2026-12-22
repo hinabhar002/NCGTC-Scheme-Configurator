@@ -79,6 +79,10 @@ function fieldLabel(field: SchemeFieldDefinition) {
   return `${field.label} (${field.key})`;
 }
 
+function isCgpanField(field: SchemeFieldDefinition) {
+  return [field.key, field.label, field.sourceColumn].some((value) => value?.trim().toLowerCase().includes('cgpan'));
+}
+
 function valueRequired(operator?: SchemeModuleValidationOperator) {
   return operator !== 'isEmpty' && operator !== 'isNotEmpty';
 }
@@ -89,6 +93,11 @@ function operatorsForField(field?: SchemeFieldDefinition) {
 }
 
 function describeCondition(condition: SchemeModuleValidationCondition, modules: ValidationModule[]) {
+  if (condition.kind === 'priorApproval') {
+    const source = modules.find((module) => module.id === condition.sourceModuleId);
+    const currentField = modules.flatMap((module) => module.fields).find((field) => field.key === condition.currentMatchFieldKey);
+    return `NCGTC-approved ${source?.flow || 'claim'} response for the same ${currentField?.label || 'CGPAN'}`;
+  }
   if (condition.kind === 'priorResponse') {
     const source = modules.find((module) => module.id === condition.sourceModuleId);
     const matchField = source?.fields.find((field) => field.key === condition.sourceMatchFieldKey);
@@ -152,6 +161,17 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
         }
       } else {
         const source = modules.find((module) => module.id === condition.sourceModuleId);
+        if (condition.kind === 'priorApproval') {
+          if (!source || source.id === targetModule.id || !source.flow.toLowerCase().includes('claim') || !source.fields.some(isCgpanField)) {
+            setFormError('Choose an earlier claim module that contains a CGPAN field.');
+            return;
+          }
+          if (!condition.currentMatchFieldKey || !targetModule.fields.some((field) => field.key === condition.currentMatchFieldKey && isCgpanField(field))) {
+            setFormError('Choose the current CGPAN field to match the approved claim.');
+            return;
+          }
+          continue;
+        }
         if (!source || source.id === targetModule.id) {
           setFormError('Choose an earlier module that is different from the protected module.');
           return;
@@ -198,7 +218,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
       <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm leading-6 text-indigo-950">
         <p className="font-semibold">Module-level validation rules</p>
         <p className="mt-1 text-indigo-900">
-          Add reusable checks that run before a module accepts a form or Excel row. Each rule can combine several fields; a rule can also require a matching response from an earlier module. Conditions within a rule are combined with AND. The app compiles these settings into one safe MySQL validation procedure per module. Executable SQL is not accepted.
+          Add reusable checks that run before a module accepts a form or Excel row. A rule can require an NCGTC-approved claim with the same CGPAN, or match other fields from an earlier module. Conditions within a rule are combined with AND. The app compiles these settings into one safe MySQL validation procedure per module. Executable SQL is not accepted.
         </p>
       </div>
 
@@ -295,6 +315,7 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                           <SelectContent>
                             <SelectItem value="currentField">A field in this submission</SelectItem>
                             <SelectItem value="priorResponse">A matching earlier module response</SelectItem>
+                            <SelectItem value="priorApproval">An NCGTC-approved claim for the same CGPAN</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -325,6 +346,24 @@ export function ModuleValidationEditor({ fields, validations, onChange }: Module
                             <Label>Expected value</Label>
                             <Input disabled={noValueOperator} value={condition.value || ''} onChange={(event) => updateCondition(condition.id, { value: event.target.value })} placeholder={noValueOperator ? 'Not needed' : 'e.g. APPROVED'} className="mt-1.5 bg-white disabled:bg-slate-100" />
                           </div>
+                        </div>
+                      ) : condition.kind === 'priorApproval' ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <Label>Earlier claim module</Label>
+                            <Select value={condition.sourceModuleId || emptyValue} onValueChange={(sourceModuleId) => updateCondition(condition.id, { sourceModuleId: sourceModuleId === emptyValue ? undefined : sourceModuleId })}>
+                              <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="Choose a claim module" /></SelectTrigger>
+                              <SelectContent>{modules.filter((module) => module.id !== editing.moduleId && module.flow.toLowerCase().includes('claim') && module.fields.some(isCgpanField)).map((module) => <SelectItem key={module.id} value={module.id}>{module.flow}</SelectItem>)}</SelectContent>
+                            </Select>
+                          </div>
+                          <div>
+                            <Label>Current CGPAN field</Label>
+                            <Select value={condition.currentMatchFieldKey || emptyValue} onValueChange={(currentMatchFieldKey) => updateCondition(condition.id, { currentMatchFieldKey: currentMatchFieldKey === emptyValue ? undefined : currentMatchFieldKey })}>
+                              <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="Choose CGPAN field" /></SelectTrigger>
+                              <SelectContent>{(targetModule?.fields || []).filter(isCgpanField).map((field) => <SelectItem key={field.id} value={field.key}>{fieldLabel(field)}</SelectItem>)}</SelectContent>
+                            </Select>
+                          </div>
+                          <p className="text-xs leading-5 text-slate-500 sm:col-span-2">Only an NCGTC decision stored separately from the submitted claim can satisfy this condition.</p>
                         </div>
                       ) : (
                         <div className="space-y-4">

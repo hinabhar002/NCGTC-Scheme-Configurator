@@ -5,7 +5,7 @@ import { initialMlis } from './mli-seed';
 import { initialSharedMasters, resolveSharedMasters } from '@/data/shared-masters';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
-import { fetchSchemeSubmissions } from '@/data/api-collection';
+import { decideSchemeSubmission as saveSchemeSubmissionDecision, fetchSchemeSubmissions } from '@/data/api-collection';
 import { fetchSchemeRegistry, saveSchemeRegistry, SchemeAuditEvent } from '@/data/scheme-registry';
 import { hasStaffSession } from '@/lib/demo-auth';
 
@@ -47,6 +47,7 @@ interface State {
   addSubmission: (submission: SchemeSubmission) => void;
   addSubmissions: (submissions: SchemeSubmission[]) => void;
   refreshSubmissions: (filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }) => Promise<void>;
+  updateSubmissionDecision: (id: string, decision: 'approved' | 'rejected') => Promise<void>;
   addReportSchedule: (schedule: ReportSchedule) => void;
   updateReportSchedule: (id: string, schedule: ReportSchedule) => void;
   deleteReportSchedule: (id: string) => void;
@@ -225,6 +226,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             values: record.values,
             validationMessages: record.validationMessages,
             status: record.status,
+            approvalDecision: record.approvalDecision ?? null,
+            approvalDecidedAt: record.approvalDecidedAt ?? null,
+            approvalDecidedBy: record.approvalDecidedBy ?? null,
             submittedAt: record.submittedAt,
           }));
           return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
@@ -391,10 +395,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         values: record.values,
         validationMessages: record.validationMessages,
         status: record.status,
+        approvalDecision: record.approvalDecision ?? null,
+        approvalDecidedAt: record.approvalDecidedAt ?? null,
+        approvalDecidedBy: record.approvalDecidedBy ?? null,
         submittedAt: record.submittedAt,
       }));
       return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
     });
+  }, []);
+  const updateSubmissionDecision = useCallback(async (id: string, decision: 'approved' | 'rejected') => {
+    const record = await saveSchemeSubmissionDecision(id, decision);
+    setSubmissions((previous) => previous.map((submission) => submission.id === id
+      ? {
+          ...submission,
+          cgpan: record.cgpan || submission.cgpan,
+          approvalDecision: record.approvalDecision ?? null,
+          approvalDecidedAt: record.approvalDecidedAt ?? null,
+          approvalDecidedBy: record.approvalDecidedBy ?? null,
+        }
+      : submission));
   }, []);
   const addReportSchedule = useCallback((schedule: ReportSchedule) => setReportSchedules(prev => [schedule, ...prev]), []);
   const updateReportSchedule = useCallback((id: string, schedule: ReportSchedule) => setReportSchedules(prev => prev.map(item => item.id === id ? schedule : item)), []);
@@ -406,7 +425,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addScheme, updateScheme, deleteScheme,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
-      addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions, refreshSubmissions,
+      addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions, refreshSubmissions, updateSubmissionDecision,
       addReportSchedule, updateReportSchedule, deleteReportSchedule,
     }}>
       {mysqlMode && (registryStatus === 'loading' || registryStatus === 'error') && (

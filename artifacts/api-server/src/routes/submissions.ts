@@ -4,6 +4,7 @@ import {
   listMysqlSubmissions,
   saveMysqlSubmission,
   saveMysqlSubmissions,
+  updateMysqlSubmissionDecision,
 } from "../lib/mysql-store";
 
 const router: IRouter = Router();
@@ -33,11 +34,15 @@ function parseSubmission(input: unknown): { value?: SubmissionInput; error?: str
   }
   const submittedAt = new Date(String(input.submittedAt ?? ""));
   if (Number.isNaN(submittedAt.getTime())) return { error: "submittedAt: expected a valid date" };
+  const cgpanValue = Object.entries(input.values).find(([key]) => key.trim().toLowerCase().includes("cgpan"))?.[1];
+  const cgpan = typeof cgpanValue === "string" || typeof cgpanValue === "number"
+    ? String(cgpanValue).trim() || null
+    : null;
 
   return {
     value: {
       id: input.id as string,
-      cgpan: null,
+      cgpan,
       schemeCode: input.schemeCode as string,
       moduleId: input.moduleId as string,
       mliId: input.mliId as string | null ?? null,
@@ -65,6 +70,9 @@ function serialize(record: SchemeSubmissionRecord) {
     values: record.values,
     validationMessages: record.validationMessages,
     status: record.status,
+    approvalDecision: record.approvalDecision ?? null,
+    approvalDecidedAt: record.approvalDecidedAt?.toISOString() ?? null,
+    approvalDecidedBy: record.approvalDecidedBy ?? null,
     submittedAt: record.submittedAt.toISOString(),
     createdAt: record.createdAt.toISOString(),
   };
@@ -91,6 +99,54 @@ router.get("/submissions", async (req, res): Promise<void> => {
     .sort((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime())
     .slice(0, 1000);
   res.json(records.map(serialize));
+});
+
+router.patch("/submissions/:id/decision", async (req, res): Promise<void> => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const decision = req.body?.decision;
+  const actor = req.header("x-admin-id")?.trim();
+  if (!id) {
+    res.status(400).json({ error: "A submission ID is required." });
+    return;
+  }
+  if (decision !== "approved" && decision !== "rejected") {
+    res.status(400).json({ error: "decision must be approved or rejected." });
+    return;
+  }
+  if (!actor) {
+    res.status(401).json({ error: "An NCGTC staff identity is required to record a claim decision." });
+    return;
+  }
+  if (actor.length > 120) {
+    res.status(400).json({ error: "The NCGTC staff identity must be 120 characters or fewer." });
+    return;
+  }
+  if (process.env["DATA_STORE"] === "mysql") {
+    try {
+      const updated = await updateMysqlSubmissionDecision(id, decision, actor);
+      if (!updated) {
+        res.status(404).json({ error: "Submission not found." });
+        return;
+      }
+      res.json(serialize(updated));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : "Saving claim decision failed." });
+    }
+    return;
+  }
+  const record = schemeSubmissions.find((item) => item.id === id);
+  if (!record) {
+    res.status(404).json({ error: "Submission not found." });
+    return;
+  }
+  if (!record.moduleId.toLowerCase().includes("claim")) {
+    res.status(400).json({ error: "Only submitted claim responses can receive an NCGTC claim decision." });
+    return;
+  }
+  record.approvalDecision = decision;
+  record.approvalDecidedAt = new Date();
+  record.approvalDecidedBy = actor;
+  res.json(serialize(record));
 });
 
 router.post("/submissions", async (req, res): Promise<void> => {
