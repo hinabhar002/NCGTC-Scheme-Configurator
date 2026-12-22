@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { generateValidationProcedures } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const apiServerDir = path.join(rootDir, "artifacts", "api-server");
+const require = createRequire(import.meta.url);
+const mysql = require(require.resolve("mysql2/promise", { paths: [apiServerDir] }));
+
+const scheme = {
+  code: "ECLGS",
+  id: "eclgs-original",
+  fields: [
+    { key: "cgpan", label: "CGPAN", type: "Text", flow: "New CG" },
+    { key: "claim_cgpan", label: "Claim CGPAN", type: "Text", flow: "Claim" },
+    { key: "claim_approval", label: "NCGTC approval status", type: "Text", flow: "Claim" },
+    { key: "recovery_cgpan", label: "Recovery CGPAN", type: "Text", flow: "Recovery" },
+    { key: "recovery_amount", label: "Recovery amount", type: "Currency", flow: "Recovery" },
+  ],
+  moduleValidations: [
+    {
+      id: "recovery-approved-claim",
+      moduleId: "scheme-workflow-recovery",
+      name: "Recovery requires an approved claim",
+      failureMessage: "An NCGTC-approved claim for this CGPAN is required before recovery.",
+      conditions: [
+        {
+          id: "recovery-amount-positive",
+          kind: "currentField",
+          fieldKey: "recovery_amount",
+          operator: "greaterThan",
+          value: "0",
+        },
+        {
+          id: "same-cgpan-approved-claim",
+          kind: "priorResponse",
+          sourceModuleId: "scheme-workflow-claim",
+          currentMatchFieldKey: "recovery_cgpan",
+          sourceMatchFieldKey: "claim_cgpan",
+          sourceFieldKey: "claim_approval",
+          sourceOperator: "equals",
+          sourceValue: "APPROVED",
+        },
+      ],
+    },
+  ],
+};
+
+const procedures = generateValidationProcedures([scheme]);
+const recoveryProcedure = procedures.find((item) => item.name.startsWith("sp_validate_recovery_"));
+assert.ok(recoveryProcedure, "a dedicated recovery procedure should be generated");
+assert.ok(recoveryProcedure.sql.includes("scheme_responses prior_response"), "cross-module rules should read earlier responses");
+assert.ok(recoveryProcedure.sql.includes("prior_response.module_id IN"), "cross-module lookups must be scoped to the selected source module");
+assert.ok(recoveryProcedure.sql.includes("IF NOT ("), "module rules should block when their conditions are not all met");
+assert.ok(recoveryProcedure.sql.includes("DECIMAL(30,8)"), "numeric comparisons should use numeric casts");
+const failureMessageHex = Buffer.from("An NCGTC-approved claim for this CGPAN is required before recovery.", "utf8").toString("hex");
+assert.ok(recoveryProcedure.sql.includes(`CONVERT(0x${failureMessageHex} USING utf8mb4)`), "the configured failure message should be safely encoded in the generated procedure");
+assert.ok(!recoveryProcedure.sql.includes("'APPROVED'"), "user values should be SQL-escaped rather than interpolated as literals");
+assert.ok(procedures.some((item) => item.name === "sp_validate_newcg"), "New CG should retain its module procedure");
+
+assert.throws(
+  () => generateValidationProcedures([{
+    ...scheme,
+    moduleValidations: [{
+      ...scheme.moduleValidations[0],
+      conditions: [{
+        id: "unsafe",
+        kind: "currentField",
+        fieldKey: "recovery_amount",
+        operator: "rawSql",
+        value: "1; DROP TABLE scheme_responses",
+      }],
+    }],
+  }]),
+  /unsupported comparison/,
+  "arbitrary SQL must not be accepted as a validation operator",
+);
+assert.throws(
+  () => generateValidationProcedures([{
+    ...scheme,
+    moduleValidations: [{
+      ...scheme.moduleValidations[0],
+      conditions: [{
+        id: "missing-field",
+        kind: "currentField",
+        fieldKey: "not-a-recovery-field",
+        operator: "equals",
+        value: "x",
+      }],
+    }],
+  }]),
+  /outside its target module/,
+  "validation rules must not reference fields outside their target module",
+);
+console.info("Module-validation compiler regression passed: module procedure, multi-field rules, cross-module same-key lookup, and SQL-safety checks.");
+
+if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {
+  console.info("MySQL procedure execution was skipped. Set MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP=1 with dedicated MYSQL_TEST_* credentials to run the disposable-database cases.");
+  process.exit(0);
+}
+
+const required = ["MYSQL_TEST_HOST", "MYSQL_TEST_USER", "MYSQL_TEST_PASSWORD"];
+const missing = required.filter((key) => !process.env[key]);
+if (missing.length) throw new Error(`Set dedicated test-server values: ${missing.join(", ")}.`);
+const port = Number(process.env["MYSQL_TEST_PORT"] || "3306");
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("MYSQL_TEST_PORT must be a valid TCP port.");
+
+const databaseName = `ncgtc_module_validation_it_${randomBytes(6).toString("hex")}`;
+if (databaseName === process.env["MYSQL_DATABASE"]) {
+  throw new Error("Refusing to use the configured application database for this integration test.");
+}
+const quoteDatabase = `\`${databaseName}\``;
+const admin = await mysql.createConnection({
+  host: process.env["MYSQL_TEST_HOST"],
+  port,
+  user: process.env["MYSQL_TEST_USER"],
+  password: process.env["MYSQL_TEST_PASSWORD"],
+  multipleStatements: true,
+});
+let created = false;
+try {
+  const [existing] = await admin.execute(
+    "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ?",
+    [databaseName],
+  );
+  if (existing.length) throw new Error("The generated disposable test database already exists; refusing to overwrite it.");
+  await admin.query(`CREATE DATABASE ${quoteDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  created = true;
+  const testDb = await mysql.createConnection({
+    host: process.env["MYSQL_TEST_HOST"],
+    port,
+    user: process.env["MYSQL_TEST_USER"],
+    password: process.env["MYSQL_TEST_PASSWORD"],
+    database: databaseName,
+    multipleStatements: true,
+  });
+  try {
+    await testDb.query(`
+      CREATE TABLE scheme_responses (
+        scheme_code VARCHAR(100) NOT NULL,
+        module_id VARCHAR(191) NOT NULL,
+        payload JSON NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.query(recoveryProcedure.sql);
+    const call = `CALL \`${recoveryProcedure.name}\`(?, ?, ?)`;
+    const current = { recovery_cgpan: "CGPAN-ECLGS-2026-000001", recovery_amount: 2500 };
+    const blocked = async (payload, message) => {
+      await assert.rejects(
+        testDb.query(call, ["ECLGS", "scheme-workflow-recovery", JSON.stringify(payload)]),
+        (error) => error?.code === "ER_SIGNAL_EXCEPTION" || error?.errno === 1644,
+        message,
+      );
+    };
+    await blocked(current, "recovery should be blocked when no matching claim exists");
+    await testDb.execute(
+      "INSERT INTO scheme_responses (scheme_code, module_id, payload) VALUES (?, ?, ?)",
+      ["ECLGS", "scheme-workflow-claim", JSON.stringify({ claim_cgpan: current.recovery_cgpan, claim_approval: "PENDING" })],
+    );
+    await blocked(current, "recovery should be blocked when the matching claim is not approved");
+    await testDb.execute(
+      "UPDATE scheme_responses SET payload = ? WHERE scheme_code = ? AND module_id = ?",
+      [JSON.stringify({ claim_cgpan: "CGPAN-ECLGS-2026-OTHER", claim_approval: "APPROVED" }), "ECLGS", "scheme-workflow-claim"],
+    );
+    await blocked(current, "an approved claim with a different CGPAN must not authorize recovery");
+    await testDb.execute(
+      "UPDATE scheme_responses SET payload = ? WHERE scheme_code = ? AND module_id = ?",
+      [JSON.stringify({ claim_cgpan: current.recovery_cgpan, claim_approval: "APPROVED" }), "ECLGS", "scheme-workflow-claim"],
+    );
+    await testDb.query(call, ["ECLGS", "scheme-workflow-recovery", JSON.stringify(current)]);
+    console.info("MySQL procedure execution regression passed: missing, pending, and mismatched claims are blocked; an approved same-CGPAN claim is allowed.");
+  } finally {
+    await testDb.end();
+  }
+} finally {
+  if (created) await admin.query(`DROP DATABASE ${quoteDatabase}`);
+  await admin.end();
+}

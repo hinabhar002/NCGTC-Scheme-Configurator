@@ -173,6 +173,19 @@ export async function initializeMysqlStore(): Promise<void> {
       procedure_name VARCHAR(64) PRIMARY KEY
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_module_validations (
+      scheme_code VARCHAR(100) NOT NULL,
+      rule_id VARCHAR(191) NOT NULL,
+      module_id VARCHAR(191) NOT NULL,
+      rule_name VARCHAR(255) NOT NULL,
+      failure_message TEXT NOT NULL,
+      conditions JSON NOT NULL,
+      display_order INT NOT NULL,
+      PRIMARY KEY (scheme_code, rule_id),
+      KEY idx_module_validation_target (scheme_code, module_id, display_order)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   const [customValidationColumn] = await db.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_field_master' AND COLUMN_NAME = 'custom_validation'`,
@@ -370,6 +383,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
     }
     await connection.query("DELETE FROM scheme_field_master");
     await connection.query("DELETE FROM scheme_mli_access");
+    await connection.query("DELETE FROM scheme_module_validations");
     await connection.query("DELETE FROM scheme_master");
 
     for (const scheme of snapshot.schemes) {
@@ -418,6 +432,25 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
             String(field["validation"] || ""), String(field["customValidation"] || ""), String(field["flow"] || ""),
             field["masterKey"] ? String(field["masterKey"]) : null,
             JSON.stringify(field["rules"] || null), order,
+          ],
+        );
+      }
+      const moduleValidations = Array.isArray(scheme["moduleValidations"])
+        ? scheme["moduleValidations"] as Array<Record<string, unknown>>
+        : [];
+      for (const [order, rule] of moduleValidations.entries()) {
+        await connection.execute(
+          `INSERT INTO scheme_module_validations
+            (scheme_code, rule_id, module_id, rule_name, failure_message, conditions, display_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            code,
+            String(rule["id"] || `rule-${order + 1}`),
+            String(rule["moduleId"] || ""),
+            String(rule["name"] || ""),
+            String(rule["failureMessage"] || ""),
+            JSON.stringify(Array.isArray(rule["conditions"]) ? rule["conditions"] : []),
+            order,
           ],
         );
       }
@@ -781,10 +814,13 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
   const values = applyCalculatedResponseValues(schemeForValidation, record.moduleId, record.values);
   const dataTables = schemeDataTables(scheme);
   const physicalTable = schemeDataTableForModule(dataTables, record.moduleId);
-  if (dataTables.length && !physicalTable) {
-    throw new Error(`No physical response table is mapped to module ${record.moduleId} for scheme ${record.schemeCode}.`);
-  }
   const procedure = validationProcedureForSubmission(record.moduleId, scheme);
+  const moduleValidationRules = Array.isArray(scheme["moduleValidations"])
+    ? (scheme["moduleValidations"] as Array<Record<string, unknown>>).filter((rule) => String(rule["moduleId"] || "") === record.moduleId)
+    : [];
+  if (moduleValidationRules.length && (!procedure || !validationProcedureHasBranch(record.moduleId, scheme))) {
+    throw new Error(`The module validation procedure for ${record.moduleId} is not configured. Save the scheme again before accepting responses.`);
+  }
   let cgpan: string | null = null;
   if (procedure === "sp_validate_newcg") {
     const sequenceYear = new Date().getUTCFullYear();
@@ -841,6 +877,8 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
         record.moduleId,
         JSON.stringify(values),
       ]);
+    } else if (moduleValidationRules.length) {
+      throw new Error(`The required module validation procedure ${procedure} is missing. Save the scheme again before accepting responses.`);
     }
   }
   if (physicalTable) {

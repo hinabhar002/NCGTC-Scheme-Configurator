@@ -18,6 +18,28 @@ interface SchemeFieldLike extends Record<string, unknown> {
 interface SchemeLike extends Record<string, unknown> {
   code?: unknown;
   fields?: unknown;
+  moduleValidations?: unknown;
+}
+
+interface ModuleValidationConditionLike extends Record<string, unknown> {
+  kind?: unknown;
+  fieldKey?: unknown;
+  operator?: unknown;
+  value?: unknown;
+  sourceModuleId?: unknown;
+  currentMatchFieldKey?: unknown;
+  sourceMatchFieldKey?: unknown;
+  sourceFieldKey?: unknown;
+  sourceOperator?: unknown;
+  sourceValue?: unknown;
+}
+
+interface ModuleValidationLike extends Record<string, unknown> {
+  id?: unknown;
+  moduleId?: unknown;
+  name?: unknown;
+  failureMessage?: unknown;
+  conditions?: unknown;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -116,6 +138,112 @@ function signalStatement(message: string): string {
   return `SET v_message = ${sqlText(message.slice(0, 128))}; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_message;`;
 }
 
+const moduleOperators = new Set(["equals", "notEquals", "contains", "greaterThan", "lessThan", "isEmpty", "isNotEmpty"]);
+
+function compareExpression(
+  expression: string,
+  operatorValue: unknown,
+  expectedValue: unknown,
+  fieldType: string,
+  context: string,
+): string {
+  const operator = String(operatorValue || "equals");
+  const value = String(expectedValue ?? "");
+  if (!moduleOperators.has(operator)) throw new Error(`${context} uses an unsupported comparison.`);
+  if (operator === "isEmpty") return `(${expression} IS NULL OR TRIM(${expression}) = '')`;
+  if (operator === "isNotEmpty") return `(${expression} IS NOT NULL AND TRIM(${expression}) <> '')`;
+  if (!value.trim()) throw new Error(`${context} needs a comparison value.`);
+  if (operator === "contains") return `LOCATE(${sqlText(value)}, COALESCE(${expression}, '')) > 0`;
+  if (operator === "greaterThan" || operator === "lessThan") {
+    if (!numericTypes.has(fieldType)) throw new Error(`${context} can use greater-than or less-than only with a numeric field.`);
+    const numericExpression = `CAST(NULLIF(${expression}, '') AS DECIMAL(30,8))`;
+    const numericValue = `CAST(${sqlText(value)} AS DECIMAL(30,8))`;
+    return `${numericExpression} ${operator === "greaterThan" ? ">" : "<"} ${numericValue}`;
+  }
+  return `COALESCE(${expression}, '') ${operator === "equals" ? "=" : "<>"} ${sqlText(value)}`;
+}
+
+function fieldsForFlow(fields: SchemeFieldLike[], flow: string): SchemeFieldLike[] {
+  const normalized = flow.trim().toLowerCase();
+  return fields.filter((field) => String(field["flow"] || "General Submission").trim().toLowerCase() === normalized);
+}
+
+function moduleRuleConditions(
+  rule: ModuleValidationLike,
+  targetFields: SchemeFieldLike[],
+  allFields: SchemeFieldLike[],
+  schemeCode: string,
+): string[] {
+  const conditions = Array.isArray(rule["conditions"]) ? rule["conditions"] as ModuleValidationConditionLike[] : [];
+  if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} needs at least one condition.`);
+  const targetFieldMap = new Map(targetFields.map((field) => [String(field["key"] || ""), field]));
+  const allFlows = Array.from(new Set(allFields.map((field) => String(field["flow"] || "General Submission").trim() || "General Submission")));
+  return conditions.map((condition) => {
+    if (condition["kind"] === "currentField") {
+      const fieldKey = String(condition["fieldKey"] || "");
+      const field = targetFieldMap.get(fieldKey);
+      if (!field) throw new Error(`Module validation ${String(rule["name"] || "")} references a current field outside its target module.`);
+      const expression = jsonValueExpression(fieldKey);
+      return compareExpression(expression, condition["operator"], condition["value"], String(field["type"] || "Text"), `Module validation ${String(rule["name"] || "")}`);
+    }
+    if (condition["kind"] !== "priorResponse") {
+      throw new Error(`Module validation ${String(rule["name"] || "")} has an unsupported condition type.`);
+    }
+    const sourceModuleId = String(condition["sourceModuleId"] || "");
+    const sourceFlow = allFlows.find((flow) => moduleIdPatterns(flow).includes(sourceModuleId));
+    if (!sourceFlow) throw new Error(`Module validation ${String(rule["name"] || "")} references an unknown earlier module.`);
+    const targetModuleId = String(rule["moduleId"] || "");
+    const targetFlow = allFlows.find((flow) => moduleIdPatterns(flow).includes(targetModuleId));
+    const currentMatchKey = String(condition["currentMatchFieldKey"] || "");
+    const sourceMatchKey = String(condition["sourceMatchFieldKey"] || "");
+    const currentMatchField = targetFieldMap.get(currentMatchKey);
+    const sourceFields = fieldsForFlow(allFields, sourceFlow);
+    const sourceFieldMap = new Map(sourceFields.map((field) => [String(field["key"] || ""), field]));
+    const sourceMatchField = sourceFieldMap.get(sourceMatchKey);
+    if (!currentMatchField || !sourceMatchField) {
+      throw new Error(`Module validation ${String(rule["name"] || "")} must match valid fields from both modules.`);
+    }
+    if (targetFlow && sourceFlow === targetFlow) {
+      throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier module.`);
+    }
+    const currentExpression = jsonValueExpression(currentMatchKey);
+    const sourceExpression = `JSON_UNQUOTE(JSON_EXTRACT(prior_response.payload, ${sqlText(`$.${JSON.stringify(sourceMatchKey)}`)}))`;
+    const predicates = [
+      `prior_response.scheme_code = ${sqlText(schemeCode)}`,
+      `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
+      `${currentExpression} IS NOT NULL`,
+      `TRIM(${currentExpression}) <> ''`,
+      `${sourceExpression} = ${currentExpression}`,
+    ];
+    const sourceFieldKey = String(condition["sourceFieldKey"] || "");
+    if (sourceFieldKey) {
+      const sourceField = sourceFieldMap.get(sourceFieldKey);
+      if (!sourceField) throw new Error(`Module validation ${String(rule["name"] || "")} references an unknown field in its earlier module.`);
+      const earlierExpression = `JSON_UNQUOTE(JSON_EXTRACT(prior_response.payload, ${sqlText(`$.${JSON.stringify(sourceFieldKey)}`)}))`;
+      predicates.push(compareExpression(
+        earlierExpression,
+        condition["sourceOperator"],
+        condition["sourceValue"],
+        String(sourceField["type"] || "Text"),
+        `Module validation ${String(rule["name"] || "")}`,
+      ));
+    }
+    return `EXISTS (SELECT 1 FROM scheme_responses prior_response WHERE ${predicates.join(" AND ")} LIMIT 1)`;
+  });
+}
+
+function moduleRuleStatement(
+  rule: ModuleValidationLike,
+  targetFields: SchemeFieldLike[],
+  allFields: SchemeFieldLike[],
+  schemeCode: string,
+): string {
+  const message = String(rule["failureMessage"] || "").trim();
+  if (!message) throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} needs a block message.`);
+  const conditions = moduleRuleConditions(rule, targetFields, allFields, schemeCode);
+  return `IF NOT (${conditions.join(" AND ")}) THEN ${signalStatement(message)} END IF;`;
+}
+
 function moduleIdPatterns(flow: string): string[] {
   const key = moduleKey(flow);
   const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "general";
@@ -185,14 +313,33 @@ export function validationProcedureHasBranch(moduleId: string, scheme: SchemeLik
 }
 
 export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ name: string; sql: string }> {
-  const grouped = new Map<string, Array<{ schemeCode: string; moduleIds: string[]; fields: SchemeFieldLike[] }>>();
+  const grouped = new Map<string, Array<{
+    schemeCode: string;
+    moduleIds: string[];
+    fields: SchemeFieldLike[];
+    allFields: SchemeFieldLike[];
+    moduleValidations: ModuleValidationLike[];
+  }>>();
   for (const scheme of schemes) {
     const schemeCode = String(scheme["code"] || "").toUpperCase();
     const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+    const moduleValidations = Array.isArray(scheme["moduleValidations"])
+      ? scheme["moduleValidations"] as ModuleValidationLike[]
+      : [];
     const byFlow = new Map<string, SchemeFieldLike[]>();
     for (const field of fields) {
       const flow = String(field["flow"] || "General Submission").trim() || "General Submission";
       byFlow.set(flow, [...(byFlow.get(flow) || []), field]);
+    }
+    for (const rule of moduleValidations) {
+      const targetModuleId = String(rule["moduleId"] || "");
+      if (!targetModuleId || !Array.from(byFlow.keys()).some((flow) => moduleIdPatterns(flow).includes(targetModuleId))) {
+        throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} references an unknown target module.`);
+      }
+      if (!String(rule["name"] || "").trim()) throw new Error("Every module validation requires a name.");
+      if (!String(rule["failureMessage"] || "").trim()) {
+        throw new Error(`Module validation ${String(rule["name"] || "")} needs a block message.`);
+      }
     }
     const npaFlowCount = Array.from(byFlow.keys()).filter((flow) => moduleKey(flow) === "npa").length;
     const byModule = new Map<string, { flows: string[]; fields: SchemeFieldLike[] }>();
@@ -210,8 +357,15 @@ export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ nam
       const name = procedureName(key);
       const aliases = new Set(module.flows.flatMap(moduleIdPatterns));
       if (key === "npa" && npaFlowCount > 1) aliases.delete("npa");
+      const moduleAliases = Array.from(aliases);
       const group = grouped.get(name) || [];
-      group.push({ schemeCode, moduleIds: Array.from(aliases), fields: module.fields });
+      group.push({
+        schemeCode,
+        moduleIds: moduleAliases,
+        fields: module.fields,
+        allFields: fields,
+        moduleValidations: moduleValidations.filter((rule) => moduleAliases.includes(String(rule["moduleId"] || ""))),
+      });
       grouped.set(name, group);
     }
     if (npaFlowCount > 1) {
@@ -220,14 +374,28 @@ export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ nam
         .flatMap(([, flowFields]) => flowFields);
       const name = procedureName("npa");
       const group = grouped.get(name) || [];
-      group.push({ schemeCode, moduleIds: ["npa"], fields: npaFields });
+      group.push({
+        schemeCode,
+        moduleIds: ["npa"],
+        fields: npaFields,
+        allFields: fields,
+        moduleValidations: moduleValidations.filter((rule) => String(rule["moduleId"] || "") === "npa"),
+      });
       grouped.set(name, group);
     }
   }
 
   return Array.from(grouped.entries()).map(([name, branches]) => {
     const branchSql = branches.map((branch, index) => {
-      const tests = branch.fields.flatMap(validationStatements);
+      const tests = [
+        ...branch.fields.flatMap(validationStatements),
+        ...branch.moduleValidations.map((rule) => moduleRuleStatement(
+          rule,
+          branch.fields,
+          branch.allFields,
+          branch.schemeCode,
+        )),
+      ];
       const statements = tests.length ? tests.join("\n    ") : "DO 0;";
       const keyword = index === 0 ? "IF" : "ELSEIF";
       const aliases = branch.moduleIds.map(sqlText).join(", ");

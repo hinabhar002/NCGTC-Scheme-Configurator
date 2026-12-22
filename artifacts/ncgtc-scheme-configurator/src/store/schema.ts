@@ -95,6 +95,37 @@ export interface SchemeDataTableDefinition {
   }>;
 }
 
+export type SchemeModuleValidationOperator =
+  | 'equals'
+  | 'notEquals'
+  | 'contains'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'isEmpty'
+  | 'isNotEmpty';
+
+export interface SchemeModuleValidationCondition {
+  id: string;
+  kind: 'currentField' | 'priorResponse';
+  fieldKey?: string;
+  operator?: SchemeModuleValidationOperator;
+  value?: string;
+  sourceModuleId?: string;
+  currentMatchFieldKey?: string;
+  sourceMatchFieldKey?: string;
+  sourceFieldKey?: string;
+  sourceOperator?: SchemeModuleValidationOperator;
+  sourceValue?: string;
+}
+
+export interface SchemeModuleValidation {
+  id: string;
+  moduleId: string;
+  name: string;
+  failureMessage: string;
+  conditions: SchemeModuleValidationCondition[];
+}
+
 export interface SchemeMasterValue {
   code: string;
   label: string;
@@ -176,6 +207,7 @@ export interface Scheme {
   masters?: SchemeMasterDefinition[];
   dataTables?: SchemeDataTableDefinition[];
   internalTables?: string[];
+  moduleValidations?: SchemeModuleValidation[];
   inputChannels?: SchemeInputChannel[];
 }
 

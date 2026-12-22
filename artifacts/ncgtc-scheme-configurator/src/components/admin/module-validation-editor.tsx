@@ -1,0 +1,393 @@
+import { useMemo, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import type {
+  SchemeFieldDefinition,
+  SchemeModuleValidation,
+  SchemeModuleValidationCondition,
+  SchemeModuleValidationOperator,
+} from '@/store/schema';
+
+interface ValidationModule {
+  id: string;
+  flow: string;
+  fields: SchemeFieldDefinition[];
+}
+
+interface ModuleValidationEditorProps {
+  fields: SchemeFieldDefinition[];
+  validations: SchemeModuleValidation[];
+  onChange: (validations: SchemeModuleValidation[]) => void;
+}
+
+const emptyValue = '__select__';
+
+const operators: Array<{ value: SchemeModuleValidationOperator; label: string }> = [
+  { value: 'equals', label: 'equals' },
+  { value: 'notEquals', label: 'does not equal' },
+  { value: 'contains', label: 'contains' },
+  { value: 'greaterThan', label: 'is greater than' },
+  { value: 'lessThan', label: 'is less than' },
+  { value: 'isEmpty', label: 'is empty' },
+  { value: 'isNotEmpty', label: 'is not empty' },
+];
+
+function moduleIdForFlow(flow: string) {
+  const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'general';
+  return `scheme-workflow-${slug}`;
+}
+
+function modulesFromFields(fields: SchemeFieldDefinition[]): ValidationModule[] {
+  const modules = new Map<string, ValidationModule>();
+  for (const field of fields) {
+    const flow = field.flow.trim() || 'General Submission';
+    const id = moduleIdForFlow(flow);
+    const current = modules.get(id) || { id, flow, fields: [] };
+    current.fields.push(field);
+    modules.set(id, current);
+  }
+  return Array.from(modules.values()).sort((left, right) => left.flow.localeCompare(right.flow));
+}
+
+function newRule(modules: ValidationModule[]): SchemeModuleValidation {
+  return {
+    id: `module-validation-${Math.random().toString(36).slice(2, 10)}`,
+    moduleId: modules[0]?.id || '',
+    name: '',
+    failureMessage: 'This submission does not meet the configured module validation.',
+    conditions: [],
+  };
+}
+
+function newCondition(): SchemeModuleValidationCondition {
+  return {
+    id: `condition-${Math.random().toString(36).slice(2, 10)}`,
+    kind: 'currentField',
+    operator: 'equals',
+    sourceOperator: 'equals',
+  };
+}
+
+function fieldLabel(field: SchemeFieldDefinition) {
+  return `${field.label} (${field.key})`;
+}
+
+function valueRequired(operator?: SchemeModuleValidationOperator) {
+  return operator !== 'isEmpty' && operator !== 'isNotEmpty';
+}
+
+function operatorsForField(field?: SchemeFieldDefinition) {
+  if (field && ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type)) return operators;
+  return operators.filter((operator) => operator.value !== 'greaterThan' && operator.value !== 'lessThan');
+}
+
+function describeCondition(condition: SchemeModuleValidationCondition, modules: ValidationModule[]) {
+  if (condition.kind === 'priorResponse') {
+    const source = modules.find((module) => module.id === condition.sourceModuleId);
+    const matchField = source?.fields.find((field) => field.key === condition.sourceMatchFieldKey);
+    const currentField = modules.flatMap((module) => module.fields).find((field) => field.key === condition.currentMatchFieldKey);
+    const extraField = source?.fields.find((field) => field.key === condition.sourceFieldKey);
+    const match = `${matchField?.label || condition.sourceMatchFieldKey || 'earlier response field'} matches ${currentField?.label || condition.currentMatchFieldKey || 'current field'}`;
+    const extra = extraField ? ` and ${extraField.label} ${condition.sourceOperator || 'equals'} ${condition.sourceValue || ''}` : '';
+    return `Earlier ${source?.flow || 'module'} response: ${match}${extra}`;
+  }
+  const field = modules.flatMap((module) => module.fields).find((item) => item.key === condition.fieldKey);
+  return `${field?.label || condition.fieldKey || 'Current field'} ${condition.operator || 'equals'} ${condition.value || ''}`.trim();
+}
+
+export function ModuleValidationEditor({ fields, validations, onChange }: ModuleValidationEditorProps) {
+  const modules = useMemo(() => modulesFromFields(fields), [fields]);
+  const [editing, setEditing] = useState<SchemeModuleValidation | null>(null);
+  const [formError, setFormError] = useState('');
+  const targetModule = modules.find((module) => module.id === editing?.moduleId);
+  const conditions = editing?.conditions || [];
+
+  function updateCondition(id: string, patch: Partial<SchemeModuleValidationCondition>) {
+    if (!editing) return;
+    setEditing({
+      ...editing,
+      conditions: editing.conditions.map((condition) => condition.id === id ? { ...condition, ...patch } : condition),
+    });
+  }
+
+  function removeCondition(id: string) {
+    if (!editing) return;
+    setEditing({ ...editing, conditions: editing.conditions.filter((condition) => condition.id !== id) });
+  }
+
+  function saveRule() {
+    if (!editing) return;
+    if (!editing.name.trim()) {
+      setFormError('Enter a short name for this validation.');
+      return;
+    }
+    if (!editing.moduleId || !targetModule) {
+      setFormError('Choose the module this validation protects.');
+      return;
+    }
+    if (!editing.failureMessage.trim()) {
+      setFormError('Enter the message shown when the validation blocks a submission.');
+      return;
+    }
+    if (!conditions.length) {
+      setFormError('Add at least one condition.');
+      return;
+    }
+    for (const condition of conditions) {
+      if (condition.kind === 'currentField') {
+        if (!condition.fieldKey || !targetModule.fields.some((field) => field.key === condition.fieldKey)) {
+          setFormError('Choose a current-submission field for every current-field condition.');
+          return;
+        }
+        if (valueRequired(condition.operator) && !condition.value?.trim()) {
+          setFormError('Enter a comparison value for each current-field condition.');
+          return;
+        }
+      } else {
+        const source = modules.find((module) => module.id === condition.sourceModuleId);
+        if (!source || source.id === targetModule.id) {
+          setFormError('Choose an earlier module that is different from the protected module.');
+          return;
+        }
+        if (!condition.currentMatchFieldKey || !targetModule.fields.some((field) => field.key === condition.currentMatchFieldKey)) {
+          setFormError('Choose the current field used to match the earlier response.');
+          return;
+        }
+        if (!condition.sourceMatchFieldKey || !source.fields.some((field) => field.key === condition.sourceMatchFieldKey)) {
+          setFormError('Choose the matching field from the earlier module.');
+          return;
+        }
+        if (condition.sourceFieldKey) {
+          if (!source.fields.some((field) => field.key === condition.sourceFieldKey)) {
+            setFormError('Choose a valid earlier-response field to check.');
+            return;
+          }
+          if (valueRequired(condition.sourceOperator) && !condition.sourceValue?.trim()) {
+            setFormError('Enter a comparison value for the earlier-response field.');
+            return;
+          }
+        }
+      }
+    }
+    const cleanRule: SchemeModuleValidation = {
+      ...editing,
+      name: editing.name.trim(),
+      failureMessage: editing.failureMessage.trim(),
+      conditions: editing.conditions.map((condition) => ({
+        ...condition,
+        value: condition.value?.trim() || undefined,
+        sourceValue: condition.sourceValue?.trim() || undefined,
+      })),
+    };
+    onChange(validations.some((item) => item.id === cleanRule.id)
+      ? validations.map((item) => item.id === cleanRule.id ? cleanRule : item)
+      : [...validations, cleanRule]);
+    setFormError('');
+    setEditing(null);
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-sm leading-6 text-indigo-950">
+        <p className="font-semibold">Module-level validation rules</p>
+        <p className="mt-1 text-indigo-900">
+          Add reusable checks that run before a module accepts a form or Excel row. Each rule can combine several fields; a rule can also require a matching response from an earlier module. Conditions within a rule are combined with AND. The app compiles these settings into one safe MySQL validation procedure per module. Executable SQL is not accepted.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-semibold text-foreground">Configured rules</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{validations.length} validation rule{validations.length === 1 ? '' : 's'} across {modules.length} module{modules.length === 1 ? '' : 's'}.</p>
+        </div>
+        <Button type="button" size="sm" className="gap-2" disabled={!modules.length} onClick={() => { setEditing(newRule(modules)); setFormError(''); }}>
+          <Plus className="h-4 w-4" />Add module rule
+        </Button>
+      </div>
+
+      {!modules.length ? (
+        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+          Add fields and assign them to workflows before configuring module validation rules.
+        </div>
+      ) : validations.length === 0 ? (
+        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+          No module-level rules yet. Add a rule such as “Recovery requires an approved claim for the same CGPAN.”
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {validations.map((rule) => {
+            const module = modules.find((item) => item.id === rule.moduleId);
+            return (
+              <Card key={rule.id} className="p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-semibold text-slate-900">{rule.name}</h4>
+                      <Badge variant="secondary">{module?.flow || 'Missing module'}</Badge>
+                    </div>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-slate-600">
+                      {rule.conditions.map((condition) => <li key={condition.id}>{describeCondition(condition, modules)}</li>)}
+                    </ul>
+                    <p className="mt-2 text-xs text-rose-700">Blocks with: {rule.failureMessage}</p>
+                  </div>
+                  <div className="flex gap-1">
+                    <Button type="button" size="sm" variant="outline" onClick={() => { setEditing({ ...rule, conditions: rule.conditions.map((condition) => ({ ...condition })) }); setFormError(''); }}>Edit</Button>
+                    <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={`Delete ${rule.name}`} onClick={() => onChange(validations.filter((item) => item.id !== rule.id))}><Trash2 className="h-4 w-4" /></Button>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) { setEditing(null); setFormError(''); } }}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogHeader><DialogTitle>{validations.some((item) => item.id === editing?.id) ? 'Edit module validation' : 'Add module validation'}</DialogTitle></DialogHeader>
+          {editing && (
+            <div className="space-y-5 py-2">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="module-validation-name">Rule name</Label>
+                  <Input id="module-validation-name" maxLength={255} value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} placeholder="Recovery requires an approved claim" className="mt-1.5" />
+                </div>
+                <div>
+                  <Label>Applies before this module</Label>
+                  <Select value={editing.moduleId || emptyValue} onValueChange={(moduleId) => setEditing({ ...editing, moduleId: moduleId === emptyValue ? '' : moduleId })}>
+                    <SelectTrigger className="mt-1.5"><SelectValue placeholder="Choose a module" /></SelectTrigger>
+                    <SelectContent>
+                      {modules.map((module) => <SelectItem key={module.id} value={module.id}>{module.flow}</SelectItem>)}
+                      <SelectItem value={emptyValue}>Choose a module</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div><h4 className="text-sm font-semibold text-slate-900">Conditions</h4><p className="mt-1 text-xs text-slate-500">Every condition must pass. Use an earlier response condition to match a key such as CGPAN across modules.</p></div>
+                  <Button type="button" size="sm" variant="outline" className="gap-2" onClick={() => setEditing({ ...editing, conditions: [...editing.conditions, newCondition()] })}><Plus className="h-4 w-4" />Add condition</Button>
+                </div>
+                {!conditions.length && <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Add one or more conditions to define when this submission is allowed.</p>}
+                {conditions.map((condition, index) => {
+                  const sourceModule = modules.find((module) => module.id === condition.sourceModuleId);
+                  const currentField = targetModule?.fields.find((field) => field.key === condition.fieldKey);
+                  const sourceConditionField = sourceModule?.fields.find((field) => field.key === condition.sourceFieldKey);
+                  const noValueOperator = condition.operator === 'isEmpty' || condition.operator === 'isNotEmpty';
+                  const noSourceValueOperator = condition.sourceOperator === 'isEmpty' || condition.sourceOperator === 'isNotEmpty';
+                  return (
+                    <Card key={condition.id} className="space-y-4 border-slate-200 bg-slate-50/60 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Condition {index + 1}</p>
+                        <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-destructive" aria-label={`Remove condition ${index + 1}`} onClick={() => removeCondition(condition.id)}><Trash2 className="h-4 w-4" /></Button>
+                      </div>
+                      <div>
+                        <Label>Condition checks</Label>
+                        <Select value={condition.kind} onValueChange={(kind: SchemeModuleValidationCondition['kind']) => updateCondition(condition.id, { kind })}>
+                          <SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="currentField">A field in this submission</SelectItem>
+                            <SelectItem value="priorResponse">A matching earlier module response</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {condition.kind === 'currentField' ? (
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          <div>
+                            <Label>Current field</Label>
+                            <Select value={condition.fieldKey || emptyValue} onValueChange={(fieldKey) => {
+                              const selectedField = targetModule?.fields.find((field) => field.key === fieldKey);
+                              const numeric = Boolean(selectedField && ['Number', 'Decimal', 'Currency', 'Percentage'].includes(selectedField.type));
+                              updateCondition(condition.id, {
+                                fieldKey: fieldKey === emptyValue ? undefined : fieldKey,
+                                ...(!numeric && ['greaterThan', 'lessThan'].includes(condition.operator || '') ? { operator: 'equals' as const } : {}),
+                              });
+                            }}>
+                              <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="Choose field" /></SelectTrigger>
+                              <SelectContent>{(targetModule?.fields || []).map((field) => <SelectItem key={field.id} value={field.key}>{fieldLabel(field)}</SelectItem>)}</SelectContent>
+                            </Select>
+                          </div>
+                          <div>
+                            <Label>Condition</Label>
+                            <Select value={condition.operator || 'equals'} onValueChange={(operator: SchemeModuleValidationOperator) => updateCondition(condition.id, { operator })}>
+                              <SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger>
+                              <SelectContent>{operatorsForField(currentField).map((operator) => <SelectItem key={operator.value} value={operator.value}>{operator.label}</SelectItem>)}</SelectContent>
+                            </Select>
+                          </div>
+                          <div>
+                            <Label>Expected value</Label>
+                            <Input disabled={noValueOperator} value={condition.value || ''} onChange={(event) => updateCondition(condition.id, { value: event.target.value })} placeholder={noValueOperator ? 'Not needed' : 'e.g. APPROVED'} className="mt-1.5 bg-white disabled:bg-slate-100" />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <div>
+                              <Label>Earlier module</Label>
+                              <Select value={condition.sourceModuleId || emptyValue} onValueChange={(sourceModuleId) => updateCondition(condition.id, { sourceModuleId: sourceModuleId === emptyValue ? undefined : sourceModuleId, sourceMatchFieldKey: undefined, sourceFieldKey: undefined })}>
+                                <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="Choose module" /></SelectTrigger>
+                                <SelectContent>{modules.filter((module) => module.id !== editing.moduleId).map((module) => <SelectItem key={module.id} value={module.id}>{module.flow}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label>Current field to match</Label>
+                              <Select value={condition.currentMatchFieldKey || emptyValue} onValueChange={(currentMatchFieldKey) => updateCondition(condition.id, { currentMatchFieldKey: currentMatchFieldKey === emptyValue ? undefined : currentMatchFieldKey })}>
+                                <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="e.g. CGPAN" /></SelectTrigger>
+                                <SelectContent>{(targetModule?.fields || []).map((field) => <SelectItem key={field.id} value={field.key}>{fieldLabel(field)}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label>Earlier response field to match</Label>
+                              <Select value={condition.sourceMatchFieldKey || emptyValue} onValueChange={(sourceMatchFieldKey) => updateCondition(condition.id, { sourceMatchFieldKey: sourceMatchFieldKey === emptyValue ? undefined : sourceMatchFieldKey })}>
+                                <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="e.g. CGPAN" /></SelectTrigger>
+                                <SelectContent>{(sourceModule?.fields || []).map((field) => <SelectItem key={field.id} value={field.key}>{fieldLabel(field)}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <div>
+                              <Label>Also check this earlier field (optional)</Label>
+                              <Select value={condition.sourceFieldKey || emptyValue} onValueChange={(sourceFieldKey) => updateCondition(condition.id, { sourceFieldKey: sourceFieldKey === emptyValue ? undefined : sourceFieldKey, sourceOperator: 'equals', sourceValue: '' })}>
+                                <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder="Only require matching response" /></SelectTrigger>
+                                <SelectContent><SelectItem value={emptyValue}>Only require matching response</SelectItem>{(sourceModule?.fields || []).map((field) => <SelectItem key={field.id} value={field.key}>{fieldLabel(field)}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label>Earlier field condition</Label>
+                              <Select value={condition.sourceOperator || 'equals'} disabled={!condition.sourceFieldKey} onValueChange={(sourceOperator: SchemeModuleValidationOperator) => updateCondition(condition.id, { sourceOperator })}>
+                                <SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger>
+                                <SelectContent>{operatorsForField(sourceConditionField).map((operator) => <SelectItem key={operator.value} value={operator.value}>{operator.label}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </div>
+                            <div>
+                              <Label>Expected earlier value</Label>
+                              <Input disabled={!condition.sourceFieldKey || noSourceValueOperator} value={condition.sourceValue || ''} onChange={(event) => updateCondition(condition.id, { sourceValue: event.target.value })} placeholder={noSourceValueOperator ? 'Not needed' : 'e.g. APPROVED'} className="mt-1.5 bg-white disabled:bg-slate-100" />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+
+              <div>
+                <Label htmlFor="module-validation-message">Block message</Label>
+                <Textarea id="module-validation-message" maxLength={2000} value={editing.failureMessage} onChange={(event) => setEditing({ ...editing, failureMessage: event.target.value })} placeholder="An approved claim for this CGPAN is required before recovery." className="mt-1.5 min-h-20" />
+              </div>
+              {formError && <p className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p>}
+            </div>
+          )}
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setEditing(null)}>Cancel</Button><Button type="button" onClick={saveRule}>Save rule</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

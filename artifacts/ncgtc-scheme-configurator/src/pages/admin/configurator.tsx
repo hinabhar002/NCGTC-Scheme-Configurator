@@ -3,6 +3,7 @@ import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
 import { createDefaultSchemeInputChannels, ManagedMLI, Scheme, SchemeConditionOperator, SchemeFieldDefinition, SchemeInputChannel, SchemeInputValidationMode, SchemeMasterDefinition, SchemeMasterValue, SchemeSection, SectionType, SchemeFieldType, SchemeFieldRequirement } from '@/store/schema';
+import { ModuleValidationEditor } from '@/components/admin/module-validation-editor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -15,7 +16,6 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { saveApiCollectionConfig } from '@/data/api-collection';
-import { parsePlainValidation } from '@/lib/plain-validation';
 import { resolveSharedMasters } from '@/data/shared-masters';
 
 export default function Configurator() {
@@ -43,6 +43,7 @@ export default function Configurator() {
     mlis: [],
     fields: [],
     masters: [],
+    moduleValidations: [],
     inputChannels: createDefaultSchemeInputChannels(),
   };
 
@@ -294,11 +295,6 @@ export default function Configurator() {
       toast({ title: 'Field key already exists', description: 'Use a unique key for this scheme field.', variant: 'destructive' });
       return;
     }
-    const parsedCustomValidation = parsePlainValidation(editingField.customValidation || '', editingField.type);
-    if (parsedCustomValidation.errors.length) {
-      toast({ title: 'Custom validation needs a supported rule', description: parsedCustomValidation.errors[0], variant: 'destructive' });
-      return;
-    }
     const nextField = { ...editingField, key: editingField.key.trim(), label: editingField.label.trim() };
     setDraft((previous) => {
       const fields = previous.fields || [];
@@ -416,6 +412,7 @@ export default function Configurator() {
               <TabsTrigger value="basic" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Basic Info</TabsTrigger>
               <TabsTrigger value="sections" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Sections & Content</TabsTrigger>
               <TabsTrigger value="schema" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Fields & Masters</TabsTrigger>
+              <TabsTrigger value="validations" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Module Validations</TabsTrigger>
               <TabsTrigger value="inputs" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Input Options</TabsTrigger>
               <TabsTrigger value="documents" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">Documents</TabsTrigger>
               <TabsTrigger value="mlis" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">MLIs</TabsTrigger>
@@ -559,7 +556,7 @@ export default function Configurator() {
               <Database className="mr-2 inline h-4 w-4" />
               Add scheme-specific fields and master values here. These definitions are saved with the scheme and can be used later to generate Excel/XML layouts without creating a new page.
             </div>
-            {draft.dataTables?.length ? <div className="mb-6 rounded-xl border border-sky-200 bg-sky-50 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-sky-950">Legacy schema mapping</p><p className="text-xs text-sky-800">{draft.dataTables.length} tables · {(draft.fields || []).filter((field) => field.sourceTable).length} mapped response fields</p></div><div className="mt-3 flex flex-wrap gap-2">{draft.dataTables.map((table) => <span key={table.name} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] text-sky-900"><code>{table.name}</code> · {table.workflow}</span>)}</div><p className="mt-3 text-xs leading-5 text-sky-800">Local MySQL creates these tables automatically and writes each submission to its module table and the shared response index. Scheme copies receive isolated physical table names.</p>{draft.internalTables?.length ? <p className="mt-2 text-xs leading-5 text-sky-800">Internal tables are reference-only and are not included in MLI forms: {draft.internalTables.join(', ')}.</p> : null}</div> : null}
+            {draft.dataTables?.length ? <div className="mb-6 rounded-xl border border-sky-200 bg-sky-50 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-sky-950">Legacy schema mapping</p><p className="text-xs text-sky-800">{draft.dataTables.length} tables · {(draft.fields || []).filter((field) => field.sourceTable).length} mapped response fields</p></div><div className="mt-3 flex flex-wrap gap-2">{draft.dataTables.map((table) => <span key={table.name} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] text-sky-900"><code>{table.name}</code> · {table.workflow}</span>)}</div><p className="mt-3 text-xs leading-5 text-sky-800">Local MySQL creates these tables automatically. Mapped legacy modules write to their physical table and the shared response index; additional modules write to the shared index. Scheme copies receive isolated physical table names.</p>{draft.internalTables?.length ? <p className="mt-2 text-xs leading-5 text-sky-800">Internal tables are reference-only and are not included in MLI forms: {draft.internalTables.join(', ')}.</p> : null}</div> : null}
             <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
               <Card className="overflow-hidden border-border/60">
                 <div className="flex items-center justify-between border-b bg-slate-50/70 p-4">
@@ -601,6 +598,14 @@ export default function Configurator() {
                 </div>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="validations" className="p-6 m-0 border-0 focus-visible:ring-0">
+            <ModuleValidationEditor
+              fields={draft.fields || []}
+              validations={draft.moduleValidations || []}
+              onChange={(moduleValidations) => setDraft((previous) => ({ ...previous, moduleValidations }))}
+            />
           </TabsContent>
 
           <TabsContent value="inputs" className="p-6 m-0 border-0 focus-visible:ring-0">
@@ -791,7 +796,7 @@ export default function Configurator() {
             <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-flow">Workflow / layout</Label><Input id="field-flow" value={editingField.flow} onChange={(event) => setEditingField({ ...editingField, flow: event.target.value })} placeholder="New CG, Disbursement, Claims..." className="mt-1.5" /></div><div><Label>Master data source</Label><Select value={editingField.masterKey || 'none'} onValueChange={(value) => setEditingField({ ...editingField, masterKey: value === 'none' ? undefined : value })} disabled={editingField.type !== 'List'}><SelectTrigger className="mt-1.5"><SelectValue placeholder="No master" /></SelectTrigger><SelectContent><SelectItem value="none">No master</SelectItem><SelectItem value="mli-bank-codes">Active MLI registry bank codes</SelectItem>{(draft.masters || []).map((master) => <SelectItem key={master.key} value={master.key}>{master.label} ({master.key})</SelectItem>)}</SelectContent></Select></div></div>
             {editingField.requirement === 'Conditional' && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-amber-800">Conditional requirement rule</p><p className="mt-1 text-xs leading-5 text-amber-700">This field becomes mandatory only when the selected condition is true.</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><div><Label htmlFor="condition-field">When field</Label><Input id="condition-field" value={editingField.rules?.conditionField || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionField: event.target.value } })} placeholder="e.g. accountstatus" className="mt-1.5 bg-white" /></div><div><Label>Operator</Label><Select value={editingField.rules?.conditionOperator || 'equals'} onValueChange={(value: SchemeConditionOperator) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionOperator: value } })}><SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger><SelectContent>{([['equals', 'equals'], ['notEquals', 'does not equal'], ['notEmpty', 'is not empty'], ['empty', 'is empty'], ['greaterThan', 'is greater than'], ['lessThan', 'is less than'], ['contains', 'contains']] as [SchemeConditionOperator, string][]).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div><Label htmlFor="condition-value">Expected value</Label><Input id="condition-value" value={editingField.rules?.conditionValue || ''} disabled={['notEmpty', 'empty'].includes(editingField.rules?.conditionOperator || '')} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionValue: event.target.value } })} placeholder="e.g. Y" className="mt-1.5 bg-white disabled:bg-slate-100" /></div></div></div>}
             <div><Label htmlFor="field-description">Description</Label><Textarea id="field-description" value={editingField.description} onChange={(event) => setEditingField({ ...editingField, description: event.target.value })} placeholder="What this field captures" className="mt-1.5 h-20" /></div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Validation rules</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><Label htmlFor="field-min">Minimum</Label><Input id="field-min" value={editingField.rules?.min || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, min: event.target.value } })} placeholder="Length or numeric minimum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-max">Maximum</Label><Input id="field-max" value={editingField.rules?.max || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, max: event.target.value } })} placeholder="Length or numeric maximum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-pattern">Pattern / regular expression</Label><Input id="field-pattern" value={editingField.rules?.pattern || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, pattern: event.target.value } })} placeholder="Optional pattern, e.g. ^[A-Z]{5}" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-error">Validation error message</Label><Input id="field-error" value={editingField.rules?.errorMessage || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, errorMessage: event.target.value } })} placeholder="Shown when the value is invalid" className="mt-1.5 bg-white" /></div></div><div className="mt-3"><Label htmlFor="field-validation">Additional validation note</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or business rule" className="mt-1.5 bg-white" /></div><div className="mt-3"><Label htmlFor="field-custom-validation">Custom validation in plain language</Label><Textarea id="field-custom-validation" value={editingField.customValidation || ''} onChange={(event) => setEditingField({ ...editingField, customValidation: event.target.value })} placeholder={'One rule per line, e.g.\nrequired\nat least 6 characters\nat most 40 characters'} className="mt-1.5 min-h-24 bg-white" /><p className="mt-1.5 text-[11px] leading-5 text-slate-500">Supported rules compile into this workflow’s MySQL validation procedure. Raw SQL is never accepted here. Use “required”, “at least 5 characters”, “at most 10”, “greater than 0”, or “between 1 and 10”.</p></div></div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Field validation</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><Label htmlFor="field-min">Minimum</Label><Input id="field-min" value={editingField.rules?.min || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, min: event.target.value } })} placeholder="Length or numeric minimum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-max">Maximum</Label><Input id="field-max" value={editingField.rules?.max || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, max: event.target.value } })} placeholder="Length or numeric maximum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-pattern">Pattern / regular expression</Label><Input id="field-pattern" value={editingField.rules?.pattern || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, pattern: event.target.value } })} placeholder="Optional pattern, e.g. ^[A-Z]{5}" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-error">Validation error message</Label><Input id="field-error" value={editingField.rules?.errorMessage || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, errorMessage: event.target.value } })} placeholder="Shown when the value is invalid" className="mt-1.5 bg-white" /></div></div><div className="mt-3"><Label htmlFor="field-validation">Additional validation note</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or business rule" className="mt-1.5 bg-white" /></div><p className="mt-3 text-[11px] leading-5 text-slate-500">Use module-level validations for conditions that combine fields or inspect previous responses. This field editor only configures the current field’s format and range.</p></div>
           </div>}
           <DialogFooter><Button variant="outline" onClick={() => setIsFieldDialogOpen(false)}>Cancel</Button><Button onClick={saveField}>Save field</Button></DialogFooter>
         </DialogContent>
