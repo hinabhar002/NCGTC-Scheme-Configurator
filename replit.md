@@ -25,10 +25,12 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 ## Local development
 
 - Install Node.js 24 and pnpm, then run `pnpm install` once.
-- Copy `.env.example` to `.env`, create the local `ncgtc_local` database and restricted application user using `scripts/mysql-local-setup.sql`, and fill in the MySQL connection values.
+- Copy `.env.example` to `.env`, create the local `ncgtc_local` database and restricted application user using `scripts/mysql-local-setup.sql`, and fill in the MySQL connection values. The app user needs the routine permissions listed in that script to maintain and run validation procedures.
 - Run `pnpm dev:local` and open `http://localhost:21476`. The local API checks the connection and creates the scheme, field, MLI, and shared response tables on startup.
 - Keep database credentials in `.env`; do not commit that file or put a database password in application code. Local MySQL is not used by Replit preview.
 - The shared `scheme_responses` table stores responses for every scheme, indexed by scheme, module, and MLI. It does not create separate response tables per scheme.
+- New CG responses receive a server-generated, per-scheme/year CGPAN in the format `CGPAN-{SCHEME_CODE}-{YYYY}-{SEQUENCE}`.
+- Scheme-specific plain-language validations use a restricted supported rule grammar and are compiled into module-level MySQL validation procedures; never execute user-provided SQL or infer unsupported phrases.
 - Keep platform-specific Rollup, Tailwind, and Lightning CSS optional binaries available in pnpm; Windows local development needs them.
 - Scheduled report deliveries run in dry-run mode by default from the local launcher. Set `REPORT_EMAIL_DRY_RUN=false` only when real email delivery is configured.
 
@@ -57,6 +59,9 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Browse reviewed templates for 14 NCGTC scheme families and create similar schemes with reusable workflow and document controls.
 - Record versioned changes to existing schemes with effective dates, affected workflows, and review status.
 - Add custom transaction fields and scheme-specific master-data lists from the scheme editor; field keys, types, requirements, workflows, validation rules, master references, values, sources, and version dates are saved with each scheme.
+- Let MLI users and NCGTC staff review saved responses, with scheme/module counts that open response lists and field-level details.
+- Generate a unique CGPAN for every New CG response using `CGPAN-{SCHEME_CODE}-{YYYY}-{SEQUENCE}`.
+- Allow scheme editors to add supported plain-language validation rules that compile into module-level MySQL procedures.
 - Configure form-based entry and bulk Excel upload independently for every scheme, including workflow coverage, strict/warn validation, Excel template name, sheet, header row, and upload row limit.
 - Capture disbursement records, mark and standardize NPAs, manage claims, track recovery/refunds, and review operational reports.
 

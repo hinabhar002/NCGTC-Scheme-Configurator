@@ -43,6 +43,7 @@ interface State {
   updateRecovery: (id: string, recovery: Recovery) => void;
   addSubmission: (submission: SchemeSubmission) => void;
   addSubmissions: (submissions: SchemeSubmission[]) => void;
+  refreshSubmissions: (filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }) => Promise<void>;
   addReportSchedule: (schedule: ReportSchedule) => void;
   updateReportSchedule: (id: string, schedule: ReportSchedule) => void;
   deleteReportSchedule: (id: string) => void;
@@ -186,6 +187,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const existing = new Map(previous.map((submission) => [submission.id, submission]));
           records.forEach((record) => existing.set(record.id, {
             id: record.id,
+            cgpan: record.cgpan || undefined,
             schemeCode: record.schemeCode,
             moduleId: record.moduleId,
             mliId: record.mliId || undefined,
@@ -340,6 +342,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const updateRecovery = useCallback((id: string, recovery: Recovery) => setRecoveries(prev => prev.map(item => item.id === id ? recovery : item)), []);
   const addSubmission = useCallback((submission: SchemeSubmission) => setSubmissions(prev => [submission, ...prev]), []);
   const addSubmissions = useCallback((nextSubmissions: SchemeSubmission[]) => setSubmissions(prev => [[...nextSubmissions].reverse(), ...prev].flat()), []);
+  const refreshSubmissions = useCallback(async (filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }) => {
+    const records = await fetchSchemeSubmissions(filters);
+    setSubmissions((previous) => {
+      const existing = new Map(previous.map((submission) => [submission.id, submission]));
+      records.forEach((record) => existing.set(record.id, {
+        id: record.id,
+        cgpan: record.cgpan || undefined,
+        schemeCode: record.schemeCode,
+        moduleId: record.moduleId,
+        mliId: record.mliId || undefined,
+        channelType: record.channelType,
+        sourceName: record.sourceName || undefined,
+        rowNumber: record.rowNumber || undefined,
+        values: record.values,
+        validationMessages: record.validationMessages,
+        status: record.status,
+        submittedAt: record.submittedAt,
+      }));
+      return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
+    });
+  }, []);
   const addReportSchedule = useCallback((schedule: ReportSchedule) => setReportSchedules(prev => [schedule, ...prev]), []);
   const updateReportSchedule = useCallback((id: string, schedule: ReportSchedule) => setReportSchedules(prev => prev.map(item => item.id === id ? schedule : item)), []);
   const deleteReportSchedule = useCallback((id: string) => setReportSchedules(prev => prev.filter(item => item.id !== id)), []);
@@ -350,7 +373,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       addScheme, updateScheme, deleteScheme,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
-      addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions,
+      addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions, refreshSubmissions,
       addReportSchedule, updateReportSchedule, deleteReportSchedule,
     }}>
       {mysqlMode && (registryStatus === 'loading' || registryStatus === 'error') && (

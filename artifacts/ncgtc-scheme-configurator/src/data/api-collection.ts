@@ -107,6 +107,7 @@ export interface IssuedMliApiCredentials extends MliApiCredentialSummary {
 
 export interface StoredSchemeSubmission {
   id: string;
+  cgpan?: string | null;
   schemeCode: string;
   moduleId: string;
   mliId?: string | null;
@@ -224,10 +225,12 @@ export async function saveSchemeSubmissions(
   return (await response.json()) as StoredSchemeSubmission[];
 }
 
-export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; mliId?: string }): Promise<StoredSchemeSubmission[]> {
+export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }): Promise<StoredSchemeSubmission[]> {
   const query = new URLSearchParams();
   if (filters?.schemeCode) query.set("schemeCode", filters.schemeCode);
   if (filters?.mliId) query.set("mliId", filters.mliId);
+  if (filters?.moduleId) query.set("moduleId", filters.moduleId);
+  if (filters?.status) query.set("status", filters.status);
   const response = await fetch(`${API_BASE_PATH}/submissions${query.toString() ? `?${query.toString()}` : ""}`);
   if (!response.ok) throw new Error(`Reading submissions failed: ${response.status}`);
   return (await response.json()) as StoredSchemeSubmission[];

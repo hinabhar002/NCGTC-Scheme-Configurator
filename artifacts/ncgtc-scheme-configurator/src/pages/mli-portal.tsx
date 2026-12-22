@@ -19,11 +19,12 @@ import {
 } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { SchemeSubmissionPanel } from '@/components/scheme-submission';
+import { SubmissionDetailsDialog } from '@/components/submission-details-dialog';
 import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule, isEndpointAssignedToMli, validationErrorsFor } from '@/data/api-collection';
 import { hasSavedLocalApiCollectionConfig } from '@/data/api-collection-local';
 import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
-import type { ELCodeMasterCatalog, ELCodeValue, Scheme } from '@/store/schema';
+import type { ELCodeMasterCatalog, ELCodeValue, Scheme, SchemeSubmission } from '@/store/schema';
 import { getELNewCgFields } from '@/data/el-form-fields';
 
 type ContractState = 'idle' | 'loading' | 'ready' | 'error';
@@ -50,13 +51,13 @@ function responseBodyForStatus(endpoint: ApiModule['endpoints'][number], status:
   }, null, 2);
 }
 
-type PortalSection = 'submissions' | 'api-reference';
+type PortalSection = 'overview' | 'submissions' | 'history' | 'api-reference';
 
 function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavigate?: () => void; activeSection: PortalSection; onSectionChange: (section: PortalSection) => void }) {
   const navItems = [
-    { label: 'Workspace overview', icon: Building2, section: 'submissions' as const },
+    { label: 'Workspace overview', icon: Building2, section: 'overview' as const },
     { label: 'Scheme submissions', icon: ClipboardCheck, section: 'submissions' as const },
-    { label: 'Submission history', icon: FileBarChart2, section: 'submissions' as const },
+    { label: 'Submission history', icon: FileBarChart2, section: 'history' as const },
     { label: 'API reference', icon: FileCode2, section: 'api-reference' as const },
   ];
 
@@ -84,11 +85,11 @@ function SidebarContent({ onNavigate, activeSection, onSectionChange }: { onNavi
                 type="button"
                 onClick={() => { onSectionChange(item.section); onNavigate?.(); }}
                 data-testid={`nav-${item.label.toLowerCase().replaceAll(' ', '-')}`}
-                className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' ? 'bg-primary/10 text-primary shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}
+                className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${activeSection === item.section ? 'bg-primary/10 text-primary shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}
               >
                 <Icon className="h-4 w-4" strokeWidth={activeSection === item.section ? 2.2 : 1.8} />
                 <span>{item.label}</span>
-                {activeSection === item.section && item.label !== 'Workspace overview' && item.label !== 'Submission history' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}
+                {activeSection === item.section && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}
               </button>
             );
           })}
@@ -315,7 +316,7 @@ function configuredFieldModules(scheme: Scheme): ApiModule[] {
 export default function MliPortal() {
   const [, setLocation] = useLocation();
   const [, routeParams] = useRoute('/mli-portal/:schemeCode/:moduleId');
-  const { mlis, schemes, submissions, codeMasters } = useStore();
+  const { mlis, schemes, submissions, codeMasters, refreshSubmissions } = useStore();
   const [session, setSession] = useState<MliSession | null>(() => getMliSession());
   const [selectedSchemeCode, setSelectedSchemeCode] = useState(routeParams?.schemeCode?.toUpperCase() || '');
   const [selectedModuleId, setSelectedModuleId] = useState(routeParams?.moduleId || '');
@@ -323,7 +324,12 @@ export default function MliPortal() {
   const [contractState, setContractState] = useState<ContractState>('idle');
   const [contractError, setContractError] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [activeSection, setActiveSection] = useState<PortalSection>('submissions');
+  const [activeSection, setActiveSection] = useState<PortalSection>('overview');
+  const [selectedSubmission, setSelectedSubmission] = useState<SchemeSubmission | null>(null);
+  const [historySchemeFilter, setHistorySchemeFilter] = useState<string | null>(null);
+  const [historyModuleFilter, setHistoryModuleFilter] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   useEffect(() => {
     const currentSession = getMliSession();
@@ -334,12 +340,69 @@ export default function MliPortal() {
     setSession(currentSession);
   }, [setLocation]);
 
+  useEffect(() => {
+    if (!session?.mliId) return;
+    let active = true;
+    void refreshSubmissions({ mliId: session.mliId }).catch((error: unknown) => {
+      if (active) setHistoryError(error instanceof Error ? error.message : 'Could not load saved responses.');
+    });
+    return () => { active = false; };
+  }, [refreshSubmissions, session?.mliId]);
+
+  async function reloadMliSubmissions() {
+    if (!session?.mliId) return;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      await refreshSubmissions({ mliId: session.mliId });
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : 'Could not load saved responses.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  function navigateSection(section: PortalSection) {
+    if (section === 'history') {
+      setHistorySchemeFilter(null);
+      setHistoryModuleFilter(null);
+    }
+    setActiveSection(section);
+  }
+
   const currentMli = useMemo(() => mlis.find((mli) => mli.id === session?.mliId), [mlis, session?.mliId]);
   const assignedSchemes = useMemo(
     () => schemes.filter((scheme) => currentMli?.status === 'active' && scheme.status === 'published' && scheme.mlis?.some((mli) => mli.id === session?.mliId)),
     [currentMli, schemes, session?.mliId],
   );
   const selectedScheme = useMemo(() => assignedSchemes.find((scheme) => scheme.code === selectedSchemeCode) || assignedSchemes[0], [assignedSchemes, selectedSchemeCode]);
+  const mliSubmissions = useMemo(
+    () => submissions.filter((submission) => submission.mliId === session?.mliId),
+    [session?.mliId, submissions],
+  );
+  const schemeResponseCounts = useMemo(
+    () => assignedSchemes.map((scheme) => ({
+      scheme,
+      count: mliSubmissions.filter((submission) => submission.schemeCode === scheme.code).length,
+    })),
+    [assignedSchemes, mliSubmissions],
+  );
+  const moduleResponseCounts = useMemo(() => {
+    const counts = new Map<string, { schemeCode: string; moduleId: string; count: number }>();
+    mliSubmissions.forEach((submission) => {
+      const moduleId = submission.moduleId || 'unknown';
+      const key = `${submission.schemeCode}::${moduleId}`;
+      const prior = counts.get(key);
+      counts.set(key, { schemeCode: submission.schemeCode, moduleId, count: (prior?.count || 0) + 1 });
+    });
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count);
+  }, [mliSubmissions]);
+  const visibleMliSubmissions = useMemo(
+    () => mliSubmissions.filter((submission) =>
+      (!historySchemeFilter || submission.schemeCode === historySchemeFilter) &&
+      (!historyModuleFilter || `${submission.schemeCode}::${submission.moduleId}` === historyModuleFilter)),
+    [historyModuleFilter, historySchemeFilter, mliSubmissions],
+  );
   const publishedModules = useMemo(
     () => {
       if (selectedScheme?.fields?.length && !hasSavedLocalApiCollectionConfig(selectedScheme.code)) {
@@ -361,8 +424,8 @@ export default function MliPortal() {
   );
   const selectedModule = useMemo(() => publishedModules.find((module) => module.id === selectedModuleId) || publishedModules[0], [publishedModules, selectedModuleId]);
   const schemeSubmissionCount = useMemo(
-    () => selectedScheme ? submissions.filter((submission) => submission.schemeCode === selectedScheme.code && (!submission.moduleId || submission.moduleId === selectedModule?.id)).length : 0,
-    [selectedModule, selectedScheme, submissions],
+    () => selectedScheme ? mliSubmissions.filter((submission) => submission.schemeCode === selectedScheme.code && (!submission.moduleId || submission.moduleId === selectedModule?.id)).length : 0,
+    [mliSubmissions, selectedModule, selectedScheme],
   );
 
   useEffect(() => {
@@ -370,6 +433,10 @@ export default function MliPortal() {
       setSelectedSchemeCode(assignedSchemes[0]?.code || '');
     }
   }, [assignedSchemes, selectedSchemeCode]);
+
+  useEffect(() => {
+    if (routeParams?.moduleId) setActiveSection('submissions');
+  }, [routeParams?.moduleId]);
 
   useEffect(() => {
     const routeKeepsModule = routeParams?.schemeCode?.toUpperCase() === selectedScheme?.code && routeParams?.moduleId;
@@ -463,13 +530,13 @@ export default function MliPortal() {
 
       <div className="mx-auto flex max-w-[1600px]">
         <aside className="hidden min-h-[calc(100dvh-4rem)] w-64 flex-none flex-col border-r bg-white md:flex">
-           <SidebarContent activeSection={activeSection} onSectionChange={setActiveSection} />
+           <SidebarContent activeSection={activeSection} onSectionChange={navigateSection} />
         </aside>
         {mobileNavOpen && (
           <div className="fixed inset-0 top-16 z-30 md:hidden">
             <button type="button" className="absolute inset-0 bg-slate-900/30" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} data-testid="button-close-navigation" />
             <aside className="relative flex h-full w-[min(82vw,280px)] flex-col border-r bg-white shadow-xl">
-               <SidebarContent onNavigate={() => setMobileNavOpen(false)} activeSection={activeSection} onSectionChange={setActiveSection} />
+               <SidebarContent onNavigate={() => setMobileNavOpen(false)} activeSection={activeSection} onSectionChange={navigateSection} />
             </aside>
           </div>
         )}
@@ -483,8 +550,8 @@ export default function MliPortal() {
                   <span className="h-1 w-1 rounded-full bg-slate-300" />
                   <span>Operational console</span>
                 </div>
-                <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-900 sm:text-3xl" data-testid="heading-mli-portal">Scheme submissions</h1>
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Submit records against the live scheme contract assigned to your institution.</p>
+                <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-900 sm:text-3xl" data-testid="heading-mli-portal">{activeSection === 'overview' ? 'Workspace overview' : activeSection === 'history' ? 'Submission history' : activeSection === 'api-reference' ? 'API reference' : 'Scheme submissions'}</h1>
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">{activeSection === 'history' ? 'Review responses submitted by your institution and open each response to inspect its saved fields.' : activeSection === 'overview' ? 'Track your institution’s submissions across the schemes available to you.' : 'Submit records against the live scheme contract assigned to your institution.'}</p>
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-500">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -525,18 +592,82 @@ export default function MliPortal() {
                     </div>
                     {selectedScheme && <p className="mt-3 max-w-2xl text-xs leading-5 text-slate-500" data-testid="text-selected-scheme-description">{selectedScheme.shortDescription || selectedScheme.objective}</p>}
                   </div>
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-5">
+                  <button type="button" onClick={() => { setHistorySchemeFilter(selectedScheme?.code || null); setHistoryModuleFilter(selectedModule?.id ? `${selectedScheme?.code}::${selectedModule.id}` : null); setActiveSection('history'); }} className="rounded-lg border border-slate-200 bg-slate-50 p-5 text-left transition hover:border-primary/40 hover:bg-blue-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" aria-label="Open your submitted response history">
                     <div className="flex items-center justify-between">
                       <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Submission record</p>
                       <FileBarChart2 className="h-4 w-4 text-slate-400" />
                     </div>
                      <p className="mt-2 text-2xl font-bold tracking-[-0.03em] text-slate-900" data-testid="text-submission-count">{schemeSubmissionCount}</p>
                     <p className="mt-1 text-xs text-slate-500">records submitted for this scheme</p>
-                  </div>
+                  </button>
                 </section>
 
                 {activeSection === 'api-reference' ? (
                   <ApiReferenceSection modules={publishedModules} />
+                ) : activeSection === 'history' ? (
+                  <section className="mt-8" data-testid="section-mli-submission-history">
+                    <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Your institution’s records</p>
+                        <h2 className="mt-1 text-lg font-bold text-slate-900">{visibleMliSubmissions.length} saved response{visibleMliSubmissions.length === 1 ? '' : 's'}{historySchemeFilter ? ` for ${historySchemeFilter}` : ''}</h2>
+                      </div>
+                      <button type="button" onClick={() => void reloadMliSubmissions()} disabled={historyLoading} className="inline-flex items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60" data-testid="button-refresh-mli-history">
+                        <RefreshCw className={`h-3.5 w-3.5 ${historyLoading ? 'animate-spin' : ''}`} />{historyLoading ? 'Refreshing…' : 'Refresh responses'}
+                      </button>
+                    </div>
+                    {historyError && <p role="alert" className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{historyError}</p>}
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+                      {visibleMliSubmissions.length ? (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[760px] text-left text-sm">
+                            <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.12em] text-slate-500"><tr><th className="px-4 py-3">Scheme</th><th className="px-4 py-3">Module</th><th className="px-4 py-3">CGPAN</th><th className="px-4 py-3">Submitted</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Response</th></tr></thead>
+                            <tbody className="text-slate-700">
+                              {visibleMliSubmissions.map((submission) => {
+                                const scheme = schemes.find((candidate) => candidate.code === submission.schemeCode);
+                                return (
+                                  <tr key={submission.id} className="border-t border-slate-100">
+                                    <td className="px-4 py-3"><strong>{submission.schemeCode}</strong><span className="mt-0.5 block max-w-56 truncate text-xs text-slate-400">{scheme?.name || 'Scheme'}</span></td>
+                                    <td className="px-4 py-3 text-xs">{submission.moduleId}</td>
+                                    <td className="px-4 py-3 text-xs font-semibold text-primary">{submission.cgpan || '—'}</td>
+                                    <td className="px-4 py-3 text-xs">{new Date(submission.submittedAt).toLocaleString('en-IN')}</td>
+                                    <td className="px-4 py-3"><StatusPill tone={submission.status === 'submitted' ? 'success' : 'warning'}>{submission.status.replaceAll('_', ' ')}</StatusPill></td>
+                                    <td className="px-4 py-3"><button type="button" onClick={() => setSelectedSubmission(submission)} className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-primary/40 hover:text-primary">View details</button></td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <EmptyState title="No responses yet" description="Responses submitted by your institution will appear here after they are saved." />}
+                    </div>
+                  </section>
+                ) : activeSection === 'overview' ? (
+                  <section className="mt-8 space-y-6" data-testid="section-mli-dashboard">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <button type="button" onClick={() => setActiveSection('history')} className="rounded-lg border border-slate-200 bg-white p-5 text-left shadow-sm hover:border-primary/40">
+                        <span className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Your submissions</span>
+                          <span className="mt-2 block text-3xl font-bold text-slate-900">{mliSubmissions.length}</span>
+                        <span className="mt-1 block text-xs text-slate-500">Click to open response history</span>
+                      </button>
+                      <button type="button" onClick={() => setActiveSection('history')} className="rounded-lg border border-amber-200 bg-amber-50/50 p-5 text-left shadow-sm hover:border-amber-400">
+                        <span className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-700">Needs review</span>
+                        <span className="mt-2 block text-3xl font-bold text-amber-900">{mliSubmissions.filter((submission) => submission.status === 'needs_review').length}</span>
+                        <span className="mt-1 block text-xs text-amber-700">Click to review flagged responses</span>
+                      </button>
+                    </div>
+                    <div>
+                      <h2 className="mb-3 text-sm font-semibold text-slate-900">Responses by scheme</h2>
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {schemeResponseCounts.map(({ scheme, count }) => (
+                          <button key={scheme.code} type="button" onClick={() => { setSelectedSchemeCode(scheme.code); setHistorySchemeFilter(scheme.code); setHistoryModuleFilter(null); setActiveSection('history'); }} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-primary/40 hover:bg-blue-50/30">
+                            <span><strong className="block text-sm">{scheme.code}</strong><span className="mt-1 block max-w-64 truncate text-xs text-slate-500">{scheme.name}</span></span>
+                            <span className="ml-4 text-2xl font-bold text-primary">{count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {moduleResponseCounts.length > 0 && <div><h2 className="mb-3 text-sm font-semibold text-slate-900">Responses by module</h2><div className="flex flex-wrap gap-2">{moduleResponseCounts.map(({ schemeCode, moduleId, count }) => <button key={`${schemeCode}-${moduleId}`} type="button" onClick={() => { setHistorySchemeFilter(schemeCode); setHistoryModuleFilter(`${schemeCode}::${moduleId}`); setActiveSection('history'); }} className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 hover:border-primary/40"><strong>{schemeCode}</strong> · {moduleId} <strong className="ml-1 text-primary">{count}</strong></button>)}</div></div>}
+                  </section>
                 ) : (
                 <>
                 <section className="mt-8">
@@ -604,6 +735,12 @@ export default function MliPortal() {
             )}
           </div>
         </main>
+        <SubmissionDetailsDialog
+          submission={selectedSubmission}
+          scheme={schemes.find((scheme) => scheme.code === selectedSubmission?.schemeCode)}
+          mliName={currentMli?.bankName}
+          onOpenChange={(open) => { if (!open) setSelectedSubmission(null); }}
+        />
       </div>
     </div>
   );

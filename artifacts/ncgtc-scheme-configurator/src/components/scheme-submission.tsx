@@ -156,9 +156,11 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
       submittedAt: new Date().toISOString(),
     } satisfies SchemeSubmission;
     setIsSaving(true);
+    let savedCgpan: string | undefined;
     try {
-      await saveSchemeSubmission(submission);
-      addSubmission(submission);
+      const saved = await saveSchemeSubmission(submission);
+      addSubmission({ ...submission, cgpan: saved.cgpan || undefined });
+      savedCgpan = saved.cgpan || undefined;
     } catch (error) {
       toast({ title: 'Entry was not saved', description: error instanceof Error ? error.message : 'The database could not save this record.', variant: 'destructive' });
       setIsSaving(false);
@@ -167,7 +169,9 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     setIsSaving(false);
     toast({
       title: result.issues.length ? 'Entry submitted for review' : 'Entry submitted',
-      description: result.issues.length ? 'The configured warn policy saved this record with validation messages.' : 'The record passed this scheme’s validation rules.',
+      description: savedCgpan
+        ? `The record was saved with CGPAN ${savedCgpan}.`
+        : result.issues.length ? 'The configured warn policy saved this record with validation messages.' : 'The record passed this scheme’s validation rules.',
     });
     closeDialog(false);
   }
@@ -217,9 +221,11 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
       submittedAt: now,
     })) satisfies SchemeSubmission[];
     setIsSaving(true);
+    let cgpanCount = 0;
     try {
-      await saveSchemeSubmissions(nextSubmissions);
-      addSubmissions(nextSubmissions);
+      const saved = await saveSchemeSubmissions(nextSubmissions);
+      addSubmissions(saved.map((record, index) => ({ ...nextSubmissions[index], cgpan: record.cgpan || undefined })));
+      cgpanCount = saved.filter((record) => Boolean(record.cgpan)).length;
     } catch (error) {
       toast({ title: 'Upload was not saved', description: error instanceof Error ? error.message : 'The database could not save this upload.', variant: 'destructive' });
       setIsSaving(false);
@@ -228,7 +234,9 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     setIsSaving(false);
     toast({
       title: `${uploadReview.length} row${uploadReview.length === 1 ? '' : 's'} submitted`,
-      description: invalidUploadRows.length ? `${invalidUploadRows.length} row${invalidUploadRows.length === 1 ? '' : 's'} require review under the warn policy.` : 'All rows passed this scheme’s validation rules.',
+      description: cgpanCount
+        ? `${cgpanCount} New CG response${cgpanCount === 1 ? '' : 's'} received unique CGPANs. ${invalidUploadRows.length ? `${invalidUploadRows.length} row${invalidUploadRows.length === 1 ? '' : 's'} require review under the warn policy.` : ''}`
+        : invalidUploadRows.length ? `${invalidUploadRows.length} row${invalidUploadRows.length === 1 ? '' : 's'} require review under the warn policy.` : 'All rows passed this scheme’s validation rules.',
     });
     closeDialog(false);
   }

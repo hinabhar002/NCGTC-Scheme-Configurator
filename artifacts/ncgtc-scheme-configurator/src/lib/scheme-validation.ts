@@ -5,6 +5,7 @@ import {
   SchemeInputChannel,
   SchemeInputChannelType,
 } from '@/store/schema';
+import { validatePlainRules } from './plain-validation';
 
 export interface SchemeValidationIssue {
   fieldKey?: string;
@@ -200,6 +201,7 @@ export function validateSchemeRecord(scheme: Scheme, input: Record<string, unkno
         issues.push({ fieldKey: field.key, message: field.rules?.errorMessage || `${field.label} must match an active value in ${master.label}.` });
       }
     }
+    validatePlainRules(field, normalized).forEach((message) => issues.push({ fieldKey: field.key, message }));
   });
 
   return { values, issues };

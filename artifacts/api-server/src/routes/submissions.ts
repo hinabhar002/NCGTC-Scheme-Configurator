@@ -37,6 +37,7 @@ function parseSubmission(input: unknown): { value?: SubmissionInput; error?: str
   return {
     value: {
       id: input.id as string,
+      cgpan: null,
       schemeCode: input.schemeCode as string,
       moduleId: input.moduleId as string,
       mliId: input.mliId as string | null ?? null,
@@ -54,6 +55,7 @@ function parseSubmission(input: unknown): { value?: SubmissionInput; error?: str
 function serialize(record: SchemeSubmissionRecord) {
   return {
     id: record.id,
+    cgpan: record.cgpan,
     schemeCode: record.schemeCode,
     moduleId: record.moduleId,
     mliId: record.mliId,
@@ -71,16 +73,21 @@ function serialize(record: SchemeSubmissionRecord) {
 router.get("/submissions", async (req, res): Promise<void> => {
   const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;
   const mliId = typeof req.query.mliId === "string" ? req.query.mliId : undefined;
+  const moduleId = typeof req.query.moduleId === "string" ? req.query.moduleId : undefined;
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
   if (process.env["DATA_STORE"] === "mysql") {
     try {
-      res.json((await listMysqlSubmissions({ schemeCode, mliId })).map(serialize));
+      res.json((await listMysqlSubmissions({ schemeCode, mliId, moduleId, status })).map(serialize));
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : "Reading responses failed." });
     }
     return;
   }
   const records = schemeSubmissions
-    .filter((record) => (!schemeCode || record.schemeCode.toUpperCase() === schemeCode) && (!mliId || record.mliId === mliId))
+    .filter((record) => (!schemeCode || record.schemeCode.toUpperCase() === schemeCode) &&
+      (!mliId || record.mliId === mliId) &&
+      (!moduleId || record.moduleId === moduleId) &&
+      (!status || record.status === status))
     .sort((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime())
     .slice(0, 1000);
   res.json(records.map(serialize));

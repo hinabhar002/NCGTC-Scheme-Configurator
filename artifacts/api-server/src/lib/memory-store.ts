@@ -1,5 +1,6 @@
 export interface SchemeSubmissionRecord {
   id: string;
+  cgpan: string | null;
   schemeCode: string;
   moduleId: string;
   mliId: string | null;

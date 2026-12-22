@@ -1,0 +1,276 @@
+import { createHash } from "node:crypto";
+
+interface PlainRule {
+  operator: "required" | "min" | "max" | "greaterThan" | "lessThan" | "between";
+  value?: number;
+  upperValue?: number;
+  measure?: "number" | "length";
+}
+
+interface SchemeFieldLike extends Record<string, unknown> {
+  key?: unknown;
+  label?: unknown;
+  type?: unknown;
+  flow?: unknown;
+  customValidation?: unknown;
+}
+
+interface SchemeLike extends Record<string, unknown> {
+  code?: unknown;
+  fields?: unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const numericTypes = new Set(["Number", "Decimal", "Currency", "Percentage"]);
+
+export function parseCustomValidation(text: string, fieldType: string): { rules: PlainRule[]; errors: string[] } {
+  const rules: PlainRule[] = [];
+  const errors: string[] = [];
+  const measure: PlainRule["measure"] = numericTypes.has(fieldType) ? "number" : "length";
+  for (const clause of text.split(/[;\n]+/).map((item) => item.trim()).filter(Boolean)) {
+    const normalized = clause.toLowerCase().replace(/[.!]+$/g, "").trim();
+    if (/^(required|must be provided|cannot be blank|must not be blank|cannot be empty|must not be empty)$/.test(normalized)) {
+      rules.push({ operator: "required" });
+      continue;
+    }
+    const between = normalized.match(/^(?:must be )?between (-?\d+(?:\.\d+)?) and (-?\d+(?:\.\d+)?)(?: characters?)?$/);
+    if (between) {
+      const lower = Number(between[1]);
+      const upper = Number(between[2]);
+      if (lower > upper) errors.push(`“${clause}” has a minimum greater than its maximum.`);
+      else rules.push({ operator: "between", value: lower, upperValue: upper, measure });
+      continue;
+    }
+    const atLeastLength = normalized.match(/^(?:must be )?(?:at least|minimum(?: of)?) (\d+) characters?$/);
+    if (atLeastLength) {
+      rules.push({ operator: "min", value: Number(atLeastLength[1]), measure: "length" });
+      continue;
+    }
+    const atMostLength = normalized.match(/^(?:must be )?(?:at most|no more than|maximum(?: of)?) (\d+) characters?$/);
+    if (atMostLength) {
+      rules.push({ operator: "max", value: Number(atMostLength[1]), measure: "length" });
+      continue;
+    }
+    const greaterThan = normalized.match(/^(?:must be )?greater than (-?\d+(?:\.\d+)?)$/);
+    if (greaterThan) {
+      if (measure !== "number") {
+        errors.push(`“${clause}” can only be used on a numeric field.`);
+        continue;
+      }
+      rules.push({ operator: "greaterThan", value: Number(greaterThan[1]), measure: "number" });
+      continue;
+    }
+    const lessThan = normalized.match(/^(?:must be )?less than (-?\d+(?:\.\d+)?)$/);
+    if (lessThan) {
+      if (measure !== "number") {
+        errors.push(`“${clause}” can only be used on a numeric field.`);
+        continue;
+      }
+      rules.push({ operator: "lessThan", value: Number(lessThan[1]), measure: "number" });
+      continue;
+    }
+    const minimum = normalized.match(/^(?:must be )?(?:at least|no less than|minimum(?: of)?) (-?\d+(?:\.\d+)?)$/);
+    if (minimum) {
+      rules.push({ operator: "min", value: Number(minimum[1]), measure });
+      continue;
+    }
+    const maximum = normalized.match(/^(?:must be )?(?:at most|no more than|not exceed|maximum(?: of)?) (-?\d+(?:\.\d+)?)$/);
+    if (maximum) {
+      rules.push({ operator: "max", value: Number(maximum[1]), measure });
+      continue;
+    }
+    errors.push(`“${clause}” is not a supported validation phrase.`);
+  }
+  return { rules, errors };
+}
+
+function moduleKey(flow: string): string {
+  const normalized = flow.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (normalized.includes("newcg") || normalized.includes("newguarantee")) return "newcg";
+  if (normalized.includes("npa")) return "npa";
+  const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "general";
+  return slug;
+}
+
+function procedureName(key: string): string {
+  if (key === "newcg" || key === "npa") return `sp_validate_${key}`;
+  const safeKey = key.replace(/[^a-z0-9_]/g, "_");
+  const suffix = createHash("sha1").update(key).digest("hex").slice(0, 8);
+  return `sp_validate_${safeKey.slice(0, 42)}_${suffix}`;
+}
+
+function sqlText(value: string): string {
+  const hex = Buffer.from(value, "utf8").toString("hex");
+  return `CONVERT(0x${hex || "00"} USING utf8mb4)`;
+}
+
+function jsonValueExpression(key: string): string {
+  const path = `$.${JSON.stringify(key)}`;
+  return `JSON_UNQUOTE(JSON_EXTRACT(p_payload, ${sqlText(path)}))`;
+}
+
+function signalStatement(message: string): string {
+  return `SET v_message = ${sqlText(message.slice(0, 128))}; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_message;`;
+}
+
+function moduleIdPatterns(flow: string): string[] {
+  const key = moduleKey(flow);
+  const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "general";
+  const aliases = new Set([`scheme-workflow-${slug}`, slug]);
+  if (key === "newcg") ["el-new-cg", "new-cg", "newcg"].forEach((value) => aliases.add(value));
+  if (key === "npa" && slug.includes("marking")) aliases.add("npa-marking");
+  if (key === "npa" && slug.includes("standard")) aliases.add("npa-standardization");
+  return Array.from(aliases);
+}
+
+function validationStatements(field: SchemeFieldLike): string[] {
+  const key = String(field["key"] || "");
+  if (!key) return [];
+  const label = String(field["label"] || key);
+  const expression = jsonValueExpression(key);
+  const custom = typeof field["customValidation"] === "string" ? field["customValidation"] : "";
+  const parsed = parseCustomValidation(custom, String(field["type"] || "Text"));
+  if (parsed.errors.length) throw new Error(`Validation for ${label}: ${parsed.errors.join(" ")}`);
+  const statements: string[] = [];
+  for (const rule of parsed.rules) {
+    const message = `Custom validation failed for ${label}: ${rule.operator}.`;
+    if (rule.operator === "required") {
+      statements.push(`IF ${expression} IS NULL OR TRIM(${expression}) = '' THEN ${signalStatement(message)} END IF;`);
+      continue;
+    }
+    if (rule.measure === "length") {
+      const length = `CHAR_LENGTH(COALESCE(${expression}, ''))`;
+      if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} < ${rule.value} THEN ${signalStatement(message)} END IF;`);
+      if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} > ${rule.value} THEN ${signalStatement(message)} END IF;`);
+      if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${length} < ${rule.value} OR ${length} > ${rule.upperValue}) THEN ${signalStatement(message)} END IF;`);
+      continue;
+    }
+    const number = `CAST(${expression} AS DECIMAL(30,8))`;
+    if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} < ${rule.value} THEN ${signalStatement(message)} END IF;`);
+    if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} > ${rule.value} THEN ${signalStatement(message)} END IF;`);
+    if (rule.operator === "greaterThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} <= ${rule.value} THEN ${signalStatement(message)} END IF;`);
+    if (rule.operator === "lessThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} >= ${rule.value} THEN ${signalStatement(message)} END IF;`);
+    if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${number} < ${rule.value} OR ${number} > ${rule.upperValue}) THEN ${signalStatement(message)} END IF;`);
+  }
+  return statements;
+}
+
+export function validationProcedureForSubmission(moduleId: string, scheme: SchemeLike): string | null {
+  const normalizedModuleId = moduleId.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (normalizedModuleId.includes("newcg") || normalizedModuleId.includes("newguarantee")) return "sp_validate_newcg";
+  if (normalizedModuleId.includes("npa")) return "sp_validate_npa";
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+  for (const field of fields) {
+    const flow = String(field["flow"] || "General Submission");
+    const slug = flow.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (slug && normalizedModuleId.includes(slug)) return procedureName(moduleKey(flow));
+  }
+  return null;
+}
+
+export function validationProcedureHasBranch(moduleId: string, scheme: SchemeLike): boolean {
+  const procedure = validationProcedureForSubmission(moduleId, scheme);
+  if (!procedure) return false;
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+  if (procedure === "sp_validate_newcg") {
+    return fields.some((field) => moduleKey(String(field["flow"] || "General Submission")) === "newcg");
+  }
+  if (procedure === "sp_validate_npa") {
+    return fields.some((field) => moduleKey(String(field["flow"] || "General Submission")) === "npa");
+  }
+  return fields.some((field) => procedureName(moduleKey(String(field["flow"] || "General Submission"))) === procedure);
+}
+
+export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ name: string; sql: string }> {
+  const grouped = new Map<string, Array<{ schemeCode: string; moduleIds: string[]; fields: SchemeFieldLike[] }>>();
+  for (const scheme of schemes) {
+    const schemeCode = String(scheme["code"] || "").toUpperCase();
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+    const byFlow = new Map<string, SchemeFieldLike[]>();
+    for (const field of fields) {
+      const flow = String(field["flow"] || "General Submission").trim() || "General Submission";
+      byFlow.set(flow, [...(byFlow.get(flow) || []), field]);
+    }
+    const npaFlowCount = Array.from(byFlow.keys()).filter((flow) => moduleKey(flow) === "npa").length;
+    const byModule = new Map<string, { flows: string[]; fields: SchemeFieldLike[] }>();
+    for (const [flow, flowFields] of byFlow) {
+      const key = moduleKey(flow);
+      const groupKey = key === "newcg" ? key : flow;
+      const prior = byModule.get(groupKey) || { flows: [], fields: [] };
+      prior.flows.push(flow);
+      prior.fields.push(...flowFields);
+      byModule.set(groupKey, prior);
+    }
+    for (const [groupKey, module] of byModule) {
+      const flow = module.flows[0] || groupKey;
+      const key = moduleKey(flow);
+      const name = procedureName(key);
+      const aliases = new Set(module.flows.flatMap(moduleIdPatterns));
+      if (key === "npa" && npaFlowCount > 1) aliases.delete("npa");
+      const group = grouped.get(name) || [];
+      group.push({ schemeCode, moduleIds: Array.from(aliases), fields: module.fields });
+      grouped.set(name, group);
+    }
+    if (npaFlowCount > 1) {
+      const npaFields = Array.from(byFlow.entries())
+        .filter(([flow]) => moduleKey(flow) === "npa")
+        .flatMap(([, flowFields]) => flowFields);
+      const name = procedureName("npa");
+      const group = grouped.get(name) || [];
+      group.push({ schemeCode, moduleIds: ["npa"], fields: npaFields });
+      grouped.set(name, group);
+    }
+  }
+
+  return Array.from(grouped.entries()).map(([name, branches]) => {
+    const branchSql = branches.map((branch, index) => {
+      const tests = branch.fields.flatMap(validationStatements);
+      const statements = tests.length ? tests.join("\n    ") : "DO 0;";
+      const keyword = index === 0 ? "IF" : "ELSEIF";
+      const aliases = branch.moduleIds.map(sqlText).join(", ");
+      return `${keyword} p_scheme_code = ${sqlText(branch.schemeCode)} AND p_module_id IN (${aliases}) THEN\n    ${statements}`;
+    }).join("\n  ");
+    const fallback = signalStatement("No scheme validation branch is configured for this module.");
+    const sql = `CREATE PROCEDURE \`${name}\`(IN p_scheme_code VARCHAR(100), IN p_module_id VARCHAR(191), IN p_payload JSON)\nBEGIN\n  DECLARE v_message VARCHAR(128);\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND`;
+    return { name, sql };
+  });
+}
+
+export function validationFieldsForModule(scheme: SchemeLike, moduleId: string): SchemeFieldLike[] {
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+  const normalizedModuleId = moduleId.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const matching = fields.filter((field) => {
+    const flow = String(field["flow"] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return flow && (normalizedModuleId.includes(flow) || flow.includes(normalizedModuleId.replace(/^schemeworkflow/, "")));
+  });
+  return matching.length ? matching : fields;
+}
+
+export function customValidationIssues(field: SchemeFieldLike, value: unknown): string[] {
+  const text = typeof field["customValidation"] === "string" ? field["customValidation"] : "";
+  const parsed = parseCustomValidation(text, String(field["type"] || "Text"));
+  const label = String(field["label"] || field["key"] || "Field");
+  if (parsed.errors.length) return parsed.errors.map((error) => `${label}: ${error}`);
+  const valueText = value === null || value === undefined ? "" : String(value).trim();
+  const blank = valueText === "";
+  const numericValue = Number(valueText.replace(/,/g, ""));
+  const issues: string[] = [];
+  for (const rule of parsed.rules) {
+    if (rule.operator === "required" && blank) {
+      issues.push(`${label} is required by its custom rule.`);
+      continue;
+    }
+    if (blank || rule.operator === "required") continue;
+    const actual = rule.measure === "length" ? valueText.length : numericValue;
+    if (rule.measure === "number" && !Number.isFinite(numericValue)) continue;
+    if (rule.operator === "min" && actual < Number(rule.value)) issues.push(`${label} must be at least ${rule.value}${rule.measure === "length" ? " characters" : ""}.`);
+    if (rule.operator === "max" && actual > Number(rule.value)) issues.push(`${label} must be at most ${rule.value}${rule.measure === "length" ? " characters" : ""}.`);
+    if (rule.operator === "greaterThan" && actual <= Number(rule.value)) issues.push(`${label} must be greater than ${rule.value}.`);
+    if (rule.operator === "lessThan" && actual >= Number(rule.value)) issues.push(`${label} must be less than ${rule.value}.`);
+    if (rule.operator === "between" && (actual < Number(rule.value) || actual > Number(rule.upperValue))) issues.push(`${label} must be between ${rule.value} and ${rule.upperValue}${rule.measure === "length" ? " characters" : ""}.`);
+  }
+  return issues;
+}

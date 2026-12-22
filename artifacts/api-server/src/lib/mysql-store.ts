@@ -1,6 +1,13 @@
 import mysql, { type Pool, type RowDataPacket } from "mysql2/promise";
 import type { PoolConnection } from "mysql2/promise";
 import type { SchemeSubmissionRecord } from "./memory-store";
+import {
+  customValidationIssues,
+  generateValidationProcedures,
+  validationFieldsForModule,
+  validationProcedureHasBranch,
+  validationProcedureForSubmission,
+} from "./scheme-validation-procedure";
 
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
@@ -87,6 +94,7 @@ export async function initializeMysqlStore(): Promise<void> {
       requirement VARCHAR(32) NOT NULL,
       description TEXT NOT NULL,
       validation TEXT NOT NULL,
+      custom_validation TEXT NOT NULL DEFAULT '',
       flow VARCHAR(191) NOT NULL,
       master_key VARCHAR(191) NULL,
       rules JSON NULL,
@@ -119,6 +127,7 @@ export async function initializeMysqlStore(): Promise<void> {
   await db.query(`
     CREATE TABLE IF NOT EXISTS scheme_responses (
       id VARCHAR(191) PRIMARY KEY,
+      cgpan VARCHAR(191) NULL,
       scheme_code VARCHAR(100) NOT NULL,
       scheme_version INT NOT NULL,
       module_id VARCHAR(191) NOT NULL,
@@ -135,7 +144,44 @@ export async function initializeMysqlStore(): Promise<void> {
       KEY idx_response_mli_module (mli_id, module_id, submitted_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_response_sequences (
+      scheme_code VARCHAR(100) NOT NULL,
+      sequence_year INT NOT NULL,
+      last_sequence BIGINT NOT NULL,
+      PRIMARY KEY (scheme_code, sequence_year)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_validation_procedure_registry (
+      procedure_name VARCHAR(64) PRIMARY KEY
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  const [customValidationColumn] = await db.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_field_master' AND COLUMN_NAME = 'custom_validation'`,
+  );
+  if (customValidationColumn.length === 0) {
+    await db.query("ALTER TABLE scheme_field_master ADD COLUMN custom_validation TEXT NOT NULL DEFAULT '' AFTER validation");
+  }
+  const [cgpanColumn] = await db.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses' AND COLUMN_NAME = 'cgpan'`,
+  );
+  if (cgpanColumn.length === 0) {
+    await db.query("ALTER TABLE scheme_responses ADD COLUMN cgpan VARCHAR(191) NULL AFTER id");
+  }
+  const [cgpanIndex] = await db.query<RowDataPacket[]>(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses' AND INDEX_NAME = 'uq_scheme_response_cgpan'`,
+  );
+  if (cgpanIndex.length === 0) {
+    await db.query("ALTER TABLE scheme_responses ADD UNIQUE KEY uq_scheme_response_cgpan (cgpan)");
+  }
   await db.query("SELECT 1");
+  const [schemeRows] = await db.query<RowDataPacket[]>("SELECT data FROM scheme_master");
+  const schemes = schemeRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  await replaceValidationProcedures(generateValidationProcedures(schemes));
 }
 
 function parseJson<T>(value: unknown): T {
@@ -251,7 +297,9 @@ export async function readSchemeAuditHistory(): Promise<SchemeAuditEvent[]> {
 
 export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, actor: string): Promise<void> {
   const db = getPool();
+  const plannedProcedures = generateValidationProcedures(snapshot.schemes);
   const connection = await db.getConnection();
+  let schemesChanged = false;
   try {
     await connection.beginTransaction();
     const [existingRows] = await connection.query<RowDataPacket[]>(
@@ -267,6 +315,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
     const mlis = new Map(snapshot.mlis.map((mli) => [String(mli["id"] || ""), mli]));
     for (const [code, prior] of existing) {
       if (!codes.includes(code)) {
+        schemesChanged = true;
         await connection.execute(
           "INSERT INTO scheme_audit_history (scheme_code, scheme_name, action, actor, details) VALUES (?, ?, ?, ?, ?)",
           [code, String(prior.data["name"] || code), "scheme_deleted", actor, "Scheme removed from the active registry; saved versions were retained."],
@@ -282,6 +331,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       const prior = existing.get(code);
       const serialized = JSON.stringify(scheme);
       const priorSerialized = prior ? JSON.stringify(prior.data) : "";
+      if (!prior || priorSerialized !== serialized) schemesChanged = true;
       let version = prior ? prior.version + (priorSerialized === serialized ? 0 : 1) : 0;
       if (!prior) {
         const [versionRows] = await connection.execute<RowDataPacket[]>(
@@ -313,13 +363,13 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       for (const [order, field] of fields.entries()) {
         await connection.execute(
           `INSERT INTO scheme_field_master
-            (scheme_code, field_id, field_key, label, field_type, requirement, description, validation, flow, master_key, rules, display_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (scheme_code, field_id, field_key, label, field_type, requirement, description, validation, custom_validation, flow, master_key, rules, display_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             code, String(field["id"] || field["key"]), String(field["key"] || ""),
             String(field["label"] || field["key"] || ""), String(field["type"] || "Text"),
             String(field["requirement"] || "Optional"), String(field["description"] || ""),
-            String(field["validation"] || ""), String(field["flow"] || ""),
+            String(field["validation"] || ""), String(field["customValidation"] || ""), String(field["flow"] || ""),
             field["masterKey"] ? String(field["masterKey"]) : null,
             JSON.stringify(field["rules"] || null), order,
           ],
@@ -351,6 +401,38 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
     throw error;
   } finally {
     connection.release();
+  }
+  if (schemesChanged) await replaceValidationProcedures(plannedProcedures);
+}
+
+async function replaceValidationProcedures(procedures: Array<{ name: string; sql: string }>): Promise<void> {
+  const db = getPool();
+  const [ownedRows] = await db.query<RowDataPacket[]>(
+    "SELECT procedure_name FROM scheme_validation_procedure_registry",
+  );
+  const ownedNames = new Set(ownedRows.map((row) => String(row["procedure_name"])));
+  const [routineRows] = await db.query<RowDataPacket[]>(
+    `SELECT ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES
+     WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'`,
+  );
+  const existingNames = new Set(routineRows.map((row) => String(row["ROUTINE_NAME"])));
+  for (const procedure of procedures) {
+    if (existingNames.has(procedure.name) && !ownedNames.has(procedure.name)) {
+      throw new Error(`MySQL procedure ${procedure.name} already exists and is not owned by the scheme configurator.`);
+    }
+  }
+  for (const name of ownedNames) {
+    if (/^sp_validate_[a-z0-9_]+$/.test(name)) {
+      await db.query(`DROP PROCEDURE IF EXISTS \`${name}\``);
+    }
+  }
+  await db.query("DELETE FROM scheme_validation_procedure_registry");
+  for (const procedure of procedures) {
+    await db.execute(
+      "INSERT INTO scheme_validation_procedure_registry (procedure_name) VALUES (?)",
+      [procedure.name],
+    );
+    await db.query(procedure.sql);
   }
 }
 
@@ -393,8 +475,8 @@ function conditionMatches(field: Record<string, unknown>, values: Record<string,
   }
 }
 
-function validateResponse(scheme: Record<string, unknown>, values: Record<string, unknown>): string[] {
-  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+function validateResponse(scheme: Record<string, unknown>, moduleId: string, values: Record<string, unknown>): string[] {
+  const fields = validationFieldsForModule(scheme, moduleId);
   const masters = Array.isArray(scheme["masters"]) ? scheme["masters"] as Array<Record<string, unknown>> : [];
   const issues: string[] = [];
   for (const field of fields) {
@@ -412,6 +494,7 @@ function validateResponse(scheme: Record<string, unknown>, values: Record<string
       issues.push(message(`${label} is required.`));
       continue;
     }
+    issues.push(...customValidationIssues(field, value));
     if (blank) continue;
     let typeError = "";
     switch (type) {
@@ -502,20 +585,50 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       throw new Error("This MLI is not active or assigned to the selected scheme.");
     }
   }
-  const validationMessages = validateResponse(scheme, record.values);
+  const validationMessages = validateResponse(scheme, record.moduleId, record.values);
   if (validationMessages.length) throw new Error(validationMessages.join(" "));
+  const procedure = validationProcedureForSubmission(record.moduleId, scheme);
+  if (procedure && validationProcedureHasBranch(record.moduleId, scheme)) {
+    const [procedureRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT 1 FROM INFORMATION_SCHEMA.ROUTINES
+       WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE' AND ROUTINE_NAME = ? LIMIT 1`,
+      [procedure],
+    );
+    if (procedureRows.length) {
+      await connection.query(`CALL \`${procedure}\`(?, ?, ?)`, [
+        record.schemeCode.toUpperCase(),
+        record.moduleId,
+        JSON.stringify(record.values),
+      ]);
+    }
+  }
+
+  let cgpan: string | null = null;
+  if (procedure === "sp_validate_newcg") {
+    const sequenceYear = new Date().getUTCFullYear();
+    await connection.execute(
+      `INSERT INTO scheme_response_sequences (scheme_code, sequence_year, last_sequence)
+       VALUES (?, ?, LAST_INSERT_ID(1))
+       ON DUPLICATE KEY UPDATE last_sequence = LAST_INSERT_ID(last_sequence + 1)`,
+      [record.schemeCode.toUpperCase(), sequenceYear],
+    );
+    const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
+    const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
+    if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
+    cgpan = `CGPAN-${record.schemeCode.toUpperCase()}-${sequenceYear}-${String(sequence).padStart(6, "0")}`;
+  }
   const createdAt = new Date();
   await connection.execute(
     `INSERT INTO scheme_responses
-      (id, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      record.id, record.schemeCode.toUpperCase(), Number(schemeRow["current_version"]), record.moduleId,
+      record.id, cgpan, record.schemeCode.toUpperCase(), Number(schemeRow["current_version"]), record.moduleId,
       record.mliId, record.channelType, record.sourceName, record.rowNumber, JSON.stringify(record.values),
       JSON.stringify(record.validationMessages), record.status, record.submittedAt, createdAt,
     ],
   );
-  return { ...record, createdAt };
+  return { ...record, cgpan, createdAt };
 }
 
 export async function saveMysqlSubmission(record: SchemeSubmissionRecord): Promise<SchemeSubmissionRecord> {
@@ -533,7 +646,7 @@ export async function saveMysqlSubmission(record: SchemeSubmissionRecord): Promi
   }
 }
 
-export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId?: string }): Promise<SchemeSubmissionRecord[]> {
+export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }): Promise<SchemeSubmissionRecord[]> {
   const db = getPool();
   const clauses: string[] = [];
   const parameters: string[] = [];
@@ -545,14 +658,23 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
     clauses.push("mli_id = ?");
     parameters.push(filters.mliId);
   }
+  if (filters.moduleId) {
+    clauses.push("module_id = ?");
+    parameters.push(filters.moduleId);
+  }
+  if (filters.status) {
+    clauses.push("status = ?");
+    parameters.push(filters.status);
+  }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const [rows] = await db.execute<RowDataPacket[]>(
-    `SELECT id, scheme_code, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at
+    `SELECT id, cgpan, scheme_code, module_id, mli_id, channel_type, source_name, row_number, payload, validation_messages, status, submitted_at, created_at
      FROM scheme_responses ${where} ORDER BY submitted_at DESC LIMIT 1000`,
     parameters,
   );
   return rows.map((row) => ({
     id: String(row["id"]),
+    cgpan: row["cgpan"] == null ? null : String(row["cgpan"]),
     schemeCode: String(row["scheme_code"]),
     moduleId: String(row["module_id"]),
     mliId: row["mli_id"] == null ? null : String(row["mli_id"]),

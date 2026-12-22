@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AdminLayout } from '@/components/layouts';
+import { SubmissionDetailsDialog } from '@/components/submission-details-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -127,9 +128,9 @@ function StatusPill({ children, tone = 'neutral' }: { children: string; tone?: '
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${colors[tone]}`}>{children.replaceAll('_', ' ')}</span>;
 }
 
-function Metric({ label, value, detail, icon: Icon, tone = 'blue' }: { label: string; value: string; detail: string; icon: typeof Landmark; tone?: 'blue' | 'orange' | 'green' | 'red' }) {
+function Metric({ label, value, detail, icon: Icon, tone = 'blue', onClick }: { label: string; value: string; detail: string; icon: typeof Landmark; tone?: 'blue' | 'orange' | 'green' | 'red'; onClick?: () => void }) {
   const colors = { blue: 'bg-blue-50 text-primary', orange: 'bg-orange-50 text-orange-600', green: 'bg-emerald-50 text-emerald-600', red: 'bg-rose-50 text-rose-600' };
-  return (
+  const content = (
     <Card className="border-slate-200 shadow-sm">
       <CardContent className="flex items-start justify-between p-5">
         <div>
@@ -141,6 +142,9 @@ function Metric({ label, value, detail, icon: Icon, tone = 'blue' }: { label: st
       </CardContent>
     </Card>
   );
+  return onClick
+    ? <button type="button" onClick={onClick} className="rounded-xl text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">{content}</button>
+    : content;
 }
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -1155,32 +1159,90 @@ function ReportsModule() {
 }
 
 function SubmissionsModule() {
-  const { submissions, schemes } = useStore();
+  const { submissions, schemes, mlis, refreshSubmissions } = useStore();
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [selectedSubmission, setSelectedSubmission] = useState<import('@/store/schema').SchemeSubmission | null>(null);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    void refreshSubmissions().catch((error: unknown) => {
+      setLoadError(error instanceof Error ? error.message : 'Could not refresh saved responses.');
+    });
+  }, [refreshSubmissions]);
+
+  const schemeCounts = useMemo(() => schemes.map((scheme) => ({
+    scheme,
+    count: submissions.filter((item) => item.schemeCode === scheme.code).length,
+  })).filter((entry) => entry.count > 0), [schemes, submissions]);
+  const moduleCounts = useMemo(() => {
+    const counts = new Map<string, { schemeCode: string; moduleId: string; count: number }>();
+    submissions.forEach((submission) => {
+      const moduleId = submission.moduleId || 'unknown';
+      const key = `${submission.schemeCode}::${moduleId}`;
+      const prior = counts.get(key);
+      counts.set(key, { schemeCode: submission.schemeCode, moduleId, count: (prior?.count || 0) + 1 });
+    });
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count);
+  }, [submissions]);
+
   const filtered = submissions.filter((item) => {
     const scheme = schemes.find((candidate) => candidate.code === item.schemeCode);
-    return `${item.schemeCode} ${scheme?.name || ''} ${item.sourceName || ''} ${item.status}`.toLowerCase().includes(query.toLowerCase());
+    const matchesFilter = filter === 'all'
+      || (filter === 'form' && item.channelType === 'form')
+      || (filter === 'review' && item.status === 'needs_review')
+      || (filter.startsWith('scheme:') && item.schemeCode === filter.slice('scheme:'.length))
+      || (filter.startsWith('module:') && `${item.schemeCode}::${item.moduleId}` === filter.slice('module:'.length));
+    return matchesFilter && `${item.schemeCode} ${scheme?.name || ''} ${item.moduleId} ${item.cgpan || ''} ${item.mliId || ''} ${item.sourceName || ''} ${item.status}`.toLowerCase().includes(query.toLowerCase());
   });
 
   return (
     <>
       <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <Metric label="Total submissions" value={submissions.length.toString()} detail="Saved through configured channels" icon={ClipboardCheck} />
-        <Metric label="Form entries" value={submissions.filter((item) => item.channelType === 'form').length.toString()} detail="One-record submissions" icon={FileCheck2} tone="green" />
-        <Metric label="Needs review" value={submissions.filter((item) => item.status === 'needs_review').length.toString()} detail="Warn-mode validation items" icon={FileWarning} tone="orange" />
+        <Metric label="Total submissions" value={submissions.length.toString()} detail="Click to view all responses" icon={ClipboardCheck} onClick={() => setFilter('all')} />
+        <Metric label="Form entries" value={submissions.filter((item) => item.channelType === 'form').length.toString()} detail="Click to show form submissions" icon={FileCheck2} tone="green" onClick={() => setFilter('form')} />
+        <Metric label="Needs review" value={submissions.filter((item) => item.status === 'needs_review').length.toString()} detail="Click to show flagged responses" icon={FileWarning} tone="orange" onClick={() => setFilter('review')} />
       </div>
+      {schemeCounts.length > 0 && (
+        <section className="mb-5">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-slate-500">Responses by scheme</h3>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {schemeCounts.map(({ scheme, count }) => (
+              <button key={scheme.code} type="button" onClick={() => setFilter(`scheme:${scheme.code}`)} className={`flex items-center justify-between rounded-lg border px-4 py-3 text-left transition hover:border-primary/40 hover:bg-blue-50/50 ${filter === `scheme:${scheme.code}` ? 'border-primary bg-blue-50/60' : 'border-slate-200 bg-white'}`}>
+                <span><strong className="block text-sm text-slate-900">{scheme.code}</strong><span className="block max-w-[210px] truncate text-xs text-slate-500">{scheme.name}</span></span>
+                <span className="ml-3 text-lg font-bold text-primary">{count}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {moduleCounts.length > 0 && (
+        <section className="mb-5">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.1em] text-slate-500">Responses by module</h3>
+          <div className="flex flex-wrap gap-2">
+            {moduleCounts.map(({ schemeCode, moduleId, count }) => (
+              <button key={`${schemeCode}-${moduleId}`} type="button" onClick={() => setFilter(`module:${schemeCode}::${moduleId}`)} className={`rounded-full border px-3 py-1.5 text-xs font-medium ${filter === `module:${schemeCode}::${moduleId}` ? 'border-primary bg-blue-50 text-primary' : 'border-slate-200 bg-white text-slate-600 hover:border-primary/40'}`}>
+                {schemeCode} · {moduleId} <strong className="ml-1">{count}</strong>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {loadError && <p role="alert" className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{loadError}</p>}
       <DataTableToolbar query={query} setQuery={setQuery} placeholder="Search scheme, file or status..." />
+      <div className="mt-2 flex justify-end"><Button type="button" variant="outline" size="sm" onClick={() => void refreshSubmissions().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : 'Could not refresh saved responses.'))}><RefreshCcw className="mr-2 h-3.5 w-3.5" />Refresh responses</Button></div>
       <Card className="mt-3 overflow-hidden border-slate-200 shadow-sm">
         {filtered.length ? (
-          <SimpleTable headers={['Scheme', 'Channel', 'Source / row', 'Submitted', 'Status', 'Validation']}>
+          <SimpleTable headers={['Scheme', 'Module / CGPAN', 'MLI', 'Channel', 'Submitted', 'Status', 'Details']}>
             {filtered.map((item) => (
               <tr key={item.id} className="border-t border-slate-100 align-top">
                 <td className="px-5 py-4"><p className="font-semibold">{item.schemeCode}</p><p className="text-xs text-slate-400">{schemes.find((scheme) => scheme.code === item.schemeCode)?.name}</p></td>
+                <td className="px-5 py-4"><p className="max-w-48 break-all text-xs font-medium">{item.moduleId}</p><p className="mt-1 text-xs text-primary">{item.cgpan || '—'}</p></td>
+                <td className="px-5 py-4 text-xs">{mlis.find((mli) => mli.id === item.mliId)?.bankName || item.mliId || 'NCGTC entry'}</td>
                 <td className="px-5 py-4 capitalize">{item.channelType === 'bulkExcel' ? 'Bulk Excel' : 'Form entry'}</td>
-                <td className="px-5 py-4">{item.sourceName || 'Guided form'}{item.rowNumber ? <span className="block text-xs text-slate-400">Row {item.rowNumber}</span> : null}</td>
                 <td className="px-5 py-4">{formatDate(item.submittedAt)}</td>
                 <td className="px-5 py-4"><StatusPill tone={item.status === 'submitted' ? 'success' : 'warning'}>{item.status}</StatusPill></td>
-                <td className="max-w-xs px-5 py-4 text-xs text-slate-500">{item.validationMessages.length ? item.validationMessages.join(' ') : 'Passed all configured rules.'}</td>
+                <td className="px-5 py-4"><Button type="button" variant="outline" size="sm" onClick={() => setSelectedSubmission(item)}>View response</Button></td>
               </tr>
             ))}
           </SimpleTable>
@@ -1188,6 +1250,7 @@ function SubmissionsModule() {
           <div className="p-10 text-center text-sm text-slate-500">No configured submissions match this search.</div>
         )}
       </Card>
+      <SubmissionDetailsDialog submission={selectedSubmission} scheme={schemes.find((scheme) => scheme.code === selectedSubmission?.schemeCode)} mliName={mlis.find((mli) => mli.id === selectedSubmission?.mliId)?.bankName} onOpenChange={(open) => { if (!open) setSelectedSubmission(null); }} />
     </>
   );
 }

@@ -68,6 +68,7 @@ export interface SchemeFieldDefinition {
   flow: string;
   masterKey?: string;
   rules?: SchemeFieldRules;
+  customValidation?: string;
 }
 
 export interface SchemeMasterValue {
@@ -117,6 +118,7 @@ export interface SchemeSubmission {
   validationMessages: string[];
   status: SchemeSubmissionStatus;
   submittedAt: string;
+  cgpan?: string;
 }
 
 export function createDefaultSchemeInputChannels(): SchemeInputChannel[] {

@@ -262,7 +262,7 @@ async function main() {
     await setField(page, 'input[autocomplete="current-password"]', "123");
     await clickButtonContaining(page, "Sign in");
     await waitFor(page, `location.pathname.endsWith("/mli-portal")`, "MLI portal after login");
-    await waitFor(page, `document.querySelector('[data-testid="heading-mli-portal"]')?.textContent?.includes("Scheme submissions")`, "MLI portal heading");
+    await waitFor(page, `document.querySelector('[data-testid="heading-mli-portal"]')?.textContent?.includes("Workspace overview")`, "MLI dashboard heading");
 
     const schemeOptions = await page.evaluate(`
       [...document.querySelectorAll('[data-testid="select-active-scheme"] option')]
@@ -275,6 +275,7 @@ async function main() {
     );
     assert.equal(schemeOptions.some((option) => option.value === "CGFMU"), false, "Unassigned CGFMU must not be exposed");
 
+    await page.evaluate(`document.querySelector('[data-testid="nav-scheme-submissions"]')?.click()`);
     await waitFor(page, `Boolean(document.querySelector('[data-testid="list-published-modules"]'))`, "published module list");
     const moduleButtons = await page.evaluate(`
       [...document.querySelectorAll('[data-testid^="button-module-"]')].map((button) => ({
@@ -374,6 +375,21 @@ async function main() {
     await waitFor(page, `Boolean(document.querySelector('[data-testid="text-submission-count"]'))`, "submission count after reload");
     const afterReloadCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     assert.equal(afterReloadCount, afterSubmitCount, "Submission should persist through the existing localStorage path after reload");
+
+    await page.evaluate(`document.querySelector('[data-testid="nav-submission-history"]')?.click()`);
+    await waitFor(page, `Boolean(document.querySelector('[data-testid="section-mli-submission-history"]'))`, "MLI response history");
+    assert.equal(
+      await page.evaluate(`document.querySelectorAll('[data-testid="section-mli-submission-history"] tbody tr').length > 0`),
+      true,
+      "MLI response history should list its saved submissions",
+    );
+    await clickButtonContaining(page, "View details");
+    await waitFor(page, `document.querySelector('[role="dialog"]')?.innerText?.includes("Submitted response details")`, "MLI response details");
+    assert.equal(
+      await page.evaluate(`document.querySelector('[role="dialog"]')?.innerText?.includes("Automated Regression Borrower")`),
+      true,
+      "MLI response detail should show submitted form values",
+    );
 
     await page.evaluate(`
       (() => {
