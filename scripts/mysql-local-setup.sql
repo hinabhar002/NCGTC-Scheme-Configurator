@@ -15,3 +15,16 @@ CREATE DATABASE IF NOT EXISTS ncgtc_local
 --   pnpm db:restore -- backups/mysql/<database>-<timestamp>.sql
 -- Restore replaces matching tables. The command asks you to type the configured
 -- database name before it imports the SQL file.
+
+-- Optional integration test against a disposable MySQL server/database. Use
+-- separate test-server credentials with permission to create and drop databases;
+-- never point MYSQL_TEST_* at a production or important local server:
+--   MYSQL_BACKUP_TEST_ALLOW_CREATE_DROP=1
+--   MYSQL_TEST_HOST=127.0.0.1
+--   MYSQL_TEST_PORT=3306
+--   MYSQL_TEST_USER=mysql_test_admin
+--   MYSQL_TEST_PASSWORD=<test-server-password>
+--   pnpm db:test-restore
+-- The test generates a unique ncgtc_backup_it_* database name, refuses to use an
+-- existing database or the configured application database, and removes only
+-- the database it created.
