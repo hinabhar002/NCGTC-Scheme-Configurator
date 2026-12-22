@@ -1,16 +1,21 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, ManagedMLI, MLIUser, MLIUserRole, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeSubmission } from './schema';
 import { initialSchemes } from './seed';
 import { initialMlis } from './mli-seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 import { fetchSchemeSubmissions } from '@/data/api-collection';
+import { fetchSchemeRegistry, saveSchemeRegistry } from '@/data/scheme-registry';
+
+const mysqlMode = import.meta.env.VITE_DATA_STORE === 'mysql';
 
 interface State {
   schemes: Scheme[];
   mlis: ManagedMLI[];
   codeMasters: ELCodeMasterCatalog;
   codeMasterStatus: 'loading' | 'ready' | 'error';
+  registryStatus: 'disabled' | 'loading' | 'ready' | 'error';
+  registryError: string | null;
   disbursements: Disbursement[];
   npaRecords: NpaRecord[];
   claims: Claim[];
@@ -71,6 +76,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return normalizeSchemes(initialSchemes);
   });
   const [mlis, setMlis] = usePersistedState<ManagedMLI[]>('ncgtc-mlis', initialMlis);
+  const [registryStatus, setRegistryStatus] = useState<State['registryStatus']>(mysqlMode ? 'loading' : 'disabled');
+  const [registryError, setRegistryError] = useState<string | null>(null);
+  const [registryReady, setRegistryReady] = useState(!mysqlMode);
+  const registrySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
   const [codeMasterStatus, setCodeMasterStatus] = useState<State['codeMasterStatus']>('loading');
   const [disbursements, setDisbursements] = usePersistedState<Disbursement[]>('ncgtc-disbursements', [
@@ -98,6 +107,56 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     localStorage.setItem('ncgtc-schemes', JSON.stringify(schemes));
   }, [schemes]);
+
+  useEffect(() => {
+    if (!mysqlMode) return;
+    let active = true;
+    fetchSchemeRegistry()
+      .then(async (snapshot) => {
+        if (!active) return;
+        if (snapshot && Array.isArray(snapshot.schemes) && snapshot.schemes.length > 0) {
+          setSchemes(normalizeSchemes(snapshot.schemes as unknown as Scheme[]));
+          setMlis(snapshot.mlis as unknown as ManagedMLI[]);
+          setRegistryStatus('ready');
+          setRegistryReady(true);
+          return;
+        }
+        await saveSchemeRegistry({ schemes, mlis });
+        if (!active) return;
+        setRegistryStatus('ready');
+        setRegistryReady(true);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setRegistryError(error instanceof Error ? error.message : 'The local MySQL registry could not be loaded.');
+        setRegistryStatus('error');
+      });
+    return () => {
+      active = false;
+      if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
+    };
+  // The current browser data is used once only to seed an empty local database.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!mysqlMode || !registryReady) return;
+    if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
+    registrySaveTimer.current = setTimeout(() => {
+      saveSchemeRegistry({ schemes, mlis })
+        .then(() => {
+          setRegistryError(null);
+          setRegistryStatus('ready');
+        })
+        .catch((error: unknown) => {
+          setRegistryError(error instanceof Error ? error.message : 'Saving to local MySQL failed.');
+          setRegistryStatus('error');
+        });
+    }, 350);
+    return () => {
+      if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
+    };
+  }, [schemes, mlis, registryReady]);
 
   useEffect(() => {
     let active = true;
@@ -259,13 +318,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return (
     <StoreContext.Provider value={{
-      schemes, mlis, codeMasters, codeMasterStatus, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
+      schemes, mlis, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions,
       addReportSchedule, updateReportSchedule, deleteReportSchedule,
     }}>
+      {mysqlMode && (registryStatus === 'loading' || registryStatus === 'error') && (
+        <div className={`fixed inset-x-0 top-0 z-[100] px-4 py-2 text-center text-sm font-medium ${registryStatus === 'error' ? 'bg-rose-700 text-white' : 'bg-amber-100 text-amber-950'}`} role={registryStatus === 'error' ? 'alert' : 'status'}>
+          {registryStatus === 'loading' ? 'Connecting to your local MySQL scheme registry…' : `MySQL registry error: ${registryError || 'Could not synchronize scheme data.'}`}
+        </div>
+      )}
       {children}
     </StoreContext.Provider>
   );

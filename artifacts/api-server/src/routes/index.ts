@@ -7,10 +7,12 @@ import ncgtcReferenceRouter from "./ncgtc-reference";
 import submissionsRouter from "./submissions";
 import mliCredentialsRouter from "./mli-credentials";
 import helpdeskRouter from "./helpdesk";
+import schemeRegistryRouter from "./scheme-registry";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(schemeRegistryRouter);
 router.use(apiSandboxRouter);
 router.use(schemesRouter);
 router.use(reportSchedulesRouter);

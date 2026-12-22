@@ -1,6 +1,11 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { processDueSchedules } from "./routes/report-schedules";
+import { config as loadEnv } from "dotenv";
+import { resolve } from "node:path";
+import { closeMysqlStore, initializeMysqlStore } from "./lib/mysql-store";
+
+loadEnv({ path: process.env["DOTENV_CONFIG_PATH"] || resolve(process.cwd(), "../../.env") });
 
 const rawPort = process.env["PORT"];
 
@@ -16,14 +21,24 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
+if (process.env["DATA_STORE"] === "mysql") {
+  await initializeMysqlStore();
+  logger.info("Local MySQL schema and connection are ready");
+}
+
+const host = process.env["DATA_STORE"] === "mysql" ? "127.0.0.1" : undefined;
+
+const onListen = (err?: Error) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
   }
 
   logger.info({ port }, "Server listening");
-});
+};
+
+if (host) app.listen(port, host, onListen);
+else app.listen(port, onListen);
 
 const workerInterval = setInterval(() => {
   processDueSchedules().catch((error) => {
@@ -35,5 +50,11 @@ processDueSchedules().catch((error) => {
   logger.error({ err: error }, "Initial scheduled report worker run failed");
 });
 
-process.on("SIGTERM", () => clearInterval(workerInterval));
-process.on("SIGINT", () => clearInterval(workerInterval));
+process.on("SIGTERM", () => {
+  clearInterval(workerInterval);
+  void closeMysqlStore();
+});
+process.on("SIGINT", () => {
+  clearInterval(workerInterval);
+  void closeMysqlStore();
+});

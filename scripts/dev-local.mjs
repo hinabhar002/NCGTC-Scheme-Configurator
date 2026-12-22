@@ -9,6 +9,7 @@ const packageManager = windows ? "pnpm.cmd" : "pnpm";
 const apiPort = process.env.API_PORT ?? "8080";
 const webPort = process.env.WEB_PORT ?? "21476";
 const apiBaseUrl = process.env.VITE_API_BASE_URL ?? `http://127.0.0.1:${apiPort}/api`;
+const localEnvFile = path.join(rootDir, ".env");
 
 const services = [
   {
@@ -18,6 +19,8 @@ const services = [
       ...process.env,
       NODE_ENV: "development",
       PORT: apiPort,
+      DATA_STORE: "mysql",
+      DOTENV_CONFIG_PATH: localEnvFile,
       REPORT_EMAIL_DRY_RUN: process.env.REPORT_EMAIL_DRY_RUN ?? "true",
     },
   },
@@ -29,12 +32,14 @@ const services = [
       PORT: webPort,
       BASE_PATH: "/",
       VITE_API_BASE_URL: apiBaseUrl,
+      VITE_DATA_STORE: "mysql",
     },
   },
 ];
 
 console.info(`Starting NCGTC locally: web http://localhost:${webPort}, API ${apiBaseUrl}`);
-console.info("API data and uploaded helpdesk attachments are held in memory and reset when the API restarts.");
+console.info("Scheme, field, MLI, assignment, and response data use the configured local MySQL database.");
+console.info("Helpdesk attachments and unrelated API Collection contract edits remain local/in-memory.");
 
 const children = services.map((service) => {
   const child = spawn(packageManager, service.args, {

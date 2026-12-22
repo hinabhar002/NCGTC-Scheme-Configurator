@@ -6,7 +6,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 
 - `pnpm --filter @workspace/api-server run dev` — run the API server on `PORT` (use `pnpm dev:local` to set up local ports)
 - `pnpm --filter @workspace/ncgtc-scheme-configurator run dev` — run the configurator microsite
-- `pnpm dev:local` — start both apps locally without PostgreSQL or Replit storage
+- `pnpm dev:local` — start both apps locally with the scheme registry and responses in MySQL
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
@@ -15,7 +15,8 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
-- API data: code-seeded and in-memory; edits reset when the API process restarts
+- Local scheme, field, MLI, assignment, and response data: MySQL
+- Replit preview API data and API Collection contract edits: code-seeded/in-memory
 - Helpdesk attachments: in-memory local storage; uploads reset when the API process restarts
 - Validation: Zod (`zod/v4`)
 - API codegen: Orval (from OpenAPI spec)
@@ -24,8 +25,10 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 ## Local development
 
 - Install Node.js 24 and pnpm, then run `pnpm install` once.
-- Run `pnpm dev:local` and open `http://localhost:21476`.
-- The local launcher starts the API on port 8080 and points the frontend at it. No database URL, Replit object-storage sidecar, or email credentials are required for local development.
+- Copy `.env.example` to `.env`, create the local `ncgtc_local` database and restricted application user using `scripts/mysql-local-setup.sql`, and fill in the MySQL connection values.
+- Run `pnpm dev:local` and open `http://localhost:21476`. The local API checks the connection and creates the scheme, field, MLI, and shared response tables on startup.
+- Keep database credentials in `.env`; do not commit that file or put a database password in application code. Local MySQL is not used by Replit preview.
+- The shared `scheme_responses` table stores responses for every scheme, indexed by scheme, module, and MLI. It does not create separate response tables per scheme.
 - Keep platform-specific Rollup, Tailwind, and Lightning CSS optional binaries available in pnpm; Windows local development needs them.
 - Scheduled report deliveries run in dry-run mode by default from the local launcher. Set `REPORT_EMAIL_DRY_RUN=false` only when real email delivery is configured.
 
@@ -42,7 +45,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 ## Architecture decisions
 
 - The public detail page and administrator editor render the same structured scheme model.
-- The first build uses browser-local persistence so the complete create/edit/publish flow works without a backend.
+- The local configurator stores scheme, field, MLI, scheme-access, and response data in MySQL; API Collection contract edits remain browser-local.
 - Scheme page sections are typed, ordered content blocks; adding a normal scheme does not require a new React page.
 
 ## Product

@@ -1,5 +1,10 @@
 import { Router, type IRouter } from "express";
 import { schemeSubmissions, type SchemeSubmissionRecord } from "../lib/memory-store";
+import {
+  listMysqlSubmissions,
+  saveMysqlSubmission,
+  saveMysqlSubmissions,
+} from "../lib/mysql-store";
 
 const router: IRouter = Router();
 
@@ -63,9 +68,17 @@ function serialize(record: SchemeSubmissionRecord) {
   };
 }
 
-router.get("/submissions", (req, res): void => {
+router.get("/submissions", async (req, res): Promise<void> => {
   const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;
   const mliId = typeof req.query.mliId === "string" ? req.query.mliId : undefined;
+  if (process.env["DATA_STORE"] === "mysql") {
+    try {
+      res.json((await listMysqlSubmissions({ schemeCode, mliId })).map(serialize));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : "Reading responses failed." });
+    }
+    return;
+  }
   const records = schemeSubmissions
     .filter((record) => (!schemeCode || record.schemeCode.toUpperCase() === schemeCode) && (!mliId || record.mliId === mliId))
     .sort((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime())
@@ -73,18 +86,26 @@ router.get("/submissions", (req, res): void => {
   res.json(records.map(serialize));
 });
 
-router.post("/submissions", (req, res): void => {
+router.post("/submissions", async (req, res): Promise<void> => {
   const parsed = parseSubmission(req.body);
   if (parsed.error || !parsed.value) {
     res.status(400).json({ error: parsed.error || "Invalid submission" });
     return;
   }
   const record: SchemeSubmissionRecord = { ...parsed.value, createdAt: new Date() };
+  if (process.env["DATA_STORE"] === "mysql") {
+    try {
+      res.status(201).json(serialize(await saveMysqlSubmission(record)));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Saving response failed." });
+    }
+    return;
+  }
   schemeSubmissions.push(record);
   res.status(201).json(serialize(record));
 });
 
-router.post("/submissions/bulk", (req, res): void => {
+router.post("/submissions/bulk", async (req, res): Promise<void> => {
   if (!req.body || !Array.isArray(req.body.records) || req.body.records.length === 0) {
     res.status(400).json({ error: "records must be a non-empty array" });
     return;
@@ -98,6 +119,14 @@ router.post("/submissions/bulk", (req, res): void => {
     return;
   }
   const records = parsedRecords.map((item) => ({ ...item.value!, createdAt: new Date() }));
+  if (process.env["DATA_STORE"] === "mysql") {
+    try {
+      res.status(201).json((await saveMysqlSubmissions(records)).map(serialize));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Saving bulk responses failed." });
+    }
+    return;
+  }
   schemeSubmissions.push(...records);
   res.status(201).json(records.map(serialize));
 });

@@ -20,6 +20,7 @@ import {
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { SchemeSubmissionPanel } from '@/components/scheme-submission';
 import { fetchApiCollectionConfig, ApiCollectionConfig, ApiModule, isEndpointAssignedToMli, validationErrorsFor } from '@/data/api-collection';
+import { hasSavedLocalApiCollectionConfig } from '@/data/api-collection-local';
 import { endMliSession, getMliSession, MliSession } from '@/lib/mli-auth';
 import { useStore } from '@/store';
 import type { ELCodeMasterCatalog, ELCodeValue, Scheme } from '@/store/schema';
@@ -230,6 +231,13 @@ function mastersForEL(catalog: ELCodeMasterCatalog): NonNullable<Scheme['masters
 }
 
 function entrySchemeForModule(scheme: Scheme, module: ApiModule, catalog: ELCodeMasterCatalog): Scheme {
+  if (module.id.startsWith('scheme-workflow-')) {
+    const selectedFlow = module.shortName;
+    return {
+      ...scheme,
+      fields: (scheme.fields || []).filter((field) => (field.flow?.trim() || 'General Submission') === selectedFlow),
+    };
+  }
   if (scheme.code === 'CGFEL' && module.id === 'el-new-cg') {
     return {
       ...scheme,
@@ -262,6 +270,48 @@ function entrySchemeForModule(scheme: Scheme, module: ApiModule, catalog: ELCode
   return { ...scheme, fields };
 }
 
+function configuredFieldModules(scheme: Scheme): ApiModule[] {
+  const formChannel = (scheme.inputChannels || []).find((channel) => channel.type === 'form');
+  if (scheme.status !== 'published' || (formChannel && !formChannel.enabled) || !scheme.fields?.length) return [];
+  const flowGroups = new Map<string, NonNullable<Scheme['fields']>>();
+  for (const field of scheme.fields) {
+    const flow = field.flow?.trim() || 'General Submission';
+    flowGroups.set(flow, [...(flowGroups.get(flow) || []), field]);
+  }
+  return Array.from(flowGroups.entries()).map(([flow, fields]) => {
+    const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'general';
+    const id = `scheme-workflow-${slug}`;
+    const endpoint: ApiModule['endpoints'][number] = {
+      id: `${id}-submit`,
+      name: `Submit ${flow}`,
+      summary: `Submit a ${scheme.name} response for the ${flow} workflow.`,
+      method: 'POST',
+      path: '/api/submissions',
+      auth: 'Authenticated MLI workspace session',
+      requestFields: fields.map((field) => ({
+        name: field.key,
+        type: field.type,
+        required: field.requirement === 'Mandatory',
+        description: field.description || field.validation || `${field.label} (${field.requirement.toLowerCase()}).`,
+        example: '',
+      })),
+      responseStatus: '201 Created',
+      responseExample: JSON.stringify({ status: 'submitted', schemeCode: scheme.code, moduleId: id }, null, 2),
+      curlExample: `POST /api/submissions with schemeCode=${scheme.code} and moduleId=${id}`,
+      status: 'published',
+    };
+    return {
+      id,
+      name: flow,
+      shortName: flow,
+      description: `Form submission for ${scheme.name}.`,
+      version: '1',
+      status: 'published',
+      endpoints: [endpoint],
+    };
+  });
+}
+
 export default function MliPortal() {
   const [, setLocation] = useLocation();
   const [, routeParams] = useRoute('/mli-portal/:schemeCode/:moduleId');
@@ -291,15 +341,23 @@ export default function MliPortal() {
   );
   const selectedScheme = useMemo(() => assignedSchemes.find((scheme) => scheme.code === selectedSchemeCode) || assignedSchemes[0], [assignedSchemes, selectedSchemeCode]);
   const publishedModules = useMemo(
-    () => contract?.publicationStatus === 'published'
-      ? contract.modules
-        .map((module) => ({
-          ...module,
-          endpoints: module.endpoints.filter((endpoint) => endpoint.status === 'published' && currentMli && isEndpointAssignedToMli(contract, currentMli.id, endpoint.id)),
-        }))
-        .filter((module) => module.status === 'published' && module.endpoints.length > 0)
-      : [],
-    [contract, currentMli],
+    () => {
+      if (selectedScheme?.fields?.length && !hasSavedLocalApiCollectionConfig(selectedScheme.code)) {
+        return configuredFieldModules(selectedScheme);
+      }
+      if (contract) {
+        return contract.publicationStatus === 'published'
+          ? contract.modules
+              .map((module) => ({
+                ...module,
+                endpoints: module.endpoints.filter((endpoint) => endpoint.status === 'published' && currentMli && isEndpointAssignedToMli(contract, currentMli.id, endpoint.id)),
+              }))
+              .filter((module) => module.status === 'published' && module.endpoints.length > 0)
+          : [];
+      }
+      return selectedScheme ? configuredFieldModules(selectedScheme) : [];
+    },
+    [contract, currentMli, selectedScheme],
   );
   const selectedModule = useMemo(() => publishedModules.find((module) => module.id === selectedModuleId) || publishedModules[0], [publishedModules, selectedModuleId]);
   const schemeSubmissionCount = useMemo(
@@ -332,8 +390,14 @@ export default function MliPortal() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setContractState('error');
-        setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+        if (configuredFieldModules(selectedScheme).length > 0) {
+          setContract(null);
+          setContractState('ready');
+          setContractError('');
+        } else {
+          setContractState('error');
+          setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+        }
       });
     return () => {
       cancelled = true;
@@ -357,8 +421,14 @@ export default function MliPortal() {
         setContractState('ready');
       })
       .catch((error: unknown) => {
-        setContractState('error');
-        setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+        if (configuredFieldModules(selectedScheme).length > 0) {
+          setContract(null);
+          setContractState('ready');
+          setContractError('');
+        } else {
+          setContractState('error');
+          setContractError(error instanceof Error ? error.message : 'The live API contract could not be loaded.');
+        }
       });
   }
 

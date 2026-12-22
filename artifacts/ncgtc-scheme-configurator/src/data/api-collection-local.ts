@@ -399,6 +399,10 @@ export function getLocalApiCollectionConfig(schemeCode: string): ApiCollectionCo
   return clone(storedContract(normalizedCode) ?? defaultContract(normalizedCode));
 }
 
+export function hasSavedLocalApiCollectionConfig(schemeCode: string): boolean {
+  return storedContract(normalizeSchemeCode(schemeCode)) !== null;
+}
+
 function slug(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
