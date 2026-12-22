@@ -239,6 +239,98 @@ export function generateValidationProcedures(schemes: SchemeLike[]): Array<{ nam
   });
 }
 
+function postgresText(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function postgresValidationStatements(field: SchemeFieldLike): string[] {
+  const key = String(field["key"] || "");
+  if (!key) return [];
+  const label = String(field["label"] || key);
+  const expression = `(p_payload ->> ${postgresText(key)})`;
+  const custom = typeof field["customValidation"] === "string" ? field["customValidation"] : "";
+  const parsed = parseCustomValidation(custom, String(field["type"] || "Text"));
+  if (parsed.errors.length) throw new Error(`Validation for ${label}: ${parsed.errors.join(" ")}`);
+  const statements: string[] = [];
+  for (const rule of parsed.rules) {
+    const message = postgresText(`Custom validation failed for ${label}: ${rule.operator}.`.slice(0, 128));
+    const raise = `RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = ${message};`;
+    if (rule.operator === "required") {
+      statements.push(`IF ${expression} IS NULL OR BTRIM(${expression}) = '' THEN ${raise} END IF;`);
+      continue;
+    }
+    if (rule.measure === "length") {
+      const length = `CHAR_LENGTH(COALESCE(${expression}, ''))`;
+      if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} < ${rule.value} THEN ${raise} END IF;`);
+      if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} > ${rule.value} THEN ${raise} END IF;`);
+      if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${length} < ${rule.value} OR ${length} > ${rule.upperValue}) THEN ${raise} END IF;`);
+      continue;
+    }
+    const number = `NULLIF(${expression}, '')::numeric`;
+    if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} < ${rule.value} THEN ${raise} END IF;`);
+    if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} > ${rule.value} THEN ${raise} END IF;`);
+    if (rule.operator === "greaterThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} <= ${rule.value} THEN ${raise} END IF;`);
+    if (rule.operator === "lessThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} >= ${rule.value} THEN ${raise} END IF;`);
+    if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${number} < ${rule.value} OR ${number} > ${rule.upperValue}) THEN ${raise} END IF;`);
+  }
+  return statements;
+}
+
+export function generatePostgresValidationProcedures(schemes: SchemeLike[]): Array<{ name: string; sql: string }> {
+  const grouped = new Map<string, Array<{ schemeCode: string; moduleIds: string[]; fields: SchemeFieldLike[] }>>();
+  for (const scheme of schemes) {
+    const schemeCode = String(scheme["code"] || "").toUpperCase();
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+    const byFlow = new Map<string, SchemeFieldLike[]>();
+    for (const field of fields) {
+      const flow = String(field["flow"] || "General Submission").trim() || "General Submission";
+      byFlow.set(flow, [...(byFlow.get(flow) || []), field]);
+    }
+    const npaFlowCount = Array.from(byFlow.keys()).filter((flow) => moduleKey(flow) === "npa").length;
+    const byModule = new Map<string, { flows: string[]; fields: SchemeFieldLike[] }>();
+    for (const [flow, flowFields] of byFlow) {
+      const key = moduleKey(flow);
+      const groupKey = key === "newcg" ? key : flow;
+      const prior = byModule.get(groupKey) || { flows: [], fields: [] };
+      prior.flows.push(flow);
+      prior.fields.push(...flowFields);
+      byModule.set(groupKey, prior);
+    }
+    for (const [groupKey, module] of byModule) {
+      const flow = module.flows[0] || groupKey;
+      const key = moduleKey(flow);
+      const name = procedureName(key);
+      const aliases = new Set(module.flows.flatMap(moduleIdPatterns));
+      if (key === "npa" && npaFlowCount > 1) aliases.delete("npa");
+      const branches = grouped.get(name) || [];
+      branches.push({ schemeCode, moduleIds: Array.from(aliases), fields: module.fields });
+      grouped.set(name, branches);
+    }
+    if (npaFlowCount > 1) {
+      const npaFields = Array.from(byFlow.entries())
+        .filter(([flow]) => moduleKey(flow) === "npa")
+        .flatMap(([, flowFields]) => flowFields);
+      const name = procedureName("npa");
+      const branches = grouped.get(name) || [];
+      branches.push({ schemeCode, moduleIds: ["npa"], fields: npaFields });
+      grouped.set(name, branches);
+    }
+  }
+
+  return Array.from(grouped.entries()).map(([name, branches]) => {
+    const branchSql = branches.map((branch, index) => {
+      const tests = branch.fields.flatMap(postgresValidationStatements);
+      const statements = tests.length ? tests.join("\n    ") : "NULL;";
+      const keyword = index === 0 ? "IF" : "ELSIF";
+      const aliases = branch.moduleIds.map(postgresText).join(", ");
+      return `${keyword} p_scheme_code = ${postgresText(branch.schemeCode)} AND p_module_id = ANY (ARRAY[${aliases}]::text[]) THEN\n    ${statements}`;
+    }).join("\n  ");
+    const fallback = "RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'No scheme validation branch is configured for this module.';";
+    const sql = `CREATE OR REPLACE PROCEDURE "${name}"(IN p_scheme_code text, IN p_module_id text, IN p_payload jsonb)\nLANGUAGE plpgsql\nAS $procedure$\nBEGIN\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND;\n$procedure$;`;
+    return { name, sql };
+  });
+}
+
 export function validationFieldsForModule(scheme: SchemeLike, moduleId: string): SchemeFieldLike[] {
   const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
   const normalizedModuleId = moduleId.toLowerCase().replace(/[^a-z0-9]/g, "");
