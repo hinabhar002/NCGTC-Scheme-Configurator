@@ -55,7 +55,30 @@ interface State {
 const StoreContext = createContext<State | null>(null);
 
 function normalizeSchemes(value: Scheme[]) {
-  const normalized = value.map((scheme) => ({
+  const eclgsTemplate = initialSchemes.find((scheme) => scheme.code === 'ECLGS');
+  const upgraded = value.map((scheme) => {
+    const isLegacyPlaceholder = scheme.code === 'ECLGS' &&
+      scheme.name === 'ECLGS Scheme' &&
+      !scheme.fields?.length &&
+      !scheme.dataTables?.length &&
+      !scheme.sections?.length &&
+      !scheme.documents?.length;
+    if (!isLegacyPlaceholder || !eclgsTemplate) return scheme;
+    return {
+      ...eclgsTemplate,
+      ...scheme,
+      name: eclgsTemplate.name,
+      shortDescription: eclgsTemplate.shortDescription,
+      objective: eclgsTemplate.objective,
+      sections: eclgsTemplate.sections,
+      documents: eclgsTemplate.documents,
+      fields: eclgsTemplate.fields,
+      dataTables: eclgsTemplate.dataTables,
+      internalTables: eclgsTemplate.internalTables,
+      inputChannels: scheme.inputChannels?.length ? scheme.inputChannels : eclgsTemplate.inputChannels,
+    };
+  });
+  const normalized = upgraded.map((scheme) => ({
     ...scheme,
     fields: scheme.fields || [],
     masters: scheme.masters || [],

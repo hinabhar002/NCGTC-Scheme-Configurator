@@ -61,7 +61,7 @@ const defaultClone = {
 const changeTypes: ChangeType[] = ['New version', 'Rule update', 'Template update', 'Document update'];
 
 function sourceUrl(profile: SchemeTemplateProfile) {
-  return `https://surge.ncgtc.in/${profile.sourcePage}#nbb`;
+  return profile.sourceUrl || (profile.sourcePage ? `https://surge.ncgtc.in/${profile.sourcePage}#nbb` : '');
 }
 
 function useStoredChanges(): [SchemeChange[], (changes: SchemeChange[]) => void] {
@@ -171,14 +171,24 @@ export default function SchemeLibrary() {
       displayOrder: schemes.length + 1,
       lastUpdated: new Date().toISOString(),
       sections: buildSections(selected),
-      documents: [
-        { id: `doc-source-${selected.id}`, title: 'Official source page', documentType: 'Reference', fileName: selected.sourcePage, fileUrl: sourceUrl(selected) },
-        ...selected.formats.map((format, index) => ({ id: `doc-${selected.id}-${format}`, title: `${selected.code} ${format} template set`, documentType: format, fileName: `${selected.code}-template-${index + 1}.${format.toLowerCase()}`, fileUrl: sourceUrl(selected) })),
-      ],
+      documents: sourceUrl(selected)
+        ? [
+            { id: `doc-source-${selected.id}`, title: 'Official source page', documentType: 'Reference', fileName: selected.sourcePage || selected.sourceLabel, fileUrl: sourceUrl(selected) },
+            ...selected.formats.map((format, index) => ({ id: `doc-${selected.id}-${format}`, title: `${selected.code} ${format} template set`, documentType: format, fileName: `${selected.code}-template-${index + 1}.${format.toLowerCase()}`, fileUrl: sourceUrl(selected) })),
+          ]
+        : [],
       mlis: [],
-      fields: [],
+      fields: selected.fields?.map((field) => ({ ...field, rules: field.rules ? { ...field.rules } : undefined })) || [],
       masters: [],
-      inputChannels: createDefaultSchemeInputChannels(),
+      dataTables: selected.dataTables?.map((table) => ({ ...table, columns: table.columns.map((column) => ({ ...column })) })),
+      internalTables: selected.internalTables ? [...selected.internalTables] : undefined,
+      inputChannels: createDefaultSchemeInputChannels().map((channel) => ({
+        ...channel,
+        workflows: selected.workflows.join(', '),
+        ...(channel.type === 'bulkExcel'
+          ? { templateFileName: `${code}_upload.xlsx`, sheetName: selected.id === 'eclgs-old' ? 'ECLGS_OLD' : 'Sheet1', headerRow: 1 }
+          : {}),
+      })),
     };
     addScheme(newScheme);
     toast({ title: 'Scheme created from template', description: `${code} was added as a draft based on ${selected.code}.` });
@@ -187,7 +197,14 @@ export default function SchemeLibrary() {
       definition: {
         schemeCode: code,
         workflows: selected.workflows,
-        fields: [],
+        fields: newScheme.fields?.map((field) => ({
+          key: field.key,
+          label: field.label,
+          type: field.type,
+          requirement: field.requirement,
+          description: field.description,
+          flow: field.flow,
+        })),
         inputChannels: newScheme.inputChannels?.map((channel) => ({
           label: channel.label,
           type: channel.type,
@@ -232,8 +249,8 @@ export default function SchemeLibrary() {
       </div>
 
       <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <Metric label="Scheme families reviewed" value={officialSchemeTemplates.length.toString()} icon={Library} />
-        <Metric label="Source assets indexed" value="126" icon={FileText} tone="orange" />
+        <Metric label="Scheme templates available" value={officialSchemeTemplates.length.toString()} icon={Library} />
+        <Metric label="Source assets listed" value={officialSchemeTemplates.reduce((total, profile) => total + profile.assetCount, 0).toString()} icon={FileText} tone="orange" />
         <Metric label="Existing schemes" value={schemes.length.toString()} icon={ShieldCheck} tone="green" />
       </div>
 
@@ -252,11 +269,12 @@ export default function SchemeLibrary() {
             <div className="max-h-[720px] space-y-3 overflow-auto pr-1">{filtered.map((profile) => <TemplateCard key={profile.id} profile={profile} selected={profile.id === selected.id} onSelect={() => setSelectedId(profile.id)} />)}</div>
           </div>
           <Card className="h-fit border-slate-200 shadow-sm">
-            <CardHeader className="border-b bg-slate-50/70"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start"><div><div className="flex items-center gap-2"><Badge className="bg-primary">{selected.code}</Badge><span className="text-xs text-slate-500">Reviewed {selected.lastReviewed}</span></div><CardTitle className="mt-3 text-xl">{selected.name}</CardTitle><p className="mt-2 text-sm leading-6 text-slate-500">{selected.notes}</p></div><Button onClick={() => { selectTemplate(selected); setTab('clone'); }} className="gap-2"><CopyPlus className="h-4 w-4" />Use this template</Button></div></CardHeader>
+            <CardHeader className="border-b bg-slate-50/70"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start"><div><div className="flex items-center gap-2"><Badge className="bg-primary">{selected.code}</Badge><span className="text-xs text-slate-500">{selected.lastReviewed === 'User-provided' ? 'User-provided schema' : `Reviewed ${selected.lastReviewed}`}</span></div><CardTitle className="mt-3 text-xl">{selected.name}</CardTitle><p className="mt-2 text-sm leading-6 text-slate-500">{selected.notes}</p></div><Button onClick={() => { selectTemplate(selected); setTab('clone'); }} className="gap-2"><CopyPlus className="h-4 w-4" />Use this template</Button></div></CardHeader>
             <CardContent className="space-y-7 p-6">
               <div><p className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Operational workflows</p><div className="flex flex-wrap gap-2">{selected.workflows.map((flow) => <WorkflowPill key={flow}>{flow}</WorkflowPill>)}</div></div>
+              {selected.dataTables?.length ? <div><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Mapped legacy tables</p><span className="text-xs text-slate-500">{selected.fields?.length || 0} form fields</span></div><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{selected.dataTables.map((table) => <div key={table.name} className="rounded-lg border border-slate-200 bg-white p-3"><p className="font-mono text-xs font-semibold text-slate-900">{table.name}</p><p className="mt-1 text-xs text-slate-500">{table.workflow} · {table.columns.length} columns</p></div>)}</div>{selected.internalTables?.length ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">Internal tables are not MLI form modules: {selected.internalTables.join(', ')}.</p> : null}</div> : null}
               <div><p className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Governance controls from source documents</p><div className="grid gap-3 sm:grid-cols-2">{selected.governance.map((item) => <div key={item} className="flex items-start gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm text-slate-700"><Check className="mt-0.5 h-4 w-4 flex-none text-emerald-600" />{item}</div>)}</div></div>
-              <div className="grid gap-4 md:grid-cols-3"><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Source formats</p><p className="mt-2 font-semibold text-slate-900">{selected.formats.join(' · ')}</p></div><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Linked assets</p><p className="mt-2 font-semibold text-slate-900">{selected.assetCount} reviewed files</p></div><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Source page</p><a href={sourceUrl(selected)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 font-semibold text-primary hover:underline">Open source <Link2 className="h-3.5 w-3.5" /></a></div></div>
+              <div className="grid gap-4 md:grid-cols-3"><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Source formats</p><p className="mt-2 font-semibold text-slate-900">{selected.formats.join(' · ')}</p></div><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Linked assets</p><p className="mt-2 font-semibold text-slate-900">{selected.assetCount} {selected.lastReviewed === 'User-provided' ? 'provided file' : 'reviewed files'}</p></div><div className="rounded-lg border p-4"><p className="text-xs text-slate-500">Source</p>{sourceUrl(selected) ? <a href={sourceUrl(selected)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 font-semibold text-primary hover:underline">Open source <Link2 className="h-3.5 w-3.5" /></a> : <p className="mt-2 font-semibold text-slate-900">{selected.sourceLabel}</p>}</div></div>
               <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm leading-6 text-blue-900"><Sparkles className="mr-2 inline h-4 w-4" /><strong>Reusable pattern:</strong> every new scheme should define its workflow list, input contract, code masters, supporting manuals, source version date, effective date and change owner before it is published.</div>
             </CardContent>
           </Card>
@@ -268,7 +286,7 @@ export default function SchemeLibrary() {
           <CardHeader className="border-b bg-slate-50/70"><CardTitle className="flex items-center gap-2 text-base"><CopyPlus className="h-4 w-4 text-primary" />Create a similar scheme</CardTitle><p className="text-sm leading-6 text-slate-500">This creates a draft with reusable sections, workflow cards, governance controls and source-document references. You can then edit the content in the existing configurator.</p></CardHeader>
           <CardContent className="grid gap-6 p-6 lg:grid-cols-[1fr_1fr]">
             <div className="space-y-4">
-              <div className="rounded-xl border border-primary/15 bg-primary/5 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Based on</p><p className="mt-1 text-lg font-bold text-slate-950">{selected.code} · {selected.name}</p><p className="mt-1 text-sm text-slate-500">{selected.workflows.length} workflows · {selected.assetCount} source assets reviewed</p></div>
+              <div className="rounded-xl border border-primary/15 bg-primary/5 p-4"><p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary">Based on</p><p className="mt-1 text-lg font-bold text-slate-950">{selected.code} · {selected.name}</p><p className="mt-1 text-sm text-slate-500">{selected.workflows.length} workflows · {selected.fields?.length || 0} starter fields · {selected.dataTables?.length || 0} mapped tables</p></div>
               <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">New scheme code</span><Input value={clone.code} onChange={(event) => setClone({ ...clone, code: event.target.value.toUpperCase().replace(/\s/g, '') })} placeholder="e.g. CGNEW" /></label>
               <label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">New scheme name</span><Input value={clone.name} onChange={(event) => setClone({ ...clone, name: event.target.value })} placeholder="Name of the new scheme" /></label>
               <div className="grid gap-4 sm:grid-cols-2"><label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Effective from</span><Input type="date" value={clone.effectiveFrom} onChange={(event) => setClone({ ...clone, effectiveFrom: event.target.value })} /></label><label className="block space-y-1.5"><span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Product group</span><select value={clone.productGroup} onChange={(event) => setClone({ ...clone, productGroup: event.target.value as Scheme['productGroup'] })} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option>Product I</option><option>Product II</option></select></label></div>

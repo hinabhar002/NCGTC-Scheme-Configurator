@@ -1,3 +1,6 @@
+import type { SchemeDataTableDefinition, SchemeFieldDefinition } from '@/store/schema';
+import { createEclgsOldFields, eclgsOldDataTables, eclgsOldInternalTables, eclgsOldWorkflows } from '@/data/eclgs-old-schema';
+
 export type TemplateFormat = 'Excel' | 'XLS' | 'XML' | 'CSV' | 'TXT' | 'PDF' | 'DOCX';
 
 export interface SchemeTemplateProfile {
@@ -12,6 +15,10 @@ export interface SchemeTemplateProfile {
   workflows: string[];
   governance: string[];
   notes: string;
+  sourceUrl?: string;
+  fields?: SchemeFieldDefinition[];
+  dataTables?: SchemeDataTableDefinition[];
+  internalTables?: string[];
 }
 
 const SOURCE = 'https://surge.ncgtc.in/helptopics.html#nbb';
@@ -32,6 +39,23 @@ export const officialSchemeTemplates: SchemeTemplateProfile[] = [
     workflows: ['New CG', 'Continuity CG', 'Disbursement', 'Claim', 'Post-Claim Recovery'],
     governance: ['Code master', 'Disbursement contract', 'Co-lending fields', 'Recovery notification'],
     notes: 'Skill Development extends the education-style borrower model with disbursement and co-lending fields.',
+  },
+  {
+    id: 'eclgs-old', code: 'ECLGSOLD', name: 'ECLGS OLD',
+    sourcePage: '', sourceLabel: 'User-provided legacy table definition',
+    assetCount: 1, lastReviewed: 'User-provided', formats: ['TXT'],
+    workflows: eclgsOldWorkflows,
+    governance: [
+      'Six operational tables mapped to separate response modules',
+      'Generated auto-increment primary keys are excluded from user forms',
+      'VARCHAR maximum lengths become safe field-level validation rules',
+      'Custom plain-language rules compile into scheme/module MySQL procedures',
+      'Nullability and business-required rules need review before publishing',
+    ],
+    notes: 'A reusable legacy ECLGS model from the uploaded table definitions. Bank and member reference tables are retained as internal-table notes; user authentication columns are never exposed as MLI form fields.',
+    fields: createEclgsOldFields(),
+    dataTables: eclgsOldDataTables,
+    internalTables: eclgsOldInternalTables,
   },
   {
     id: 'cgfmu', code: 'CGFMU', name: 'Credit Guarantee Fund for Micro Units',

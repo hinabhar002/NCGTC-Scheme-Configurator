@@ -216,6 +216,20 @@ async function main() {
       true,
       "Staff should be able to view and update the shared IFSC master",
     );
+    await page.evaluate(`window.location.href = ${JSON.stringify("http://localhost:80/admin/template-library")}`);
+    await waitFor(page, `document.querySelector("h1")?.textContent?.includes("Scheme templates & changes")`, "scheme template library");
+    const eclgsTemplateSelected = await page.evaluate(`
+      (() => {
+        const card = [...document.querySelectorAll("button")]
+          .find((button) => button.textContent?.includes("ECLGSOLD") && button.textContent?.includes("ECLGS OLD"));
+        card?.click();
+        return Boolean(card);
+      })()
+    `);
+    assert.equal(eclgsTemplateSelected, true, "ECLGS OLD should appear as a reusable template");
+    await waitFor(page, `document.body.innerText.includes("egs_application_detail") && document.body.innerText.includes("268 form fields")`, "ECLGS OLD schema preview");
+    await clickButtonContaining(page, "Use this template");
+    await waitFor(page, `document.body.innerText.includes("268 starter fields") && document.body.innerText.includes("6 mapped tables")`, "ECLGS OLD clone preview");
     await page.evaluate(`window.location.href = ${JSON.stringify(ADMIN_URL)}`);
     await waitFor(page, `location.pathname.endsWith("/admin/api-collection")`, "API collection admin page");
     await waitFor(page, `document.querySelector("h1")?.textContent?.includes("API collection")`, "API collection heading");

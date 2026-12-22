@@ -79,6 +79,20 @@ export interface SchemeFieldDefinition {
   masterKey?: string;
   rules?: SchemeFieldRules;
   customValidation?: string;
+  sourceTable?: string;
+  sourceColumn?: string;
+  sourceType?: string;
+}
+
+export interface SchemeDataTableDefinition {
+  name: string;
+  workflow: string;
+  columns: Array<{
+    name: string;
+    mysqlType: string;
+    primaryKey: boolean;
+    autoIncrement: boolean;
+  }>;
 }
 
 export interface SchemeMasterValue {
@@ -160,6 +174,8 @@ export interface Scheme {
   mlis: MLI[];
   fields?: SchemeFieldDefinition[];
   masters?: SchemeMasterDefinition[];
+  dataTables?: SchemeDataTableDefinition[];
+  internalTables?: string[];
   inputChannels?: SchemeInputChannel[];
 }
 

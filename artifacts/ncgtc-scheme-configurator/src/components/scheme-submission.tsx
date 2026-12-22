@@ -58,14 +58,28 @@ function valuesForField(scheme: Scheme, field: SchemeFieldDefinition, values: Re
 function fieldsForModule(scheme: Scheme, moduleId?: string) {
   const fields = scheme.fields || [];
   if (!moduleId || !fields.length) return fields;
-  const moduleTerms = moduleId.includes('disbursement')
-    ? ['disbursement', 'repayment', 'reconciliation']
-    : ['new cg', 'application', 'guarantee', 'intake'];
+  const normalizedModuleId = moduleId
+    .toLowerCase()
+    .replace(/^scheme-workflow-/, '')
+    .replace(/[^a-z0-9]/g, '');
   const matchingFields = fields.filter((field) => {
+    const flow = field.flow.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!flow) return false;
+    if (normalizedModuleId.includes('newcg') || normalizedModuleId.includes('newguarantee')) {
+      return flow.includes('newcg') || flow.includes('newguarantee');
+    }
+    if (normalizedModuleId.includes('npa')) return flow.includes('npa');
+    return flow === normalizedModuleId || flow.includes(normalizedModuleId) || normalizedModuleId.includes(flow);
+  });
+  if (matchingFields.length) return matchingFields;
+  const moduleTerms = normalizedModuleId.includes('disbursement')
+    ? ['disbursement', 'repayment', 'reconciliation']
+    : ['application', 'guarantee', 'intake'];
+  const fallback = fields.filter((field) => {
     const flow = field.flow.trim().toLowerCase();
     return moduleTerms.some((term) => flow.includes(term));
   });
-  return matchingFields.length ? matchingFields : fields;
+  return fallback.length ? fallback : fields;
 }
 
 function FieldEditor({
