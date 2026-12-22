@@ -15,9 +15,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseSnapshot(value: unknown): SchemeRegistrySnapshot | null {
   if (!isRecord(value) || !Array.isArray(value["schemes"]) || !Array.isArray(value["mlis"])) return null;
   if (!value["schemes"].every(isRecord) || !value["mlis"].every(isRecord)) return null;
+  if (value["sharedMasters"] !== undefined &&
+      (!Array.isArray(value["sharedMasters"]) || !value["sharedMasters"].every(isRecord))) return null;
   return {
     schemes: value["schemes"] as Array<Record<string, unknown>>,
     mlis: value["mlis"] as Array<Record<string, unknown>>,
+    ...(Array.isArray(value["sharedMasters"])
+      ? { sharedMasters: value["sharedMasters"] as Array<Record<string, unknown>> }
+      : {}),
   };
 }
 

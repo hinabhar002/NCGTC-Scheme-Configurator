@@ -51,6 +51,16 @@ export interface SchemeFieldRules {
   conditionField?: string;
   conditionOperator?: SchemeConditionOperator;
   conditionValue?: string;
+  optionParentField?: string;
+  optionStateField?: string;
+  optionDistrictField?: string;
+  calculation?: {
+    type: 'dateAfterMonths' | 'amountDifference';
+    minuendField?: string;
+    subtrahendField?: string;
+    dateField?: string;
+    monthsField?: string;
+  };
   min?: string;
   max?: string;
   pattern?: string;
@@ -75,6 +85,10 @@ export interface SchemeMasterValue {
   code: string;
   label: string;
   active: boolean;
+  parentCode?: string;
+  stateCode?: string;
+  districtCode?: string;
+  address?: string;
 }
 
 export interface SchemeMasterDefinition {

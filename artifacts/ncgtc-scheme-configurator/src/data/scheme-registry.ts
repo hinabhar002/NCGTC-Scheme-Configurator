@@ -1,8 +1,10 @@
 import { API_BASE_PATH } from "./api-base";
+import type { SchemeMasterDefinition } from "@/store/schema";
 
 export interface SchemeRegistrySnapshot {
   schemes: unknown[];
   mlis: unknown[];
+  sharedMasters?: SchemeMasterDefinition[];
   auditHistory?: SchemeAuditEvent[];
 }
 

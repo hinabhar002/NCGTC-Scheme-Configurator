@@ -49,6 +49,9 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 
 - The public detail page and administrator editor render the same structured scheme model.
 - The local configurator stores scheme, field, MLI, scheme-access, and response data in MySQL; API Collection contract edits remain browser-local.
+- Shared master lists are stored centrally in local MySQL, with a browser-local preview cache; staff can download each workbook, update its rows, and reupload it.
+- IFSC branch rows use the MLI bank code as their parent and carry the branch address in the master value; inactive sample IFSC data must not be used for real submissions.
+- New CG loan end dates calculate from sanction date plus tenure in months; the balance field follows the requested sanctioned amount minus first disbursement formula.
 - Scheme page sections are typed, ordered content blocks; adding a normal scheme does not require a new React page.
 
 ## Product
@@ -60,6 +63,8 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Browse reviewed templates for 14 NCGTC scheme families and create similar schemes with reusable workflow and document controls.
 - Record versioned changes to existing schemes with effective dates, affected workflows, and review status.
 - Add custom transaction fields and scheme-specific master-data lists from the scheme editor; field keys, types, requirements, workflows, validation rules, master references, values, sources, and version dates are saved with each scheme.
+- Manage shared India-focused master data for state, district, gender, religion, caste, industry, sector, MLI bank codes, and IFSC branches; download and reupload workbooks to update shared lists.
+- Auto-select the signed-in MLI bank code, filter IFSC options by MLI code, calculate loan end dates from tenure, and calculate the requested sanction-minus-first-disbursement balance.
 - Let MLI users and NCGTC staff review saved responses, with scheme/module counts that open response lists and field-level details.
 - Generate a unique CGPAN for every New CG response using `CGPAN-{SCHEME_CODE}-{YYYY}-{SEQUENCE}`.
 - Allow scheme editors to add supported plain-language validation rules that compile into module-level MySQL procedures.

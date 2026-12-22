@@ -100,7 +100,8 @@ function getCatalogValues(catalog: ELCodeMasterCatalog, key?: ELCodeMasterKey): 
   if (!key) return [];
   if (key === 'state') return catalog.states;
   if (key === 'district') return catalog.districts;
-  return catalog[key];
+  const values = catalog[key];
+  return Array.isArray(values) ? values : [];
 }
 
 function getConditionalState(field: ELField, values: Record<string, string>): ConditionalState {

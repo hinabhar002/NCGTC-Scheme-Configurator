@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'wouter';
 import { ReactNode, useEffect, useState } from 'react';
-import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2, ChevronDown, LogIn, LogOut } from 'lucide-react';
+import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2, Database, ChevronDown, LogIn, LogOut } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { endStaffSession, hasStaffSession } from '@/lib/demo-auth';
 import { endHelpdeskSession, getHelpdeskSession } from '@/lib/helpdesk-auth';
@@ -79,6 +79,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/el-generator', label: 'NCGTC Scheme Generator', icon: GraduationCap },
     { href: '/admin/template-library', label: 'Scheme templates & changes', icon: Library },
     { href: '/admin/mli-management', label: 'MLI management', icon: Building2 },
+    { href: '/admin/master-data', label: 'Master data', icon: Database },
     { href: '/admin/disbursement', label: 'Disbursement', icon: BadgeIndianRupee },
     { href: '/admin/npa-marking', label: 'NPA marking', icon: ShieldAlert },
     { href: '/admin/npa-standardization', label: 'NPA standardization', icon: SlidersHorizontal },

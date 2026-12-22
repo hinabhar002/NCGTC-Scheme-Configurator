@@ -1,7 +1,8 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
-import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, ManagedMLI, MLIUser, MLIUserRole, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeSubmission } from './schema';
+import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef, Dispatch, SetStateAction } from 'react';
+import { Claim, createDefaultSchemeInputChannels, Disbursement, ELCodeMasterCatalog, ManagedMLI, MLIUser, MLIUserRole, NpaRecord, Recovery, ReportSchedule, Scheme, SchemeMasterDefinition, SchemeSubmission } from './schema';
 import { initialSchemes } from './seed';
 import { initialMlis } from './mli-seed';
+import { initialSharedMasters, resolveSharedMasters } from '@/data/shared-masters';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 import { fetchSchemeSubmissions } from '@/data/api-collection';
@@ -14,6 +15,8 @@ interface State {
   schemes: Scheme[];
   auditHistory: SchemeAuditEvent[];
   mlis: ManagedMLI[];
+  sharedMasters: SchemeMasterDefinition[];
+  setSharedMasters: Dispatch<SetStateAction<SchemeMasterDefinition[]>>;
   codeMasters: ELCodeMasterCatalog;
   codeMasterStatus: 'loading' | 'ready' | 'error';
   registryStatus: 'disabled' | 'loading' | 'ready' | 'error';
@@ -88,6 +91,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   });
   const [mlis, setMlis] = usePersistedState<ManagedMLI[]>('ncgtc-mlis', initialMlis);
+  const [sharedMasters, setSharedMasters] = usePersistedState<SchemeMasterDefinition[]>('ncgtc-shared-masters', initialSharedMasters);
   const [registryStatus, setRegistryStatus] = useState<State['registryStatus']>(mysqlMode ? 'loading' : 'disabled');
   const [registryError, setRegistryError] = useState<string | null>(null);
   const [registryReady, setRegistryReady] = useState(!mysqlMode);
@@ -129,12 +133,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (snapshot && Array.isArray(snapshot.schemes) && snapshot.schemes.length > 0) {
           setSchemes(normalizeSchemes(snapshot.schemes as unknown as Scheme[]));
           setMlis(snapshot.mlis as unknown as ManagedMLI[]);
+          setSharedMasters(snapshot.sharedMasters?.length ? snapshot.sharedMasters : initialSharedMasters);
           setAuditHistory(snapshot.auditHistory || []);
           setRegistryStatus('ready');
           setRegistryReady(true);
           return;
         }
-        const history = await saveSchemeRegistry({ schemes, mlis }, getSchemeActor());
+        const history = await saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor());
         if (!active) return;
         setAuditHistory(history);
         setRegistryStatus('ready');
@@ -162,7 +167,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!mysqlMode || !registryReady) return;
     if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     registrySaveTimer.current = setTimeout(() => {
-      saveSchemeRegistry({ schemes, mlis }, getSchemeActor())
+      saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor())
         .then((history) => {
           setAuditHistory(history);
           setRegistryError(null);
@@ -176,7 +181,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     };
-  }, [schemes, mlis, registryReady]);
+  }, [schemes, mlis, sharedMasters, registryReady]);
 
   useEffect(() => {
     let active = true;
@@ -224,6 +229,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           throw new Error('The official EL code master workbook did not contain the expected list sections.');
         }
         setCodeMasters(parsed);
+        setSharedMasters((current) => {
+          const existingKeys = new Set(current.map((master) => master.key));
+          const official = resolveSharedMasters(parsed, []);
+          return [...current, ...official.filter((master) => !existingKeys.has(master.key))];
+        });
         setCodeMasterStatus('ready');
       })
       .catch((error) => {
@@ -369,7 +379,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return (
     <StoreContext.Provider value={{
-      schemes, auditHistory, mlis, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
+      schemes, auditHistory, mlis, sharedMasters, setSharedMasters, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,

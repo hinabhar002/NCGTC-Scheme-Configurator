@@ -12,6 +12,7 @@ import {
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
   mlis: Array<Record<string, unknown>>;
+  sharedMasters?: Array<Record<string, unknown>>;
 }
 
 export interface SchemeAuditEvent {
@@ -82,6 +83,13 @@ export async function initializeMysqlStore(): Promise<void> {
       created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       KEY idx_scheme_audit_history_created (created_at),
       KEY idx_scheme_audit_history_code (scheme_code, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS shared_master_data (
+      master_key VARCHAR(100) PRIMARY KEY,
+      data JSON NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -203,7 +211,9 @@ export async function readSchemeRegistry(): Promise<SchemeRegistrySnapshot | nul
     status: row["status"],
     users: parseJson<unknown[]>(row["users"]),
   }));
-  return { schemes, mlis };
+  const [masterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
+  const sharedMasters = masterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  return { schemes, mlis, sharedMasters };
 }
 
 function describeSchemeChanges(
@@ -395,6 +405,17 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
         ],
       );
     }
+    if (snapshot.sharedMasters !== undefined) {
+      await connection.query("DELETE FROM shared_master_data");
+      for (const master of snapshot.sharedMasters) {
+        const key = String(master["key"] || "").trim().toLowerCase();
+        if (!key) throw new Error("Every shared master requires a key.");
+        await connection.execute(
+          "INSERT INTO shared_master_data (master_key, data) VALUES (?, ?)",
+          [key, JSON.stringify(master)],
+        );
+      }
+    }
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -473,6 +494,63 @@ function conditionMatches(field: Record<string, unknown>, values: Record<string,
     }
     default: return actualText === expectedText;
   }
+}
+
+function dateAfterMonths(value: unknown, monthsValue: unknown): string {
+  const dateText = asText(value);
+  const months = Number(asText(monthsValue));
+  if (!dateText || !Number.isInteger(months) || months < 0) return "";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month, 1));
+  const check = new Date(Date.UTC(year, month, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day) return "";
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.toISOString().slice(0, 10);
+}
+
+function applyCalculatedResponseValues(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  const values = { ...input };
+  const fields = validationFieldsForModule(scheme, moduleId);
+  const calculatedFields = fields.filter((field) => isRecord(field["rules"]) && isRecord((field["rules"] as Record<string, unknown>)["calculation"]));
+  if (String(scheme["code"] || "").toUpperCase() === "CGFEL" && moduleId === "el-new-cg") {
+    if (!calculatedFields.some((field) => field["key"] === "enddt")) {
+      calculatedFields.push({ key: "enddt", rules: { calculation: { type: "dateAfterMonths", dateField: "sancdt", monthsField: "tenure" } } });
+    }
+    if (!calculatedFields.some((field) => field["key"] === "outamt")) {
+      calculatedFields.push({ key: "outamt", rules: { calculation: { type: "amountDifference", minuendField: "sancamt", subtrahendField: "frstdisamt" } } });
+    }
+  }
+  for (const field of calculatedFields) {
+    const key = String(field["key"] || "");
+    const rules = isRecord(field["rules"]) ? field["rules"] : {};
+    const calculation = isRecord(rules["calculation"]) ? rules["calculation"] : {};
+    if (calculation["type"] === "dateAfterMonths") {
+      const dateField = String(calculation["dateField"] || "");
+      const monthsField = String(calculation["monthsField"] || "");
+      if (!isBlank(values[dateField]) && !isBlank(values[monthsField])) {
+        values[key] = dateAfterMonths(values[dateField], values[monthsField]);
+      }
+    } else if (calculation["type"] === "amountDifference") {
+      const minuendValue = values[String(calculation["minuendField"] || "")];
+      const subtrahendValue = values[String(calculation["subtrahendField"] || "")];
+      if (!isBlank(minuendValue) && !isBlank(subtrahendValue)) {
+        const minuend = Number(asText(minuendValue).replace(/,/g, ""));
+        const subtrahend = Number(asText(subtrahendValue).replace(/,/g, ""));
+        if (Number.isFinite(minuend) && Number.isFinite(subtrahend)) values[key] = Number((minuend - subtrahend).toFixed(2));
+      }
+    }
+  }
+  return values;
 }
 
 function validateResponse(scheme: Record<string, unknown>, moduleId: string, values: Record<string, unknown>): string[] {
@@ -555,12 +633,76 @@ function validateResponse(scheme: Record<string, unknown>, moduleId: string, val
     }
     if (type === "List" && field["masterKey"]) {
       const master = masters.find((candidate) => candidate["key"] === field["masterKey"]);
+      const parentField = String(rules["optionParentField"] || "");
+      const parentCode = parentField ? asText(values[parentField]).toLowerCase() : "";
+      const stateField = String(rules["optionStateField"] || "");
+      const stateCode = stateField ? asText(values[stateField]).toLowerCase() : "";
+      const districtField = String(rules["optionDistrictField"] || "");
+      const districtCode = districtField ? asText(values[districtField]).toLowerCase() : "";
       const allowed = master && Array.isArray(master["values"])
         ? (master["values"] as Array<Record<string, unknown>>).filter((item) => item["active"]).some((item) =>
+            (!parentField || (parentCode && asText(item["parentCode"]).toLowerCase() === parentCode)) &&
+            (!stateCode || asText(item["stateCode"]).toLowerCase() === stateCode) &&
+            (!districtCode || asText(item["districtCode"]).toLowerCase() === districtCode) &&
             [asText(item["code"]).toLowerCase(), asText(item["label"]).toLowerCase()].includes(text.toLowerCase()))
-        : true;
+        : false;
       if (!allowed) issues.push(message(`${label} must match an active value in ${String(master?.["label"] || "the selected master")}.`));
     }
+  }
+  return issues;
+}
+
+function validateCgfelSharedMasters(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+  values: Record<string, unknown>,
+): string[] {
+  if (String(scheme["code"] || "").toUpperCase() !== "CGFEL" || moduleId !== "el-new-cg") return [];
+  const masters = Array.isArray(scheme["masters"]) ? scheme["masters"] as Array<Record<string, unknown>> : [];
+  const references: Array<{ field: string; key: string; parentField?: string; stateField?: string; districtField?: string }> = [
+    { field: "gender", key: "gender" },
+    { field: "rlgn", key: "religion" },
+    { field: "cstcat", key: "casteCategory" },
+    { field: "prsntstate", key: "state" },
+    { field: "prmntstate", key: "state" },
+    { field: "fgstate", key: "state" },
+    { field: "prsntdist", key: "district", parentField: "prsntstate" },
+    { field: "prmntdist", key: "district", parentField: "prmntstate" },
+    { field: "fgdist", key: "district", parentField: "fgstate" },
+    { field: "industry", key: "industry" },
+    { field: "sector", key: "sector" },
+    { field: "bankcd", key: "mli-bank-codes" },
+    { field: "ifscode", key: "ifsc", parentField: "bankcd", stateField: "prsntstate", districtField: "prsntdist" },
+    { field: "ifsccd", key: "ifsc", parentField: "bankcd", stateField: "prsntstate", districtField: "prsntdist" },
+  ];
+  const issues: string[] = [];
+  for (const reference of references) {
+    const value = values[reference.field];
+    if (isBlank(value)) continue;
+    const master = masters.find((candidate) => candidate["key"] === reference.key);
+    const parentCode = reference.parentField ? asText(values[reference.parentField]).toLowerCase() : "";
+    const stateCode = reference.stateField ? asText(values[reference.stateField]).toLowerCase() : "";
+    const districtCode = reference.districtField ? asText(values[reference.districtField]).toLowerCase() : "";
+    const matches = master && Array.isArray(master["values"])
+      ? (master["values"] as Array<Record<string, unknown>>).some((item) =>
+          Boolean(item["active"]) &&
+          (!reference.parentField || (parentCode && asText(item["parentCode"]).toLowerCase() === parentCode)) &&
+          (!stateCode || asText(item["stateCode"]).toLowerCase() === stateCode) &&
+          (!districtCode || asText(item["districtCode"]).toLowerCase() === districtCode) &&
+          [asText(item["code"]).toLowerCase(), asText(item["label"]).toLowerCase()].includes(asText(value).toLowerCase()))
+      : false;
+    if (!matches) issues.push(`${reference.field} must match an active value in ${reference.key}.`);
+  }
+  const tenureText = asText(values["tenure"]);
+  if (tenureText) {
+    const tenure = Number(tenureText);
+    if (!Number.isInteger(tenure) || tenure < 1) issues.push("Loan tenure must be a whole number of months greater than zero.");
+  }
+  const sanctionAmount = Number(asText(values["sancamt"]).replace(/,/g, ""));
+  const firstDisbursement = Number(asText(values["frstdisamt"]).replace(/,/g, ""));
+  if (!isBlank(values["sancamt"]) && !isBlank(values["frstdisamt"]) &&
+      Number.isFinite(sanctionAmount) && Number.isFinite(firstDisbursement) && firstDisbursement > sanctionAmount) {
+    issues.push("The first disbursement cannot exceed the sanctioned loan amount.");
   }
   return issues;
 }
@@ -585,7 +727,38 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       throw new Error("This MLI is not active or assigned to the selected scheme.");
     }
   }
-  const validationMessages = validateResponse(scheme, record.moduleId, record.values);
+  const [sharedMasterRows] = await connection.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
+  const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  const [activeMliRows] = await connection.execute<RowDataPacket[]>(
+    "SELECT mli_id, mli_code, bank_name FROM mli_master WHERE status = 'active' ORDER BY bank_name",
+  );
+  const mliBankCodeMaster = {
+    key: "mli-bank-codes",
+    label: "Active MLI bank codes",
+    values: activeMliRows.map((row) => ({ code: String(row["mli_code"]), label: String(row["bank_name"]), active: true })),
+  };
+  const existingMasters = Array.isArray(scheme["masters"]) ? scheme["masters"] as Array<Record<string, unknown>> : [];
+  const mastersByKey = new Map(existingMasters.map((master) => [String(master["key"] || ""), master]));
+  sharedMasters.forEach((master) => mastersByKey.set(String(master["key"] || ""), master));
+  mastersByKey.set("mli-bank-codes", mliBankCodeMaster);
+  const schemeForValidation = { ...scheme, masters: Array.from(mastersByKey.values()) };
+  const values = applyCalculatedResponseValues(schemeForValidation, record.moduleId, record.values);
+  const bankCodeField = validationFieldsForModule(schemeForValidation, record.moduleId)
+    .find((field) => field["masterKey"] === "mli-bank-codes");
+  const bankCodeKey = String(bankCodeField?.["key"] || (
+    String(scheme["code"] || "").toUpperCase() === "CGFEL" && record.moduleId === "el-new-cg" ? "bankcd" : ""
+  ));
+  if (record.mliId && bankCodeKey && !isBlank(values[bankCodeKey])) {
+    const selectedCode = asText(values[bankCodeKey]);
+    const assignedMli = activeMliRows.find((row) => String(row["mli_id"]) === record.mliId);
+    if (!assignedMli || String(assignedMli["mli_code"]) !== selectedCode) {
+      throw new Error("The selected bank code must match the signed-in MLI.");
+    }
+  }
+  const validationMessages = [
+    ...validateResponse(schemeForValidation, record.moduleId, values),
+    ...validateCgfelSharedMasters(schemeForValidation, record.moduleId, values),
+  ];
   if (validationMessages.length) throw new Error(validationMessages.join(" "));
   const procedure = validationProcedureForSubmission(record.moduleId, scheme);
   if (procedure && validationProcedureHasBranch(record.moduleId, scheme)) {
@@ -598,7 +771,7 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       await connection.query(`CALL \`${procedure}\`(?, ?, ?)`, [
         record.schemeCode.toUpperCase(),
         record.moduleId,
-        JSON.stringify(record.values),
+        JSON.stringify(values),
       ]);
     }
   }
@@ -628,7 +801,7 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
       JSON.stringify(record.validationMessages), record.status, record.submittedAt, createdAt,
     ],
   );
-  return { ...record, cgpan, createdAt };
+  return { ...record, values, cgpan, createdAt };
 }
 
 export async function saveMysqlSubmission(record: SchemeSubmissionRecord): Promise<SchemeSubmissionRecord> {

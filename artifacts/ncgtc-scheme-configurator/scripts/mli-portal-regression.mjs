@@ -167,12 +167,40 @@ async function main() {
 
   let page;
   let originalApiConfig;
+  let originalSharedMasters;
   try {
     const version = await waitForJson(`http://127.0.0.1:${CDP_PORT}/json/version`);
-    const target = await getJson(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(APP_URL)}`, { method: "PUT" });
+    const target = await getJson(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent("http://localhost:80/")}`, { method: "PUT" });
     page = await connectToPage(target.webSocketDebuggerUrl || version.webSocketDebuggerUrl);
     await page.send("Runtime.enable");
     await page.send("Page.enable");
+    await waitFor(page, `document.body?.innerText?.includes("Active Schemes")`, "scheme directory for test master setup");
+    await waitFor(page, `JSON.parse(localStorage.getItem("ncgtc-shared-masters") || "[]").some((master) => master.key === "state" && master.values?.length)`, "official state masters");
+    originalSharedMasters = await page.evaluate(`localStorage.getItem("ncgtc-shared-masters")`);
+    await page.evaluate(`
+      (() => {
+        const masters = JSON.parse(localStorage.getItem("ncgtc-shared-masters") || "[]");
+        const stateMaster = masters.find((master) => master.key === "state");
+        const districtMaster = masters.find((master) => master.key === "district");
+        const stateCode = stateMaster?.values?.[0]?.code;
+        const districtCode = districtMaster?.values?.find((value) => value.parentCode === stateCode)?.code;
+        if (!stateCode || !districtCode) throw new Error("Could not prepare a matching test address");
+        const ifscMaster = masters.find((master) => master.key === "ifsc");
+        if (!ifscMaster) throw new Error("IFSC master was not initialized");
+        ifscMaster.values = [{
+          code: "TEST0000001",
+          label: "Regression test branch",
+          active: true,
+          parentCode: "1001",
+          stateCode,
+          districtCode,
+          address: "Automated test address",
+        }];
+        localStorage.setItem("ncgtc-shared-masters", JSON.stringify(masters));
+      })()
+    `);
+    await page.evaluate(`window.location.reload()`);
+    await waitFor(page, `document.body?.innerText?.includes("Active Schemes")`, "scheme directory after test master setup");
     await page.evaluate(`window.location.href = ${JSON.stringify(STAFF_LOGIN_URL)}`);
     await waitFor(page, `location.pathname.endsWith("/login/ncgtc-staff")`, "NCGTC staff login page");
     await waitFor(page, `Boolean(document.querySelector('input[autocomplete="username"]'))`, "NCGTC staff login form");
@@ -180,6 +208,14 @@ async function main() {
     await setField(page, 'input[autocomplete="current-password"]', "123");
     await clickButtonContaining(page, "Sign in");
     await waitFor(page, `location.pathname.endsWith("/admin")`, "admin portal after staff login");
+    await page.evaluate(`window.location.href = ${JSON.stringify("http://localhost:80/admin/master-data")}`);
+    await waitFor(page, `location.pathname.endsWith("/admin/master-data")`, "shared master data page");
+    await waitFor(page, `document.querySelector("h1")?.textContent?.includes("Master data")`, "shared master data heading");
+    assert.equal(
+      await page.evaluate(`document.body.innerText.includes("IFSC branches") && document.body.innerText.includes("Upload updated workbook")`),
+      true,
+      "Staff should be able to view and update the shared IFSC master",
+    );
     await page.evaluate(`window.location.href = ${JSON.stringify(ADMIN_URL)}`);
     await waitFor(page, `location.pathname.endsWith("/admin/api-collection")`, "API collection admin page");
     await waitFor(page, `document.querySelector("h1")?.textContent?.includes("API collection")`, "API collection heading");
@@ -338,24 +374,41 @@ async function main() {
     assert.ok(fields.length > 0, "New CG entry form should contain contract fields");
     for (const field of fields) {
       const label = field.label.toLowerCase();
-      const value = field.type === "number"
-        ? label.includes("margin") || label.includes("rate") || label.includes("interest")
-          ? "10"
-          : "250000"
-        : field.type === "date"
+      const current = await page.evaluate(`
+        (() => {
+          const element = document.getElementById(${JSON.stringify(field.id)});
+          return {
+            type: element?.type || element?.tagName?.toLowerCase() || "",
+            options: element instanceof HTMLSelectElement
+              ? [...element.options].map((option) => option.value).filter(Boolean)
+              : [],
+          };
+        })()
+      `);
+      const value = current.type === "number"
+        ? label.includes("tenure")
+          ? "12"
+          : label.includes("first disbursement")
+            ? "100000"
+            : label.includes("margin") || label.includes("rate") || label.includes("interest")
+              ? "10"
+              : "250000"
+        : current.type === "date"
           ? "2026-09-22"
-          : field.type === "email"
+          : current.type === "email"
             ? "regression@example.com"
-            : field.type === "tel"
+            : current.type === "tel"
               ? "9876543210"
-          : field.type === "select-one"
-            ? field.options[0]
+          : current.type === "select-one"
+            ? current.options[0]
             : label.includes("pan")
               ? "ABCDE1234F"
               : label.includes("name")
                 ? "Automated Regression Borrower"
                 : "Regression-MLI-1001";
+      if (current.type === "select-one" && !value) throw new Error(`No active option is available for ${field.label}`);
       await setField(page, `#${field.id}`, value);
+      await page.evaluate(`new Promise((resolve) => setTimeout(resolve, 50))`);
     }
     const beforeCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     await page.evaluate(`document.querySelector('[data-testid="submission-form"] button[type="submit"]')?.click()`);
@@ -368,6 +421,15 @@ async function main() {
     await waitFor(page, `document.body.innerText.includes("Entry submitted")`, "submission success toast");
     const afterSubmitCount = Number(await page.evaluate(`document.querySelector('[data-testid="text-submission-count"]')?.textContent?.trim() || "0"`));
     assert.equal(afterSubmitCount, beforeCount + 1, "Submitting the form should increment the submission record count");
+    const calculatedValues = await page.evaluate(`
+      (() => {
+        const records = JSON.parse(localStorage.getItem("ncgtc-scheme-submissions") || "[]");
+        const record = records.find((item) => item.values?.name === "Automated Regression Borrower");
+        return { enddt: record?.values?.enddt, outamt: record?.values?.outamt };
+      })()
+    `);
+    assert.equal(calculatedValues.enddt, "2027-09-22", "Loan end date should be sanction date plus 12 months");
+    assert.equal(Number(calculatedValues.outamt), 150000, "Balance should equal sanctioned amount minus first disbursement");
 
     await page.evaluate(`window.location.reload()`);
     await waitFor(page, `location.pathname.endsWith("/mli-portal") || location.pathname.includes("/mli-portal/")`, "MLI portal after reload");
@@ -423,6 +485,15 @@ async function main() {
       } catch (error) {
         console.warn(`Could not restore API assignments after regression: ${error.message}`);
       }
+    }
+    if (page && originalSharedMasters !== undefined) {
+      await page.evaluate(`
+        (() => {
+          const original = ${JSON.stringify(originalSharedMasters)};
+          if (original === null) localStorage.removeItem("ncgtc-shared-masters");
+          else localStorage.setItem("ncgtc-shared-masters", original);
+        })()
+      `).catch(() => {});
     }
     page?.close();
     browser.kill("SIGTERM");

@@ -22,6 +22,49 @@ export interface SchemeUploadResult {
   errors: string[];
 }
 
+function datePlusMonths(value: unknown, monthsValue: unknown) {
+  const dateText = asText(value);
+  const months = parseNumber(monthsValue);
+  if (!dateText || months === null || !Number.isInteger(months) || months < 0) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month, 1));
+  const check = new Date(Date.UTC(year, month, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day) return '';
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.toISOString().slice(0, 10);
+}
+
+function calculationValue(field: SchemeFieldDefinition, values: Record<string, unknown>) {
+  const calculation = field.rules?.calculation;
+  if (!calculation) return undefined;
+  if (calculation.type === 'dateAfterMonths') {
+    if (isBlank(values[calculation.dateField || '']) || isBlank(values[calculation.monthsField || ''])) return undefined;
+    return datePlusMonths(values[calculation.dateField || ''], values[calculation.monthsField || '']);
+  }
+  if (calculation.type === 'amountDifference') {
+    const minuend = parseNumber(values[calculation.minuendField || '']);
+    const subtrahend = parseNumber(values[calculation.subtrahendField || '']);
+    if (minuend === null || subtrahend === null) return undefined;
+    return Number((minuend - subtrahend).toFixed(2));
+  }
+  return undefined;
+}
+
+export function applyCalculatedFieldValues(scheme: Scheme, input: Record<string, unknown>) {
+  const values = { ...input };
+  (scheme.fields || []).forEach((field) => {
+    const derived = calculationValue(field, values);
+    if (derived !== undefined) values[field.key] = derived;
+  });
+  return values;
+}
+
 const numericTypes = new Set(['Number', 'Decimal', 'Currency', 'Percentage']);
 const stringTypes = new Set(['Text', 'Long Text', 'Alphanumeric', 'Email', 'Phone']);
 
@@ -162,11 +205,12 @@ export function validateSchemeRecord(scheme: Scheme, input: Record<string, unkno
   const values: Record<string, unknown> = {};
   const issues: SchemeValidationIssue[] = [];
   const fields = scheme.fields || [];
+  const calculatedInput = applyCalculatedFieldValues(scheme, input);
 
   fields.forEach((field) => {
-    const normalized = normalizeValue(field, input[field.key]);
+    const normalized = normalizeValue(field, calculatedInput[field.key]);
     values[field.key] = normalized;
-    const required = field.requirement === 'Mandatory' || (field.requirement === 'Conditional' && conditionMatches(field, input));
+    const required = field.requirement === 'Mandatory' || (field.requirement === 'Conditional' && conditionMatches(field, calculatedInput));
     if (required && isBlank(normalized)) {
       issues.push({ fieldKey: field.key, message: field.rules?.errorMessage || `${field.label} is required.` });
       return;
@@ -196,9 +240,22 @@ export function validateSchemeRecord(scheme: Scheme, input: Record<string, unkno
     }
     if (field.type === 'List' && field.masterKey) {
       const master = (scheme.masters || []).find((item) => item.key === field.masterKey);
-      const allowed = master?.values.filter((item) => item.active).map((item) => [item.code.toLowerCase(), item.label.toLowerCase()]) || [];
-      if (master && !allowed.some(([code, label]) => code === asText(normalized).toLowerCase() || label === asText(normalized).toLowerCase())) {
-        issues.push({ fieldKey: field.key, message: field.rules?.errorMessage || `${field.label} must match an active value in ${master.label}.` });
+      const parentField = field.rules?.optionParentField;
+      const parentCode = parentField ? asText(calculatedInput[parentField]).toLowerCase() : '';
+      const stateField = field.rules?.optionStateField;
+      const stateCode = stateField ? asText(calculatedInput[stateField]).toLowerCase() : '';
+      const districtField = field.rules?.optionDistrictField;
+      const districtCode = districtField ? asText(calculatedInput[districtField]).toLowerCase() : '';
+      const allowed = master?.values
+        .filter((item) =>
+          item.active &&
+          (!parentField || (parentCode && item.parentCode?.toLowerCase() === parentCode)) &&
+          (!stateCode || item.stateCode?.toLowerCase() === stateCode) &&
+          (!districtCode || item.districtCode?.toLowerCase() === districtCode),
+        )
+        .map((item) => [item.code.toLowerCase(), item.label.toLowerCase()]) || [];
+      if (!master || !allowed.some(([code, label]) => code === asText(normalized).toLowerCase() || label === asText(normalized).toLowerCase())) {
+        issues.push({ fieldKey: field.key, message: field.rules?.errorMessage || `${field.label} must match an active value in ${master?.label || 'the selected master'}.` });
       }
     }
     validatePlainRules(field, normalized).forEach((message) => issues.push({ fieldKey: field.key, message }));

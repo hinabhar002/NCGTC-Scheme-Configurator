@@ -13,6 +13,7 @@ import {
   SchemeSubmission,
 } from '@/store/schema';
 import {
+  applyCalculatedFieldValues,
   channelIsEnabled,
   downloadSchemeTemplate,
   parseSchemeWorkbook,
@@ -21,6 +22,7 @@ import {
   SchemeValidationIssue,
 } from '@/lib/scheme-validation';
 import { getMliSession } from '@/lib/mli-auth';
+import { resolveSharedMasters } from '@/data/shared-masters';
 import { saveSchemeSubmission, saveSchemeSubmissions } from '@/data/api-collection';
 
 interface UploadReviewRow {
@@ -39,9 +41,18 @@ function fieldInputType(field: SchemeFieldDefinition) {
   return 'text';
 }
 
-function valuesForField(scheme: Scheme, field: SchemeFieldDefinition) {
+function valuesForField(scheme: Scheme, field: SchemeFieldDefinition, values: Record<string, unknown>) {
   if (field.type !== 'List' || !field.masterKey) return [];
-  return scheme.masters?.find((master) => master.key === field.masterKey)?.values.filter((value) => value.active) || [];
+  const parentField = field.rules?.optionParentField;
+  const parentCode = parentField ? String(values[parentField] ?? '').toLowerCase() : '';
+  const stateCode = field.rules?.optionStateField ? String(values[field.rules.optionStateField] ?? '').toLowerCase() : '';
+  const districtCode = field.rules?.optionDistrictField ? String(values[field.rules.optionDistrictField] ?? '').toLowerCase() : '';
+  return scheme.masters?.find((master) => master.key === field.masterKey)?.values.filter((value) =>
+    value.active &&
+    (!parentField || (parentCode && value.parentCode?.toLowerCase() === parentCode)) &&
+    (!stateCode || value.stateCode?.toLowerCase() === stateCode) &&
+    (!districtCode || value.districtCode?.toLowerCase() === districtCode),
+  ) || [];
 }
 
 function fieldsForModule(scheme: Scheme, moduleId?: string) {
@@ -63,16 +74,19 @@ function FieldEditor({
   value,
   issue,
   onChange,
+  values,
 }: {
   scheme: Scheme;
   field: SchemeFieldDefinition;
   value: unknown;
   issue?: string;
   onChange: (value: unknown) => void;
+  values: Record<string, unknown>;
 }) {
   const commonClass = `mt-1.5 bg-white ${issue ? 'border-rose-400 focus-visible:ring-rose-200' : ''}`;
   const stringValue = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
-  const options = valuesForField(scheme, field);
+  const options = valuesForField(scheme, field, values);
+  const calculated = Boolean(field.rules?.calculation);
 
   return (
     <div>
@@ -83,13 +97,21 @@ function FieldEditor({
       </label>
       {field.description && <p className="mt-1 text-xs leading-5 text-slate-500">{field.description}</p>}
       {field.requirement === 'Conditional' && <p className="mt-1 text-[11px] text-amber-700">Required when its condition matches.</p>}
+      {calculated && <p className="mt-1 text-[11px] font-medium text-sky-700">{stringValue ? 'Calculated automatically from the linked fields.' : 'Auto-calculates when linked fields are filled; otherwise enter a value.'}</p>}
       {field.type === 'Long Text' ? (
         <Textarea id={`scheme-field-${field.id}`} value={stringValue} onChange={(event) => onChange(event.target.value)} className={commonClass} />
       ) : field.type === 'List' && options.length > 0 ? (
         <select id={`scheme-field-${field.id}`} value={stringValue} onChange={(event) => onChange(event.target.value)} className={`h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20 ${issue ? 'border-rose-400' : 'border-input'} mt-1.5 bg-white`}>
           <option value="">Select an option</option>
-          {options.map((option) => <option key={option.code} value={option.code}>{option.code} · {option.label}</option>)}
+          {options.map((option) => <option key={option.code} value={option.code}>{option.code} · {option.label}{option.address ? ` — ${option.address}` : ''}</option>)}
         </select>
+      ) : field.type === 'List' && field.masterKey ? (
+        <div>
+          <select id={`scheme-field-${field.id}`} value={stringValue} disabled className={`h-10 w-full rounded-md border px-3 text-sm outline-none ${issue ? 'border-rose-400' : 'border-input'} mt-1.5 bg-slate-100 text-slate-500`}>
+            <option value="">No matching active master values</option>
+          </select>
+          <p className="mt-1 text-[11px] text-amber-700">{field.rules?.optionParentField ? `Choose ${field.rules.optionParentField} first, or upload matching master data.` : 'Upload active values for this master before submitting.'}</p>
+        </div>
       ) : field.type === 'Boolean' ? (
         <select id={`scheme-field-${field.id}`} value={value === true ? 'true' : value === false ? 'false' : ''} onChange={(event) => onChange(event.target.value === '' ? '' : event.target.value === 'true')} className={`h-10 w-full rounded-md border px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20 ${issue ? 'border-rose-400' : 'border-input'} mt-1.5 bg-white`}>
           <option value="">Select yes or no</option>
@@ -99,7 +121,7 @@ function FieldEditor({
       ) : field.type === 'File' ? (
         <Input id={`scheme-field-${field.id}`} type="file" onChange={(event) => onChange(event.target.files?.[0] || '')} className={commonClass} />
       ) : (
-        <Input id={`scheme-field-${field.id}`} type={fieldInputType(field)} value={stringValue} onChange={(event) => onChange(event.target.value)} step={field.type === 'Percentage' || field.type === 'Decimal' || field.type === 'Currency' ? 'any' : undefined} className={commonClass} />
+        <Input id={`scheme-field-${field.id}`} type={fieldInputType(field)} value={stringValue} onChange={(event) => onChange(event.target.value)} readOnly={calculated && Boolean(stringValue)} step={field.type === 'Percentage' || field.type === 'Decimal' || field.type === 'Currency' ? 'any' : undefined} className={`${commonClass} ${calculated && stringValue ? 'bg-slate-100' : ''}`} />
       )}
       {field.validation && <p className="mt-1 text-[11px] text-slate-400">{field.validation}</p>}
       {issue && <p className="mt-1 text-xs font-medium text-rose-600">{issue}</p>}
@@ -108,9 +130,31 @@ function FieldEditor({
 }
 
 function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { scheme: Scheme; channel: SchemeInputChannel; moduleId?: string; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { addSubmission, addSubmissions } = useStore();
+  const { addSubmission, addSubmissions, mlis, sharedMasters, codeMasters } = useStore();
   const { toast } = useToast();
-  const fields = scheme.fields || [];
+  const globalMasters = useMemo(() => resolveSharedMasters(codeMasters, sharedMasters), [codeMasters, sharedMasters]);
+  const mliSession = getMliSession();
+  const currentMli = mlis.find((mli) => mli.id === mliSession?.mliId && mli.status === 'active');
+  const mliMaster = useMemo(() => ({
+    id: 'live-mli-bank-codes',
+    key: 'mli-bank-codes',
+    label: 'Active MLI bank codes',
+    description: 'Live bank codes from the MLI registry.',
+    source: 'MLI registry',
+    versionDate: new Date().toISOString().slice(0, 10),
+      values: mlis.filter((mli) => mli.status === 'active' && (!mliSession || mli.id === mliSession.mliId)).map((mli) => ({
+      code: mli.mliCode,
+      label: mli.bankName,
+      active: true,
+    })),
+  }), [mlis, mliSession?.mliId]);
+  const formScheme = useMemo(() => {
+    const masters = new Map((scheme.masters || []).map((master) => [master.key, master]));
+    globalMasters.forEach((master) => masters.set(master.key, master));
+    masters.set(mliMaster.key, mliMaster);
+    return { ...scheme, masters: Array.from(masters.values()) };
+  }, [scheme, globalMasters, mliMaster]);
+  const fields = formScheme.fields || [];
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [formIssues, setFormIssues] = useState<SchemeValidationIssue[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -120,7 +164,28 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
   const [isSaving, setIsSaving] = useState(false);
 
   const issueByField = useMemo(() => new Map(formIssues.filter((issue) => issue.fieldKey).map((issue) => [issue.fieldKey, issue.message])), [formIssues]);
+  const effectiveValues = useMemo(() => {
+    const seeded = { ...values };
+    const bankCodeField = fields.find((field) => field.masterKey === 'mli-bank-codes');
+    if (bankCodeField && !seeded[bankCodeField.key] && currentMli) seeded[bankCodeField.key] = currentMli.mliCode;
+    return applyCalculatedFieldValues(formScheme, seeded);
+  }, [values, fields, currentMli, formScheme]);
   const invalidUploadRows = uploadReview.filter((row) => row.issues.length > 0);
+
+  function updateFieldValue(field: SchemeFieldDefinition, value: unknown) {
+    setValues((previous) => {
+      const next = { ...previous, [field.key]: value };
+      fields.forEach((dependent) => {
+        const rules = dependent.rules;
+        if (
+          rules?.optionParentField === field.key ||
+          rules?.optionStateField === field.key ||
+          rules?.optionDistrictField === field.key
+        ) next[dependent.key] = '';
+      });
+      return next;
+    });
+  }
 
   function closeDialog(nextOpen: boolean) {
     if (!nextOpen) {
@@ -140,7 +205,7 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
       closeDialog(false);
       return;
     }
-    const result = validateSchemeRecord(scheme, values);
+    const result = validateSchemeRecord(formScheme, effectiveValues);
     setFormIssues(result.issues);
     if (result.issues.length > 0 && channel.validationMode === 'strict') return;
 
@@ -189,9 +254,12 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     setIsReading(true);
     setUploadErrors([]);
     setUploadReview([]);
-    const parsed = await parseSchemeWorkbook(selectedFile, scheme, channel);
+    const parsed = await parseSchemeWorkbook(selectedFile, formScheme, channel);
     const review = parsed.rows.map((row) => {
-      const result = validateSchemeRecord(scheme, row.values);
+      const uploadValues = { ...row.values };
+      const bankCodeField = fields.find((field) => field.masterKey === 'mli-bank-codes');
+      if (bankCodeField && !uploadValues[bankCodeField.key] && currentMli) uploadValues[bankCodeField.key] = currentMli.mliCode;
+      const result = validateSchemeRecord(formScheme, uploadValues);
       return { ...row, values: result.values, issues: result.issues };
     });
     setUploadErrors(parsed.errors);
@@ -262,7 +330,7 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
                 Validation mode: <strong className="text-slate-900">{channel.validationMode === 'strict' ? 'Strict — invalid entries are blocked' : 'Warn — entries with issues are saved for review'}</strong>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                {fields.map((field) => <FieldEditor key={field.id} scheme={scheme} field={field} value={values[field.key]} issue={issueByField.get(field.key)} onChange={(value) => setValues((previous) => ({ ...previous, [field.key]: value }))} />)}
+                {fields.map((field) => <FieldEditor key={field.id} scheme={formScheme} field={field} value={effectiveValues[field.key]} values={effectiveValues} issue={issueByField.get(field.key)} onChange={(value) => updateFieldValue(field, value)} />)}
               </div>
               {formIssues.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{channel.validationMode === 'strict' ? 'Resolve these validation items before submitting.' : 'Review these validation items. The warn policy will keep the record marked for review.'}<ul className="mt-2 list-disc space-y-1 pl-5">{formIssues.map((issue, index) => <li key={`${issue.fieldKey}-${index}`}>{issue.message}</li>)}</ul></div>}
               <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving}>{isSaving ? 'Saving…' : formIssues.length && channel.validationMode === 'warn' ? 'Submit with warnings' : 'Submit record'}</Button></div>
