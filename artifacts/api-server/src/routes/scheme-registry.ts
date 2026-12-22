@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import {
   readSchemeRegistry,
+  readSchemeAuditHistory,
   writeSchemeRegistry,
   type SchemeRegistrySnapshot,
 } from "../lib/mysql-store";
@@ -26,7 +27,8 @@ router.get("/scheme-registry", async (_req, res): Promise<void> => {
     return;
   }
   try {
-    res.json(await readSchemeRegistry());
+    const snapshot = await readSchemeRegistry();
+    res.json(snapshot ? { ...snapshot, auditHistory: await readSchemeAuditHistory() } : { schemes: [], mlis: [], auditHistory: [] });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : "Reading the scheme registry failed." });
   }
@@ -42,9 +44,14 @@ router.put("/scheme-registry", async (req, res): Promise<void> => {
     res.status(400).json({ error: "schemes and mlis must be arrays of objects." });
     return;
   }
+  const actor = typeof req.body?.actor === "string" ? req.body.actor.trim().slice(0, 120) : "";
+  if (!actor) {
+    res.status(400).json({ error: "A staff actor is required when saving scheme changes." });
+    return;
+  }
   try {
-    await writeSchemeRegistry(snapshot);
-    res.json({ saved: true });
+    await writeSchemeRegistry(snapshot, actor);
+    res.json({ saved: true, auditHistory: await readSchemeAuditHistory() });
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Saving the scheme registry failed." });
   }

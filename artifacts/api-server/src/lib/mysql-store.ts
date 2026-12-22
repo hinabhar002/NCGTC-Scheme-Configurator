@@ -7,6 +7,16 @@ export interface SchemeRegistrySnapshot {
   mlis: Array<Record<string, unknown>>;
 }
 
+export interface SchemeAuditEvent {
+  id: number;
+  schemeCode: string;
+  schemeName: string;
+  action: string;
+  actor: string;
+  details: string;
+  timestamp: string;
+}
+
 let pool: Pool | undefined;
 
 function getPool(): Pool {
@@ -52,6 +62,19 @@ export async function initializeMysqlStore(): Promise<void> {
       data JSON NOT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (scheme_code, version_number)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_audit_history (
+      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      scheme_code VARCHAR(100) NOT NULL,
+      scheme_name VARCHAR(255) NOT NULL,
+      action VARCHAR(64) NOT NULL,
+      actor VARCHAR(120) NOT NULL,
+      details TEXT NOT NULL,
+      created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      KEY idx_scheme_audit_history_created (created_at),
+      KEY idx_scheme_audit_history_code (scheme_code, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -137,7 +160,96 @@ export async function readSchemeRegistry(): Promise<SchemeRegistrySnapshot | nul
   return { schemes, mlis };
 }
 
-export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot): Promise<void> {
+function describeSchemeChanges(
+  code: string,
+  previous: Record<string, unknown> | undefined,
+  current: Record<string, unknown>,
+  actor: string,
+): Array<Omit<SchemeAuditEvent, "id" | "timestamp">> {
+  const schemeName = String(current["name"] || previous?.["name"] || code);
+  const events: Array<Omit<SchemeAuditEvent, "id" | "timestamp">> = [];
+  const statusBefore = String(previous?.["status"] || "draft");
+  const statusAfter = String(current["status"] || "draft");
+  if (!previous) {
+    events.push({ schemeCode: code, schemeName, action: "scheme_created", actor, details: "Scheme created." });
+    if (statusAfter === "published" || statusAfter === "archived") {
+      events.push({
+        schemeCode: code,
+        schemeName,
+        action: statusAfter,
+        actor,
+        details: `Scheme created with ${statusAfter} status.`,
+      });
+    }
+  } else if (statusBefore !== statusAfter) {
+    const action = statusAfter === "published"
+      ? "published"
+      : statusAfter === "archived"
+        ? "archived"
+        : "status_changed";
+    events.push({
+      schemeCode: code,
+      schemeName,
+      action,
+      actor,
+      details: `Status changed from ${statusBefore} to ${statusAfter}.`,
+    });
+  }
+
+  const priorFields = Array.isArray(previous?.["fields"]) ? previous["fields"] as Array<Record<string, unknown>> : [];
+  const nextFields = Array.isArray(current["fields"]) ? current["fields"] as Array<Record<string, unknown>> : [];
+  const fieldId = (field: Record<string, unknown>) => String(field["id"] || field["key"] || "");
+  const priorById = new Map(priorFields.map((field) => [fieldId(field), field]));
+  const nextById = new Map(nextFields.map((field) => [fieldId(field), field]));
+  for (const [id, field] of nextById) {
+    const oldField = priorById.get(id);
+    const label = String(field["label"] || field["key"] || id);
+    if (!oldField) {
+      events.push({ schemeCode: code, schemeName, action: "field_added", actor, details: `Added field “${label}”.` });
+    } else if (JSON.stringify(oldField) !== JSON.stringify(field)) {
+      events.push({ schemeCode: code, schemeName, action: "field_updated", actor, details: `Updated field “${label}”.` });
+    }
+  }
+  for (const [id, field] of priorById) {
+    if (!nextById.has(id)) {
+      const label = String(field["label"] || field["key"] || id);
+      events.push({ schemeCode: code, schemeName, action: "field_removed", actor, details: `Removed field “${label}”.` });
+    }
+  }
+  if (previous) {
+    const priorScheme = { ...previous };
+    const nextScheme = { ...current };
+    delete priorScheme["fields"];
+    delete nextScheme["fields"];
+    delete priorScheme["status"];
+    delete nextScheme["status"];
+    if (JSON.stringify(priorScheme) !== JSON.stringify(nextScheme)) {
+      events.push({ schemeCode: code, schemeName, action: "scheme_updated", actor, details: "Updated scheme details, sections, masters, or input settings." });
+    }
+  }
+  return events;
+}
+
+export async function readSchemeAuditHistory(): Promise<SchemeAuditEvent[]> {
+  const db = getPool();
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT id, scheme_code, scheme_name, action, actor, details, created_at
+     FROM scheme_audit_history ORDER BY created_at DESC, id DESC LIMIT 1000`,
+  );
+  return rows.map((row) => ({
+    id: Number(row["id"]),
+    schemeCode: String(row["scheme_code"]),
+    schemeName: String(row["scheme_name"]),
+    action: String(row["action"]),
+    actor: String(row["actor"]),
+    details: String(row["details"]),
+    timestamp: row["created_at"] instanceof Date
+      ? row["created_at"].toISOString()
+      : new Date(String(row["created_at"])).toISOString(),
+  }));
+}
+
+export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, actor: string): Promise<void> {
   const db = getPool();
   const connection = await db.getConnection();
   try {
@@ -153,6 +265,14 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot): Pro
     if (codes.some((code) => !code)) throw new Error("Every scheme requires a code before it can be saved.");
     if (new Set(codes).size !== codes.length) throw new Error("Scheme codes must be unique.");
     const mlis = new Map(snapshot.mlis.map((mli) => [String(mli["id"] || ""), mli]));
+    for (const [code, prior] of existing) {
+      if (!codes.includes(code)) {
+        await connection.execute(
+          "INSERT INTO scheme_audit_history (scheme_code, scheme_name, action, actor, details) VALUES (?, ?, ?, ?, ?)",
+          [code, String(prior.data["name"] || code), "scheme_deleted", actor, "Scheme removed from the active registry; saved versions were retained."],
+        );
+      }
+    }
     await connection.query("DELETE FROM scheme_field_master");
     await connection.query("DELETE FROM scheme_mli_access");
     await connection.query("DELETE FROM scheme_master");
@@ -179,6 +299,15 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot): Pro
           "INSERT IGNORE INTO scheme_versions (scheme_code, version_number, data) VALUES (?, ?, ?)",
           [code, version, serialized],
         );
+      }
+      if (!prior || priorSerialized !== serialized) {
+        const events = describeSchemeChanges(code, prior?.data, scheme, actor);
+        for (const event of events) {
+          await connection.execute(
+            "INSERT INTO scheme_audit_history (scheme_code, scheme_name, action, actor, details) VALUES (?, ?, ?, ?, ?)",
+            [event.schemeCode, event.schemeName, event.action, event.actor, event.details],
+          );
+        }
       }
       const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
       for (const [order, field] of fields.entries()) {

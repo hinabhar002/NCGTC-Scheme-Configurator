@@ -5,12 +5,14 @@ import { initialMlis } from './mli-seed';
 import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-masters';
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 import { fetchSchemeSubmissions } from '@/data/api-collection';
-import { fetchSchemeRegistry, saveSchemeRegistry } from '@/data/scheme-registry';
+import { fetchSchemeRegistry, saveSchemeRegistry, SchemeAuditEvent } from '@/data/scheme-registry';
+import { hasStaffSession } from '@/lib/demo-auth';
 
 const mysqlMode = import.meta.env.VITE_DATA_STORE === 'mysql';
 
 interface State {
   schemes: Scheme[];
+  auditHistory: SchemeAuditEvent[];
   mlis: ManagedMLI[];
   codeMasters: ELCodeMasterCatalog;
   codeMasterStatus: 'loading' | 'ready' | 'error';
@@ -75,6 +77,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     return normalizeSchemes(initialSchemes);
   });
+  const [auditHistory, setAuditHistory] = useState<SchemeAuditEvent[]>(() => {
+    if (mysqlMode) return [];
+    try {
+      const saved = localStorage.getItem('ncgtc-scheme-audit-history');
+      return saved ? JSON.parse(saved) as SchemeAuditEvent[] : [];
+    } catch {
+      return [];
+    }
+  });
   const [mlis, setMlis] = usePersistedState<ManagedMLI[]>('ncgtc-mlis', initialMlis);
   const [registryStatus, setRegistryStatus] = useState<State['registryStatus']>(mysqlMode ? 'loading' : 'disabled');
   const [registryError, setRegistryError] = useState<string | null>(null);
@@ -117,12 +128,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (snapshot && Array.isArray(snapshot.schemes) && snapshot.schemes.length > 0) {
           setSchemes(normalizeSchemes(snapshot.schemes as unknown as Scheme[]));
           setMlis(snapshot.mlis as unknown as ManagedMLI[]);
+          setAuditHistory(snapshot.auditHistory || []);
           setRegistryStatus('ready');
           setRegistryReady(true);
           return;
         }
-        await saveSchemeRegistry({ schemes, mlis });
+        const history = await saveSchemeRegistry({ schemes, mlis }, getSchemeActor());
         if (!active) return;
+        setAuditHistory(history);
         setRegistryStatus('ready');
         setRegistryReady(true);
       })
@@ -140,11 +153,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (mysqlMode) return;
+    localStorage.setItem('ncgtc-scheme-audit-history', JSON.stringify(auditHistory));
+  }, [auditHistory]);
+
+  useEffect(() => {
     if (!mysqlMode || !registryReady) return;
     if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     registrySaveTimer.current = setTimeout(() => {
-      saveSchemeRegistry({ schemes, mlis })
-        .then(() => {
+      saveSchemeRegistry({ schemes, mlis }, getSchemeActor())
+        .then((history) => {
+          setAuditHistory(history);
           setRegistryError(null);
           setRegistryStatus('ready');
         })
@@ -214,17 +233,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const commitSchemes = useCallback((next: Scheme[]) => {
+    if (!mysqlMode) {
+      const events = createLocalAuditEvents(schemes, next, getSchemeActor());
+      if (events.length) setAuditHistory((current) => [...events, ...current].slice(0, 1000));
+    }
+    setSchemes(next);
+  }, [schemes]);
+
   const addScheme = useCallback((scheme: Scheme) => {
-    setSchemes(prev => [...prev, scheme]);
-  }, []);
+    commitSchemes([...schemes, scheme]);
+  }, [commitSchemes, schemes]);
 
   const updateScheme = useCallback((id: string, scheme: Scheme) => {
-    setSchemes(prev => prev.map(s => s.id === id ? scheme : s));
-  }, []);
+    commitSchemes(schemes.map((item) => item.id === id ? scheme : item));
+  }, [commitSchemes, schemes]);
 
   const deleteScheme = useCallback((id: string) => {
-    setSchemes(prev => prev.filter(s => s.id !== id));
-  }, []);
+    commitSchemes(schemes.filter((item) => item.id !== id));
+  }, [commitSchemes, schemes]);
 
   const createMli = useCallback((input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => {
     let created: ManagedMLI;
@@ -251,7 +278,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setMliSchemeAccess = useCallback((schemeId: string, mliId: string, assigned: boolean) => {
-    setSchemes((previous) => previous.map((scheme) => {
+    const next = schemes.map((scheme) => {
       if (scheme.id !== schemeId) return scheme;
       const registryMli = mlis.find((mli) => mli.id === mliId);
       if (!registryMli) return scheme;
@@ -269,8 +296,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
       }
       return { ...scheme, mlis: existing.filter((mli) => mli.id !== mliId) };
-    }));
-  }, [mlis]);
+    });
+    commitSchemes(next);
+  }, [mlis, schemes, commitSchemes]);
 
   const upsertMliUser = useCallback((mliId: string, user: MLIUser) => {
     let deactivatedAdmin: MLIUser | undefined;
@@ -318,7 +346,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   return (
     <StoreContext.Provider value={{
-      schemes, mlis, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
+      schemes, auditHistory, mlis, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
       addScheme, updateScheme, deleteScheme,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
@@ -339,6 +367,56 @@ export function useStore() {
   const context = useContext(StoreContext);
   if (!context) throw new Error('useStore must be used within StoreProvider');
   return context;
+}
+
+function getSchemeActor(): string {
+  return hasStaffSession() ? 'Admin User' : 'System';
+}
+
+function createLocalAuditEvents(previous: Scheme[], current: Scheme[], actor: string): SchemeAuditEvent[] {
+  const now = new Date().toISOString();
+  const oldByCode = new Map(previous.map((scheme) => [scheme.code.toUpperCase(), scheme]));
+  const newByCode = new Map(current.map((scheme) => [scheme.code.toUpperCase(), scheme]));
+  const events: SchemeAuditEvent[] = [];
+  const append = (scheme: Scheme, action: string, details: string) => events.push({
+    id: `${Date.now()}-${events.length}-${scheme.code}`,
+    schemeCode: scheme.code,
+    schemeName: scheme.name,
+    action,
+    actor,
+    details,
+    timestamp: now,
+  });
+
+  for (const [code, scheme] of newByCode) {
+    const oldScheme = oldByCode.get(code);
+    if (!oldScheme) {
+      append(scheme, 'scheme_created', 'Scheme created.');
+      if (scheme.status === 'published' || scheme.status === 'archived') append(scheme, scheme.status, `Scheme created with ${scheme.status} status.`);
+    } else {
+      if (oldScheme.status !== scheme.status) {
+        const action = scheme.status === 'published' || scheme.status === 'archived' ? scheme.status : 'status_changed';
+        append(scheme, action, `Status changed from ${oldScheme.status} to ${scheme.status}.`);
+      }
+      const oldFields = new Map((oldScheme.fields || []).map((field) => [field.id || field.key, field]));
+      const newFields = new Map((scheme.fields || []).map((field) => [field.id || field.key, field]));
+      for (const [id, field] of newFields) {
+        const oldField = oldFields.get(id);
+        if (!oldField) append(scheme, 'field_added', `Added field “${field.label || field.key}”.`);
+        else if (JSON.stringify(oldField) !== JSON.stringify(field)) append(scheme, 'field_updated', `Updated field “${field.label || field.key}”.`);
+      }
+      for (const [id, field] of oldFields) {
+        if (!newFields.has(id)) append(scheme, 'field_removed', `Removed field “${field.label || field.key}”.`);
+      }
+      const oldRest = { ...oldScheme, fields: undefined, status: undefined };
+      const newRest = { ...scheme, fields: undefined, status: undefined };
+      if (JSON.stringify(oldRest) !== JSON.stringify(newRest)) append(scheme, 'scheme_updated', 'Updated scheme details, sections, masters, or input settings.');
+    }
+  }
+  for (const [code, scheme] of oldByCode) {
+    if (!newByCode.has(code)) append(scheme, 'scheme_deleted', 'Scheme removed from the active registry; saved versions were retained.');
+  }
+  return events;
 }
 
 function usePersistedState<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {

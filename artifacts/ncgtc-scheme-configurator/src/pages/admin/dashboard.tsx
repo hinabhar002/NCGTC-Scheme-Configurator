@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Search, Plus, Edit2, Archive, Globe, FileText, MoreHorizontal } from 'lucide-react';
+import { Search, Plus, Edit2, Archive, Globe, FileText, MoreHorizontal, Clock3 } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 export default function Dashboard() {
-  const { schemes, updateScheme } = useStore();
+  const { schemes, auditHistory, updateScheme } = useStore();
   const [, setLocation] = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -162,6 +162,35 @@ export default function Dashboard() {
           </TableBody>
         </Table>
       </div>
+
+      <section className="mt-8 overflow-hidden rounded-xl border bg-white shadow-sm">
+        <div className="flex items-center gap-3 border-b px-5 py-4">
+          <Clock3 className="h-5 w-5 text-primary" />
+          <div>
+            <h2 className="font-semibold text-slate-900">Scheme change history</h2>
+            <p className="mt-0.5 text-sm text-slate-500">Staff edits, field changes, publications, and archive transitions.</p>
+          </div>
+        </div>
+        {auditHistory.length === 0 ? (
+          <p className="p-6 text-sm text-slate-500">No scheme changes have been recorded yet.</p>
+        ) : (
+          <div className="divide-y">
+            {auditHistory.slice(0, 100).map((event) => (
+              <article key={event.id} className="grid gap-2 px-5 py-4 sm:grid-cols-[minmax(150px,0.8fr)_minmax(0,2fr)_minmax(140px,0.8fr)] sm:items-center">
+                <div>
+                  <p className="font-semibold text-slate-900">{event.schemeCode} · {event.schemeName}</p>
+                  <p className="mt-1 text-xs font-medium uppercase tracking-wide text-slate-500">{event.action.replaceAll('_', ' ')}</p>
+                </div>
+                <p className="text-sm leading-5 text-slate-700">{event.details}</p>
+                <div className="text-xs text-slate-500 sm:text-right">
+                  <p className="font-medium text-slate-700">{event.actor}</p>
+                  <time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString()}</time>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </AdminLayout>
   );
 }
