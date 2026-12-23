@@ -332,6 +332,20 @@ assert.throws(
   /Large numeric identifiers/,
   "large numeric identifiers must not be stored as reusable test values",
 );
+const backtickQuoted = validateModuleValidationQuery(
+  "SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`.`scheme_code` = `p_scheme_code`",
+  querySchema,
+);
+assert.equal(
+  validateModuleValidationQuery(backtickQuoted, querySchema),
+  backtickQuoted,
+  "a reformatted query must pass validation again",
+);
+assert.throws(
+  () => validateModuleValidationQuery("SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`.`private_column` = 1", querySchema),
+  /unknown field/,
+  "backtick quoting must not bypass the field check",
+);
 console.info("Module-validation compiler regression passed: module procedures, legacy-rule compatibility, SQL branch generation, and query-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {

@@ -23,6 +23,8 @@ import type {
   DeleteSchemeModuleValidationTestCaseParams,
   HealthStatus,
   ListSchemeModuleValidationTestCasesParams,
+  SchemeModuleValidationDraft,
+  SchemeModuleValidationDraftInput,
   SchemeModuleValidationTestCaseDeleteResult,
   SchemeModuleValidationTestCaseInput,
   SchemeModuleValidationTestCaseList,
@@ -61,6 +63,94 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getDraftSchemeModuleValidationUrl = () => {
+
+
+
+
+  return `/api/scheme-registry/module-validation-draft`
+}
+
+/**
+ * @summary Draft a module validation query from a business rule
+ */
+export const draftSchemeModuleValidation = async (schemeModuleValidationDraftInput: SchemeModuleValidationDraftInput, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationDraft> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SchemeModuleValidationDraft>(getDraftSchemeModuleValidationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(schemeModuleValidationDraftInput)
+  }
+);}
+
+
+
+
+
+export const getDraftSchemeModuleValidationMutationKey = () => ['draftSchemeModuleValidation'] as const;
+
+export const getDraftSchemeModuleValidationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof draftSchemeModuleValidation>>, TError,DraftSchemeModuleValidationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof draftSchemeModuleValidation>>, TError,DraftSchemeModuleValidationMutationVariables, TContext> => {
+
+const mutationKey = getDraftSchemeModuleValidationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof draftSchemeModuleValidation>>, DraftSchemeModuleValidationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  draftSchemeModuleValidation(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DraftSchemeModuleValidationMutationResult = NonNullable<Awaited<ReturnType<typeof draftSchemeModuleValidation>>>
+    export type DraftSchemeModuleValidationMutationBody = BodyType<SchemeModuleValidationDraftInput>
+    export type DraftSchemeModuleValidationMutationError = ErrorType<void>
+    export type DraftSchemeModuleValidationMutationVariables = {data: BodyType<SchemeModuleValidationDraftInput>}
+
+    /**
+ * @summary Draft a module validation query from a business rule
+ */
+export const useDraftSchemeModuleValidation = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof draftSchemeModuleValidation>>, TError,DraftSchemeModuleValidationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof draftSchemeModuleValidation>>,
+        TError,
+        DraftSchemeModuleValidationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDraftSchemeModuleValidationMutationOptions(options));
+    }
 
 export const getTestSchemeModuleValidationUrl = () => {
 

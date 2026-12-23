@@ -15,6 +15,32 @@ tags:
   - name: scheme-registry
     description: Scheme authoring and validation tools
 paths:
+  /scheme-registry/module-validation-draft:
+    post:
+      operationId: draftSchemeModuleValidation
+      tags: [scheme-registry]
+      summary: Draft a module validation query from a business rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemeModuleValidationDraftInput"
+      responses:
+        "200":
+          description: Drafted query or a request for clarification
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationDraft"
+        "400":
+          description: No safe query could be drafted
+        "403":
+          description: Drafting is not allowed for this request
+        "429":
+          description: Too many drafting requests
+        "503":
+          description: AI access is not configured
   /scheme-registry/module-validation-test:
     post:
       operationId: testSchemeModuleValidation
@@ -241,6 +267,24 @@ components:
           type: string
       required:
         - status
+    SchemeModuleValidationDraftInput:
+      type: object
+      properties:
+        scheme:
+          type: object
+          additionalProperties: true
+        moduleId: { type: string, minLength: 1 }
+        businessRule: { type: string, minLength: 5, maxLength: 2000 }
+      required: [scheme, moduleId, businessRule]
+    SchemeModuleValidationDraft:
+      type: object
+      properties:
+        status: { type: string, enum: [drafted, needs_clarification] }
+        ruleName: { type: string }
+        queryText: { type: string }
+        failureMessage: { type: string }
+        explanation: { type: string }
+      required: [status, explanation]
     SchemeModuleValidationTestInput:
       type: object
       properties:

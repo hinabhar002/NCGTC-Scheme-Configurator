@@ -9,6 +9,30 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Draft a module validation query from a business rule
+ */
+
+export const draftSchemeModuleValidationBodyBusinessRuleMin = 5;
+export const draftSchemeModuleValidationBodyBusinessRuleMax = 2000;
+
+
+
+export const DraftSchemeModuleValidationBody = zod.object({
+  "scheme": zod.record(zod.string(), zod.unknown()),
+  "moduleId": zod.string().min(1),
+  "businessRule": zod.string().min(draftSchemeModuleValidationBodyBusinessRuleMin).max(draftSchemeModuleValidationBodyBusinessRuleMax)
+})
+
+export const DraftSchemeModuleValidationResponse = zod.object({
+  "status": zod.enum(['drafted', 'needs_clarification']),
+  "ruleName": zod.string().optional(),
+  "queryText": zod.string().optional(),
+  "failureMessage": zod.string().optional(),
+  "explanation": zod.string()
+})
+
+
+/**
  * @summary Test a draft module validation with sample values
  */
 

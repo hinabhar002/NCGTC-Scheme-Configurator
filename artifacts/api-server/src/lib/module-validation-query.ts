@@ -28,6 +28,11 @@ function asNode(value: unknown): SqlNode | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as SqlNode : null;
 }
 
+// The parser returns backtick-quoted qualifiers as { type, value } objects instead of strings.
+function identifierName(value: unknown): string {
+  return String(asNode(value)?.["value"] ?? value ?? "").toLowerCase();
+}
+
 function functionName(node: SqlNode): string {
   const name = asNode(node["name"]);
   const parts = Array.isArray(name?.["name"]) ? name["name"] as Array<Record<string, unknown>> : [];
@@ -82,8 +87,8 @@ function validateTree(root: SqlNode, aliases: Map<string, Set<string>>): void {
       if (node["over"]) throw new Error("Window functions are not allowed in module validations.");
     }
     if (type === "column_ref") {
-      const column = String(node["column"] || "").toLowerCase();
-      const qualifier = String(node["table"] || "").toLowerCase();
+      const column = identifierName(node["column"]);
+      const qualifier = identifierName(node["table"]);
       if (!qualifier && procedureParameters.has(column)) return;
       if (column === "*" || node["db"]) throw new Error("Use explicit application fields in module validation queries.");
       if (qualifier) {

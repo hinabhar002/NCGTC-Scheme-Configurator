@@ -9,6 +9,35 @@ export interface HealthStatus {
   status: string;
 }
 
+export type SchemeModuleValidationDraftInputScheme = { [key: string]: unknown };
+
+export interface SchemeModuleValidationDraftInput {
+  scheme: SchemeModuleValidationDraftInputScheme;
+  /** @minLength 1 */
+  moduleId: string;
+  /**
+     * @minLength 5
+     * @maxLength 2000
+     */
+  businessRule: string;
+}
+
+export type SchemeModuleValidationDraftStatus = typeof SchemeModuleValidationDraftStatus[keyof typeof SchemeModuleValidationDraftStatus];
+
+
+export const SchemeModuleValidationDraftStatus = {
+  drafted: 'drafted',
+  needs_clarification: 'needs_clarification',
+} as const;
+
+export interface SchemeModuleValidationDraft {
+  status: SchemeModuleValidationDraftStatus;
+  ruleName?: string;
+  queryText?: string;
+  failureMessage?: string;
+  explanation: string;
+}
+
 export type SchemeModuleValidationTestInputScheme = { [key: string]: unknown };
 
 export type SchemeModuleValidationTestInputRule = { [key: string]: unknown };

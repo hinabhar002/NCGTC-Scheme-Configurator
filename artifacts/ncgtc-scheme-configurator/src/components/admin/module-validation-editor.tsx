@@ -5,6 +5,7 @@ import {
   getListSchemeModuleValidationTestCasesQueryKey,
   useCreateSchemeModuleValidationTestCase,
   useDeleteSchemeModuleValidationTestCase,
+  useDraftSchemeModuleValidation,
   useListSchemeModuleValidationTestCases,
   useTestSchemeModuleValidation,
   useUpdateSchemeModuleValidationTestCase,
@@ -153,6 +154,9 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
   const updateTestCase = useUpdateSchemeModuleValidationTestCase();
   const deleteTestCase = useDeleteSchemeModuleValidationTestCase();
   const queryClient = useQueryClient();
+  const draftRule = useDraftSchemeModuleValidation();
+  const [businessRule, setBusinessRule] = useState('');
+  const [draftNote, setDraftNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const [moduleTestResult, setModuleTestResult] = useState<{ signature: string; result: SchemeModuleValidationTestResult | { outcome: 'error'; message: string } } | null>(null);
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
   const testCaseScope = {
@@ -197,6 +201,8 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
     setSelectedTestCaseId('');
     setTestCaseName('');
     setTestCaseError('');
+    setBusinessRule('');
+    setDraftNote(null);
   }, [editing?.id, editing?.moduleId, scheme.code, targetModule?.id]);
 
   function samplePayloadForStorage() {
@@ -406,6 +412,42 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
     }
   }
 
+  async function draftFromBusinessRule() {
+    if (!editing || !targetModule) return;
+    if (businessRule.trim().length < 5) {
+      setDraftNote({ tone: 'warn', text: 'Describe the rule first, for example which value should be rejected.' });
+      return;
+    }
+    const requested = editing;
+    setDraftNote(null);
+    setFormError('');
+    try {
+      const data = JSON.parse(JSON.stringify({
+        scheme: { ...scheme, fields, moduleValidations: [] },
+        moduleId: requested.moduleId,
+        businessRule: businessRule.trim(),
+      }));
+      const draft = await draftRule.mutateAsync({ data });
+      if (draft.status !== 'drafted') {
+        setDraftNote({ tone: 'warn', text: draft.explanation });
+        return;
+      }
+      // Ignore a late reply if the user closed the dialog or switched rule or module.
+      setEditing((current) => current && current.id === requested.id && current.moduleId === requested.moduleId
+        ? {
+            ...current,
+            name: current.name.trim() ? current.name : draft.ruleName || '',
+            queryText: draft.queryText || '',
+            failureMessage: draft.failureMessage || current.failureMessage,
+          }
+        : current);
+      setDraftNote({ tone: 'ok', text: `${draft.explanation} Review the query, then validate and test it before saving.` });
+    } catch (error) {
+      const detail = (error as { data?: { error?: string } } | null)?.data?.error;
+      setDraftNote({ tone: 'warn', text: detail || (error instanceof Error ? error.message : 'Drafting the query failed.') });
+    }
+  }
+
   async function runModuleRuleTest() {
     if (!editing || !targetModule) return;
     setModuleTestResult(null);
@@ -515,6 +557,27 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
 
               {queryMode ? (
                 <div className="space-y-3">
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3">
+                    <Label htmlFor="module-validation-business-rule">Describe the rule in plain language</Label>
+                    <Textarea
+                      id="module-validation-business-rule"
+                      maxLength={2000}
+                      value={businessRule}
+                      onChange={(event) => setBusinessRule(event.target.value)}
+                      placeholder="Reject the application if the sanctioned loan amount is zero or less."
+                      className="mt-1.5 min-h-20 bg-white"
+                      data-testid="input-module-validation-business-rule"
+                    />
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <Button type="button" size="sm" onClick={draftFromBusinessRule} disabled={!targetModule || draftRule.isPending} data-testid="button-draft-module-validation">
+                        {draftRule.isPending ? 'Writing query…' : editing.queryText?.trim() ? 'Replace query with AI draft' : 'Write query with AI'}
+                      </Button>
+                      <p className="text-xs text-slate-600">Your rule and the scheme field names are sent to OpenAI. Do not include customer data.</p>
+                    </div>
+                    {draftNote && (
+                      <p role="status" data-testid="status-module-validation-draft" className={`mt-2 rounded-md px-3 py-2 text-xs leading-5 ${draftNote.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{draftNote.text}</p>
+                    )}
+                  </div>
                   <div>
                     <Label htmlFor="module-validation-query">Read-only SQL query</Label>
                     <Textarea

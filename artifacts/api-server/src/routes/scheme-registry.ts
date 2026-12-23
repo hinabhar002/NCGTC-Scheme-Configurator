@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import {
   CreateSchemeModuleValidationTestCaseBody,
   CreateSchemeModuleValidationTestCaseResponse,
+  DraftSchemeModuleValidationBody,
+  DraftSchemeModuleValidationResponse,
   DeleteSchemeModuleValidationTestCaseQueryParams,
   DeleteSchemeModuleValidationTestCaseResponse,
   ListSchemeModuleValidationTestCasesQueryParams,
@@ -26,7 +28,14 @@ import {
 } from "../lib/mysql-store";
 import { moduleValidationTestUnavailableReason } from "../lib/module-validation-test-runner.ts";
 
+import {
+  draftModuleValidation,
+  draftingUnavailableReason,
+  DraftingNotConfiguredError,
+} from "../lib/module-validation-draft";
+
 const router: IRouter = Router();
+const recentDraftRequests: number[] = [];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -97,6 +106,34 @@ router.post("/scheme-registry/module-validation-preview", async (req, res): Prom
     res.json(await previewMysqlModuleValidation(req.body.scheme, queryText, failureMessage));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Validating the module query failed." });
+  }
+});
+
+router.post("/scheme-registry/module-validation-draft", async (req, res): Promise<void> => {
+  const unavailableReason = draftingUnavailableReason(req.get("origin"));
+  if (unavailableReason) {
+    res.status(403).json({ error: unavailableReason });
+    return;
+  }
+  const parsed = DraftSchemeModuleValidationBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Describe the rule in 5 to 2000 characters for a module in this scheme." });
+    return;
+  }
+  const now = Date.now();
+  while (recentDraftRequests.length && now - recentDraftRequests[0] > 60_000) recentDraftRequests.shift();
+  if (recentDraftRequests.length >= 10) {
+    res.status(429).json({ error: "Too many drafting requests. Wait a minute and try again." });
+    return;
+  }
+  recentDraftRequests.push(now);
+  try {
+    const draft = await draftModuleValidation(parsed.data.scheme, parsed.data.moduleId, parsed.data.businessRule);
+    res.json(DraftSchemeModuleValidationResponse.parse(draft));
+  } catch (error) {
+    req.log.warn({ err: error }, "Module validation drafting failed");
+    res.status(error instanceof DraftingNotConfiguredError ? 503 : 400)
+      .json({ error: error instanceof Error ? error.message : "Drafting the validation failed." });
   }
 });
 
