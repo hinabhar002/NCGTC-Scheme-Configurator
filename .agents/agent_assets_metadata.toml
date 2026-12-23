@@ -28,3 +28,31 @@ mtime_ms = 1797930927981
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/119628d6-be6c-49bc-aff3-d2008957364a/4db5067c-4b71-4773-a89b-36c25a7f7993"
 storage_version_token = "1797930943966895"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "cpEw_93jTP3iaBsObjwB0"
+uri = "file://generated-artifacts/database-workflow/NCGTC-Database-Workflow.docx"
+type = "word_document"
+title = "Word — NCGTC Database Workflow"
+description = "Editable Word version of the database setup and data-flow guide."
+logical_id = "d21603e6-7b02-453d-b284-39e24a1f2042"
+content_hash = "sha256:bc40cf03619f0d8faf9236725f8e9fb220afd89fac0bec162de22367c868e7ce"
+size = 11794
+mtime_ms = 1798012139719
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/d21603e6-7b02-453d-b284-39e24a1f2042/dd292954-308c-4552-896b-afef4221bde9"
+storage_version_token = "1798012160591041"
+content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+[[outputs]]
+id = "f8_FqMjL_bgTgdmAbFaDX"
+uri = "file://generated-artifacts/database-workflow/NCGTC-Database-Workflow.pdf"
+type = "pdf"
+title = "PDF — NCGTC Database Workflow"
+description = "Print-ready PDF version of the database setup and data-flow guide."
+logical_id = "8874bca2-affe-4305-8126-f60950fd26fd"
+content_hash = "sha256:6ba056de2fece5a8f3af71fed51ee1071017605a81e9d059e3717c97df436e6b"
+size = 200133
+mtime_ms = 1798012140475
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/8874bca2-affe-4305-8126-f60950fd26fd/9eae1e9c-1c2e-458d-bc7e-39b4d067a22e"
+storage_version_token = "1798012161915910"
+content_type = "application/pdf"
