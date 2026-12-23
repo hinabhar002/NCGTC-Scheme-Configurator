@@ -12,6 +12,7 @@ export * from './listSchemeModuleValidationTestCasesParams';
 export * from './schemeModuleValidationDraft';
 export * from './schemeModuleValidationDraftInput';
 export * from './schemeModuleValidationDraftInputScheme';
+export * from './schemeModuleValidationDraftInputSchemeFieldsItem';
 export * from './schemeModuleValidationDraftStatus';
 export * from './schemeModuleValidationTestCase';
 export * from './schemeModuleValidationTestCaseDeleteResult';

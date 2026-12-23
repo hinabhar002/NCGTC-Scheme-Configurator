@@ -272,7 +272,21 @@ components:
       properties:
         scheme:
           type: object
-          additionalProperties: true
+          properties:
+            code: { type: string, minLength: 1, maxLength: 80 }
+            fields:
+              type: array
+              maxItems: 2000
+              items:
+                type: object
+                properties:
+                  key: { type: string, minLength: 1, maxLength: 255 }
+                  label: { type: string, maxLength: 500 }
+                  type: { type: string, maxLength: 80 }
+                  flow: { type: string, maxLength: 255 }
+                  sourceColumn: { type: string, maxLength: 255 }
+                required: [key, label, type, flow]
+          required: [code, fields]
         moduleId: { type: string, minLength: 1 }
         businessRule: { type: string, minLength: 5, maxLength: 2000 }
       required: [scheme, moduleId, businessRule]
@@ -284,7 +298,15 @@ components:
         queryText: { type: string }
         failureMessage: { type: string }
         explanation: { type: string }
-      required: [status, explanation]
+        assumptions:
+          type: array
+          maxItems: 8
+          items: { type: string, maxLength: 300 }
+        missingDetails:
+          type: array
+          maxItems: 8
+          items: { type: string, maxLength: 300 }
+      required: [status, explanation, assumptions, missingDetails]
     SchemeModuleValidationTestInput:
       type: object
       properties:

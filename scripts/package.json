@@ -6,7 +6,8 @@
   "scripts": {
     "hello": "tsx ./src/hello.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:newcg-batch": "node --experimental-strip-types ./newcg-batch-validation.regression.mjs"
+    "test:newcg-batch": "node --experimental-strip-types ./newcg-batch-validation.regression.mjs",
+    "test:module-validation-draft": "tsx ./module-validation-draft.regression.mjs"
   },
   "devDependencies": {
     "@types/node": "catalog:",

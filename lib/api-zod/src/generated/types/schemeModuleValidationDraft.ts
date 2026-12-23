@@ -13,4 +13,14 @@ export interface SchemeModuleValidationDraft {
   queryText?: string;
   failureMessage?: string;
   explanation: string;
+  /**
+     * @maxItems 8
+     * @items.maxLength 300
+     */
+  assumptions: string[];
+  /**
+     * @maxItems 8
+     * @items.maxLength 300
+     */
+  missingDetails: string[];
 }

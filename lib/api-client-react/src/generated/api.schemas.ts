@@ -9,7 +9,31 @@ export interface HealthStatus {
   status: string;
 }
 
-export type SchemeModuleValidationDraftInputScheme = { [key: string]: unknown };
+export type SchemeModuleValidationDraftInputSchemeFieldsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  key: string;
+  /** @maxLength 500 */
+  label: string;
+  /** @maxLength 80 */
+  type: string;
+  /** @maxLength 255 */
+  flow: string;
+  /** @maxLength 255 */
+  sourceColumn?: string;
+};
+
+export type SchemeModuleValidationDraftInputScheme = {
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  code: string;
+  /** @maxItems 2000 */
+  fields: SchemeModuleValidationDraftInputSchemeFieldsItem[];
+};
 
 export interface SchemeModuleValidationDraftInput {
   scheme: SchemeModuleValidationDraftInputScheme;
@@ -36,6 +60,16 @@ export interface SchemeModuleValidationDraft {
   queryText?: string;
   failureMessage?: string;
   explanation: string;
+  /**
+     * @maxItems 8
+     * @items.maxLength 300
+     */
+  assumptions: string[];
+  /**
+     * @maxItems 8
+     * @items.maxLength 300
+     */
+  missingDetails: string[];
 }
 
 export type SchemeModuleValidationTestInputScheme = { [key: string]: unknown };

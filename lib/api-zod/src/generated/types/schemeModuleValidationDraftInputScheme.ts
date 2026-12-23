@@ -5,5 +5,14 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { SchemeModuleValidationDraftInputSchemeFieldsItem } from './schemeModuleValidationDraftInputSchemeFieldsItem';
 
-export type SchemeModuleValidationDraftInputScheme = { [key: string]: unknown };
+export type SchemeModuleValidationDraftInputScheme = {
+  /**
+     * @minLength 1
+     * @maxLength 80
+     */
+  code: string;
+  /** @maxItems 2000 */
+  fields: SchemeModuleValidationDraftInputSchemeFieldsItem[];
+};

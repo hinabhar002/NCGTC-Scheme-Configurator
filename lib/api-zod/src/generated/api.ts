@@ -11,6 +11,20 @@ import * as zod from 'zod';
 /**
  * @summary Draft a module validation query from a business rule
  */
+export const draftSchemeModuleValidationBodySchemeCodeMax = 80;
+
+export const draftSchemeModuleValidationBodySchemeFieldsItemKeyMax = 255;
+
+export const draftSchemeModuleValidationBodySchemeFieldsItemLabelMax = 500;
+
+export const draftSchemeModuleValidationBodySchemeFieldsItemTypeMax = 80;
+
+export const draftSchemeModuleValidationBodySchemeFieldsItemFlowMax = 255;
+
+export const draftSchemeModuleValidationBodySchemeFieldsItemSourceColumnMax = 255;
+
+export const draftSchemeModuleValidationBodySchemeFieldsMax = 2000;
+
 
 export const draftSchemeModuleValidationBodyBusinessRuleMin = 5;
 export const draftSchemeModuleValidationBodyBusinessRuleMax = 2000;
@@ -18,17 +32,38 @@ export const draftSchemeModuleValidationBodyBusinessRuleMax = 2000;
 
 
 export const DraftSchemeModuleValidationBody = zod.object({
-  "scheme": zod.record(zod.string(), zod.unknown()),
+  "scheme": zod.object({
+  "code": zod.string().min(1).max(draftSchemeModuleValidationBodySchemeCodeMax),
+  "fields": zod.array(zod.object({
+  "key": zod.string().min(1).max(draftSchemeModuleValidationBodySchemeFieldsItemKeyMax),
+  "label": zod.string().max(draftSchemeModuleValidationBodySchemeFieldsItemLabelMax),
+  "type": zod.string().max(draftSchemeModuleValidationBodySchemeFieldsItemTypeMax),
+  "flow": zod.string().max(draftSchemeModuleValidationBodySchemeFieldsItemFlowMax),
+  "sourceColumn": zod.string().max(draftSchemeModuleValidationBodySchemeFieldsItemSourceColumnMax).optional()
+})).max(draftSchemeModuleValidationBodySchemeFieldsMax)
+}),
   "moduleId": zod.string().min(1),
   "businessRule": zod.string().min(draftSchemeModuleValidationBodyBusinessRuleMin).max(draftSchemeModuleValidationBodyBusinessRuleMax)
 })
+
+export const draftSchemeModuleValidationResponseAssumptionsItemMax = 300;
+
+export const draftSchemeModuleValidationResponseAssumptionsMax = 8;
+
+export const draftSchemeModuleValidationResponseMissingDetailsItemMax = 300;
+
+export const draftSchemeModuleValidationResponseMissingDetailsMax = 8;
+
+
 
 export const DraftSchemeModuleValidationResponse = zod.object({
   "status": zod.enum(['drafted', 'needs_clarification']),
   "ruleName": zod.string().optional(),
   "queryText": zod.string().optional(),
   "failureMessage": zod.string().optional(),
-  "explanation": zod.string()
+  "explanation": zod.string(),
+  "assumptions": zod.array(zod.string().max(draftSchemeModuleValidationResponseAssumptionsItemMax)).max(draftSchemeModuleValidationResponseAssumptionsMax),
+  "missingDetails": zod.array(zod.string().max(draftSchemeModuleValidationResponseMissingDetailsItemMax)).max(draftSchemeModuleValidationResponseMissingDetailsMax)
 })
 
 

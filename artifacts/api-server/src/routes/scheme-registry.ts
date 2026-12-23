@@ -116,7 +116,7 @@ router.post("/scheme-registry/module-validation-preview", async (req, res): Prom
 });
 
 router.post("/scheme-registry/module-validation-draft", async (req, res): Promise<void> => {
-  const unavailableReason = draftingUnavailableReason(req.get("origin"));
+  const unavailableReason = draftingUnavailableReason(requestOrigin(req));
   if (unavailableReason) {
     res.status(403).json({ error: unavailableReason });
     return;
@@ -124,6 +124,11 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
   const parsed = DraftSchemeModuleValidationBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Describe the rule in 5 to 2000 characters for a module in this scheme." });
+    return;
+  }
+  const businessRule = parsed.data.businessRule.trim();
+  if (businessRule.length < 5) {
+    res.status(400).json({ error: "Describe the rule in at least five non-space characters." });
     return;
   }
   const now = Date.now();
@@ -134,7 +139,7 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
   }
   recentDraftRequests.push(now);
   try {
-    const draft = await draftModuleValidation(parsed.data.scheme, parsed.data.moduleId, parsed.data.businessRule);
+    const draft = await draftModuleValidation(parsed.data.scheme, parsed.data.moduleId, businessRule);
     res.json(DraftSchemeModuleValidationResponse.parse(draft));
   } catch (error) {
     req.log.warn({ err: error }, "Module validation drafting failed");

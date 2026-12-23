@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
 import {
@@ -157,6 +157,22 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
   const draftRule = useDraftSchemeModuleValidation();
   const [businessRule, setBusinessRule] = useState('');
   const [draftNote, setDraftNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const draftContextRef = useRef({
+    schemeCode: scheme.code,
+    editingId: editing?.id,
+    moduleId: editing?.moduleId,
+    queryText: editing?.queryText || '',
+    failureMessage: editing?.failureMessage || '',
+    businessRule,
+  });
+  draftContextRef.current = {
+    schemeCode: scheme.code,
+    editingId: editing?.id,
+    moduleId: editing?.moduleId,
+    queryText: editing?.queryText || '',
+    failureMessage: editing?.failureMessage || '',
+    businessRule,
+  };
   const [moduleTestResult, setModuleTestResult] = useState<{ signature: string; result: SchemeModuleValidationTestResult | { outcome: 'error'; message: string } } | null>(null);
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
   const testCaseScope = {
@@ -420,17 +436,46 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
       return;
     }
     const requested = editing;
+    const requestedContext = {
+      schemeCode: scheme.code,
+      editingId: requested.id,
+      moduleId: requested.moduleId,
+      queryText: requested.queryText || '',
+      failureMessage: requested.failureMessage || '',
+      businessRule: businessRule.trim(),
+    };
     setDraftNote(null);
     setFormError('');
     try {
       const data = JSON.parse(JSON.stringify({
-        scheme: { ...scheme, fields, moduleValidations: [] },
+        scheme: {
+          code: scheme.code,
+          fields: fields.map((field) => ({
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            flow: field.flow,
+            sourceColumn: field.sourceColumn,
+          })),
+        },
         moduleId: requested.moduleId,
         businessRule: businessRule.trim(),
       }));
       const draft = await draftRule.mutateAsync({ data });
+      const latestContext = draftContextRef.current;
+      if (
+        latestContext.schemeCode !== requestedContext.schemeCode ||
+        latestContext.editingId !== requestedContext.editingId ||
+        latestContext.moduleId !== requestedContext.moduleId ||
+        latestContext.queryText !== requestedContext.queryText ||
+        latestContext.failureMessage !== requestedContext.failureMessage ||
+        latestContext.businessRule.trim() !== requestedContext.businessRule
+      ) return;
       if (draft.status !== 'drafted') {
-        setDraftNote({ tone: 'warn', text: draft.explanation });
+        const missing = draft.missingDetails.length
+          ? ` Missing details: ${draft.missingDetails.join(' ')}`
+          : '';
+        setDraftNote({ tone: 'warn', text: `${draft.explanation}${missing}` });
         return;
       }
       // Ignore a late reply if the user closed the dialog or switched rule or module.
@@ -442,8 +487,20 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
             failureMessage: draft.failureMessage || current.failureMessage,
           }
         : current);
-      setDraftNote({ tone: 'ok', text: `${draft.explanation} Review the query, then validate and test it before saving.` });
+      const assumptions = draft.assumptions.length
+        ? ` Assumptions: ${draft.assumptions.join(' ')}`
+        : '';
+      setDraftNote({ tone: 'ok', text: `${draft.explanation}${assumptions} Review the query, then validate and test it before saving.` });
     } catch (error) {
+      const latestContext = draftContextRef.current;
+      if (
+        latestContext.schemeCode !== requestedContext.schemeCode ||
+        latestContext.editingId !== requestedContext.editingId ||
+        latestContext.moduleId !== requestedContext.moduleId ||
+        latestContext.queryText !== requestedContext.queryText ||
+        latestContext.failureMessage !== requestedContext.failureMessage ||
+        latestContext.businessRule.trim() !== requestedContext.businessRule
+      ) return;
       const detail = (error as { data?: { error?: string } } | null)?.data?.error;
       setDraftNote({ tone: 'warn', text: detail || (error instanceof Error ? error.message : 'Drafting the query failed.') });
     }
@@ -573,7 +630,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                       <Button type="button" size="sm" onClick={draftFromBusinessRule} disabled={!targetModule || draftRule.isPending} data-testid="button-draft-module-validation">
                         {draftRule.isPending ? 'Writing query…' : editing.queryText?.trim() ? 'Replace query with AI draft' : 'Write query with AI'}
                       </Button>
-                      <p className="text-xs text-slate-600">Your rule and the scheme field names are sent to OpenAI. Do not include customer data.</p>
+                      <p className="text-xs text-slate-600">Only the rule and relevant scheme/module field metadata are sent to OpenAI. Submission records and MLI data are not sent; do not include customer data in the rule.</p>
                     </div>
                     {draftNote && (
                       <p role="status" data-testid="status-module-validation-draft" className={`mt-2 rounded-md px-3 py-2 text-xs leading-5 ${draftNote.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{draftNote.text}</p>
