@@ -11,9 +11,12 @@ import {
   createMysqlPhysicalMasterSql,
 } from "../artifacts/api-server/src/lib/mysql-master-tables.ts";
 import {
+  buildMysqlResponseValueFieldsUpsert,
   buildMysqlResponseValueInsert,
   collectMysqlResponseValueFields,
   mysqlResponseValuesTableSql,
+  mysqlResponseValuesFieldTableSql,
+  responseValueTableName,
 } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 
 const schemes = [
@@ -78,6 +81,12 @@ const responseValueFields = collectMysqlResponseValueFields(schemes);
 const responseValuesSql = mysqlResponseValuesTableSql();
 assert.match(responseValuesSql, /CREATE TABLE IF NOT EXISTS scheme_response_values/);
 assert.doesNotMatch(responseValuesSql, /\bpayload\b/i, "staged response values must not use a JSON payload column");
+assert.doesNotMatch(responseValuesSql, /f_eclgs/i, "the shared staging table should contain metadata, not every scheme field");
+const newCgValueTable = responseValueTableName("ECLGS", "newcg");
+const newCgValueFields = responseValueFields.filter((field) => field.tableName === newCgValueTable);
+const newCgValueTableSql = mysqlResponseValuesFieldTableSql(newCgValueTable, newCgValueFields);
+assert.match(newCgValueTableSql, /FOREIGN KEY \(id\) REFERENCES scheme_response_values \(id\)/);
+assert.ok(newCgValueFields.every((field) => newCgValueTableSql.includes(`\`${field.columnName}\``)));
 assert.notEqual(
   responseValueFields.find((field) => field.schemeCode === "ECLGS" && field.fieldKey === "cgpan")?.columnName,
   responseValueFields.find((field) => field.schemeCode === "ECLGS5.0" && field.fieldKey === "cgpan")?.columnName,
@@ -96,8 +105,18 @@ const valueInsert = buildMysqlResponseValueInsert({
   fields: collectMysqlResponseValueFields([{ ...schemes[0], versionNumber: 3 }]),
 });
 assert.match(valueInsert.sql, /INSERT INTO `scheme_response_values`/);
-assert.ok(valueInsert.parameters.includes("CGPAN-ECLGS-2026-000001"));
-assert.ok(valueInsert.parameters.includes(250000));
+assert.equal(valueInsert.parameters.includes("CGPAN-ECLGS-2026-000001"), false);
+const stagedFields = buildMysqlResponseValueFieldsUpsert({
+  id: "stage-1",
+  schemeCode: "ECLGS",
+  schemeVersion: 3,
+  moduleId: "scheme-workflow-new-cg-application",
+  values: { cgpan: "CGPAN-ECLGS-2026-000001", sanctionAmount: 250000 },
+  fields: collectMysqlResponseValueFields([{ ...schemes[0], versionNumber: 3 }]),
+});
+assert.equal(stagedFields.tableName, newCgValueTable);
+assert.ok(stagedFields.parameters.includes("CGPAN-ECLGS-2026-000001"));
+assert.ok(stagedFields.parameters.includes(250000));
 
 const masters = collectMysqlPhysicalMasters(
   [{
@@ -122,4 +141,4 @@ assert.ok(masters.every((master) => master.tableName.startsWith("master_")));
 const masterSql = createMysqlPhysicalMasterSql(masters[0].tableName);
 assert.match(masterSql, /PRIMARY KEY \(`master_code`\)/);
 assert.match(masterSql, /`state_code` VARCHAR\(191\) NULL/);
-console.info("MySQL storage regression passed: one shared module table per module, additive scheme/type-specific columns, and separate per-master tables.");
+console.info("MySQL storage regression passed: shared staging metadata, per-scheme/module typed value columns, and additive schema provisioning.");

@@ -586,7 +586,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                       maxLength={12000}
                       value={editing.queryText || ''}
                       onChange={(event) => setEditing({ ...editing, queryText: event.target.value })}
-                      placeholder={"SELECT 1\nFROM scheme_response_values current_response\nWHERE current_response.id = p_stage_id\n  AND current_response.scheme_code = p_scheme_code\n  AND current_response.<field_column> <= 0"}
+                      placeholder={"SELECT 1\nFROM <selected module's typed values table> current_response\nWHERE current_response.id = p_stage_id\n  AND current_response.<field_column> <= 0"}
                       className="mt-1.5 min-h-48 font-mono text-xs leading-5"
                       spellCheck={false}
                     />
@@ -595,7 +595,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                     </Button>
                     <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
                       <p><strong>Rule meaning:</strong> if this query returns one or more rows, the submission is blocked.</p>
-                      <p><strong>Available procedure values:</strong> <code>p_stage_id</code>, <code>p_scheme_code</code>, and <code>p_module_id</code>. Read current input from typed columns in <code>scheme_response_values</code>.</p>
+                      <p><strong>Available procedure values:</strong> <code>p_stage_id</code>, <code>p_scheme_code</code>, and <code>p_module_id</code>. Read current input from the typed values table for the selected scheme and module; the shared <code>scheme_response_values</code> table holds status and remarks.</p>
                       <p>Use one <code>SELECT 1 FROM … WHERE …</code> query. It can read application tables and join them. Writes, system schemas, comments, multiple statements, nested SELECTs, and unsafe functions are rejected.</p>
                     </div>
                     <details className="mt-2 rounded-md border border-slate-200 bg-white p-3">

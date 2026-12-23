@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { validateModuleValidationQuery, type ValidationQuerySchema } from "./module-validation-query.ts";
-import { responseValueColumnName } from "./mysql-response-values.ts";
+import { responseValueColumnName, responseValueTableName } from "./mysql-response-values.ts";
 import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
 
 interface PlainRule {
@@ -219,7 +219,7 @@ function moduleRuleConditions(
       }
        const currentExpression = responseValueExpression(currentMatchField, schemeCode);
        const sourceCgpanField = sourceFields.find(isCgpanField)!;
-       const sourceCgpanExpression = responseValueExpression(sourceCgpanField, schemeCode, "prior_value");
+        const sourceCgpanExpression = responseValueExpression(sourceCgpanField, schemeCode, "prior_fields");
       const predicates = [
         `prior_response.scheme_code = ${sqlText(schemeCode)}`,
         `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
@@ -230,7 +230,8 @@ function moduleRuleConditions(
         `TRIM(${currentExpression}) <> ''`,
       ];
        return `EXISTS (SELECT 1 FROM scheme_responses prior_response
-         INNER JOIN scheme_response_values prior_value ON prior_value.response_id = prior_response.id
+          INNER JOIN scheme_response_values prior_value ON prior_value.response_id = prior_response.id
+          INNER JOIN \`${responseValueTableName(schemeCode, moduleKeyForFlow(sourceFlow))}\` prior_fields ON prior_fields.id = prior_response.id
         WHERE ${predicates.join(" AND ")} LIMIT 1)`;
     }
     if (condition["kind"] !== "priorResponse") {
@@ -254,7 +255,7 @@ function moduleRuleConditions(
       throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier module.`);
     }
      const currentExpression = responseValueExpression(currentMatchField, schemeCode);
-     const sourceExpression = responseValueExpression(sourceMatchField, schemeCode, "prior_value");
+      const sourceExpression = responseValueExpression(sourceMatchField, schemeCode, "prior_fields");
     const predicates = [
       `prior_response.scheme_code = ${sqlText(schemeCode)}`,
       `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
@@ -267,7 +268,7 @@ function moduleRuleConditions(
     if (sourceFieldKey) {
       const sourceField = sourceFieldMap.get(sourceFieldKey);
       if (!sourceField) throw new Error(`Module validation ${String(rule["name"] || "")} references an unknown field in its earlier module.`);
-       const earlierExpression = responseValueExpression(sourceField, schemeCode, "prior_value");
+        const earlierExpression = responseValueExpression(sourceField, schemeCode, "prior_fields");
       predicates.push(compareExpression(
         earlierExpression,
         condition["sourceOperator"],
@@ -278,6 +279,7 @@ function moduleRuleConditions(
     }
      return `EXISTS (SELECT 1 FROM scheme_responses prior_response
        INNER JOIN scheme_response_values prior_value ON prior_value.response_id = prior_response.id
+       INNER JOIN \`${responseValueTableName(schemeCode, moduleKeyForFlow(sourceFlow))}\` prior_fields ON prior_fields.id = prior_response.id
       WHERE ${predicates.join(" AND ")} LIMIT 1)`;
   });
 }
@@ -287,9 +289,11 @@ export function rewriteLegacyPayloadQuery(
   targetFields: SchemeFieldLike[],
   schemeCode: string,
 ): string {
+  const flow = String(targetFields[0]?.["flow"] || "General Submission");
+  const currentTable = responseValueTableName(schemeCode, moduleKeyForFlow(flow));
   const expression = /JSON_(?:UNQUOTE\s*\(\s*)?JSON_EXTRACT\s*\(\s*p_payload\s*,\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)\s*\)?/gi;
   let changed = false;
-  const rewritten = query.replace(expression, (_match, _quote: string, path: string) => {
+  let rewritten = query.replace(expression, (_match, _quote: string, path: string) => {
     const normalizedPath = String(path).replaceAll("\\'", "'").replaceAll('\\"', '"');
     if (!normalizedPath.startsWith("$.")) throw new Error("Legacy p_payload validation must use a direct field key.");
     const pathKey = normalizedPath.slice(2);
@@ -306,13 +310,17 @@ export function rewriteLegacyPayloadQuery(
     changed = true;
     return responseValueExpression(field, schemeCode);
   });
+  rewritten = rewritten.replace(
+    /\b(?:FROM|JOIN)\s+`?scheme_response_values`?\s+(?:AS\s+)?`?current_response`?/gi,
+    (match) => match.replace(/`?scheme_response_values`?/i, `\`${currentTable}\``),
+  );
   if (!changed) {
-    if (!/\bp_stage_id\b/i.test(rewritten) || !/\bscheme_response_values\b/i.test(rewritten)) {
-      throw new Error("Validation queries must read the staged row from scheme_response_values using p_stage_id.");
+    if (!/\bp_stage_id\b/i.test(rewritten) || !new RegExp(`\\b${currentTable}\\b`, "i").test(rewritten)) {
+      throw new Error(`Validation queries must read the staged row from ${currentTable} using p_stage_id.`);
     }
     return rewritten;
   }
-  const join = " INNER JOIN scheme_response_values current_response ON current_response.id = p_stage_id ";
+  const join = ` INNER JOIN \`${currentTable}\` current_response ON current_response.id = p_stage_id `;
   const whereIndex = rewritten.search(/\bWHERE\b/i);
   const withStageJoin = whereIndex >= 0
     ? `${rewritten.slice(0, whereIndex)}${join}${rewritten.slice(whereIndex)}`
@@ -357,7 +365,7 @@ export function moduleValidationTestStatement(
   if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || "")} needs at least one condition.`);
   return {
     kind: "conditions",
-    queryText: `SELECT 1 FROM scheme_response_values current_response
+    queryText: `SELECT 1 FROM \`${responseValueTableName(schemeCode, moduleKeyForFlow(targetFlow))}\` current_response
       WHERE current_response.id = p_stage_id AND NOT (${conditions.join(" AND ")})`,
   };
 }
@@ -381,7 +389,11 @@ function moduleRuleStatement(
     return `IF EXISTS (${query}) THEN ${signalStatement(message)} END IF;`;
   }
    const conditions = moduleRuleConditions(rule, targetFields, allFields, schemeCode);
-   return `IF EXISTS (SELECT 1 FROM scheme_response_values current_response
+   const currentTable = responseValueTableName(
+     schemeCode,
+     moduleKeyForFlow(String(targetFields[0]?.["flow"] || "General Submission")),
+   );
+   return `IF EXISTS (SELECT 1 FROM \`${currentTable}\` current_response
      WHERE current_response.id = p_stage_id AND NOT (${conditions.join(" AND ")}))
      THEN ${signalStatement(message)} END IF;`;
 }
@@ -401,8 +413,12 @@ function validationStatements(field: SchemeFieldLike, schemeCode: string): strin
   if (!key) return [];
   const label = String(field["label"] || key);
   const expression = responseValueExpression(field, schemeCode);
+  const currentTable = responseValueTableName(
+    schemeCode,
+    moduleKeyForFlow(String(field["flow"] || "General Submission")),
+  );
   const fail = (condition: string, message: string) =>
-    `IF EXISTS (SELECT 1 FROM scheme_response_values current_response
+    `IF EXISTS (SELECT 1 FROM \`${currentTable}\` current_response
       WHERE current_response.id = p_stage_id AND (${condition}))
       THEN ${signalStatement(message)} END IF;`;
   const custom = typeof field["customValidation"] === "string" ? field["customValidation"] : "";

@@ -8,8 +8,8 @@ import path from "node:path";
 import process from "node:process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { moduleKeyForFlow } from "../artifacts/api-server/src/lib/mysql-module-response-tables.ts";
-import { responseValueColumnName } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
+import { moduleFieldColumnName, moduleKeyForFlow } from "../artifacts/api-server/src/lib/mysql-module-response-tables.ts";
+import { responseValueColumnName, responseValueTableName } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -444,7 +444,9 @@ async function removeDynamicStructures(db) {
   const [tables] = await db.query(
     `SELECT table_name FROM module_response_table_registry
      UNION
-     SELECT table_name FROM master_table_registry`,
+     SELECT table_name FROM master_table_registry
+     UNION
+     SELECT DISTINCT table_name FROM scheme_response_value_field_registry WHERE table_name <> ''`,
   );
   for (const row of tables) {
     const table = String(row["table_name"]);
@@ -484,6 +486,13 @@ async function assertInitializedStructures(db, api) {
   assert.equal(moduleTables.get("recovery_refund"), "recovery_refund_response");
   for (const table of moduleTables.values()) {
     assert.ok(names.has(table), `the initializer must recreate shared module table ${table}`);
+  }
+  const [valueTables] = await db.query(
+    "SELECT DISTINCT table_name FROM scheme_response_value_field_registry ORDER BY table_name",
+  );
+  assert.ok(valueTables.length > 0, "scheme fields must receive registered per-scheme/module value tables");
+  for (const row of valueTables) {
+    assert.ok(names.has(String(row["table_name"])), `the initializer must recreate typed value table ${String(row["table_name"])}`);
   }
 
   const [masters] = await db.query("SELECT scope_type, table_name FROM master_table_registry ORDER BY scope_type");
@@ -616,9 +625,14 @@ async function assertLegacyPayloadMigrated(db) {
     "loan_amount",
     "Currency",
   );
+  const moduleAmountColumn = moduleFieldColumnName("LEGACY-MIGRATION", "loan_amount", "Currency");
+  const valueTable = responseValueTableName("LEGACY-MIGRATION", moduleKeyForFlow("New CG"));
   const [rows] = await db.execute(
-    `SELECT response_id, status, \`${cgpanColumn}\` AS cgpan, \`${amountColumn}\` AS loan_amount
-       FROM scheme_response_values WHERE id = ?`,
+    `SELECT staged.response_id, staged.status, field_values.\`${cgpanColumn}\` AS cgpan,
+            field_values.\`${amountColumn}\` AS loan_amount
+       FROM scheme_response_values staged
+       INNER JOIN \`${valueTable}\` field_values ON field_values.id = staged.id
+      WHERE staged.id = ?`,
     ["legacy-migration-response"],
   );
   assert.equal(rows.length, 1, "an existing JSON response must migrate into the common value table");
@@ -632,7 +646,7 @@ async function assertLegacyPayloadMigrated(db) {
   );
   assert.equal(payloadColumns.length, 0, "legacy JSON columns must be removed only after the migration");
   const [moduleRows] = await db.execute(
-    `SELECT \`${amountColumn}\` AS loan_amount FROM newcg_response WHERE response_id = ?`,
+    `SELECT \`${moduleAmountColumn}\` AS loan_amount FROM newcg_response WHERE response_id = ?`,
     ["legacy-migration-response"],
   );
   assert.equal(Number(moduleRows[0]?.loan_amount), 42000, "legacy response data must also backfill into the module table");

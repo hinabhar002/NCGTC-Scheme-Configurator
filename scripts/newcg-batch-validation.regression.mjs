@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateNewCgBatchProcedure, validateNewCgBatch } from "../artifacts/api-server/src/lib/newcg-batch-validation.ts";
 import { generateValidationProcedures } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
+import { responseValueTableName } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 
 const sources = [
   "JANSAMARTH_ID", "CUSTOMER_ID", "SANCTION_DATE", "SANCTION_AMOUNT", "UNIT_ITPAN",
@@ -166,7 +167,7 @@ assert.ok(batchProcedure, "a batch-level New CG procedure should be generated");
 assert.equal(batchProcedure.name, "sp_validate_newcg_batch");
 assert.ok(batchProcedure.sql.includes("CALL `sp_validate_newcg`"), "one batch procedure call should dispatch module validations across staged rows");
 assert.ok(batchProcedure.sql.includes("Duplicate JANSAMARTH_ID values"), "duplicate identifiers must block the whole file in SQL");
-assert.ok(batchProcedure.sql.includes("scheme_response_values"), "batch validations must read staged values from the common typed table");
+assert.ok(batchProcedure.sql.includes(responseValueTableName("ECLGS5.0", "newcg")), "batch validations must read values from the per-scheme/module typed table");
 assert.ok(!batchProcedure.sql.includes(".payload"), "batch validation must not read a JSON payload column");
 assert.ok(batchProcedure.sql.includes("STR_TO_DATE"), "ECLGS5 New CG date checks must be inside the batch procedure");
 assert.ok(batchProcedure.sql.includes("JSON_CONTAINS(v_row_messages"), "the batch procedure must return field validation messages per row");

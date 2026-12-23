@@ -19,7 +19,10 @@ import {
   moduleValidationUnsavedSchemeWarning,
   validateSavedModuleValidationTestCase,
 } from "../artifacts/api-server/src/lib/module-validation-test-runner.ts";
-import { collectMysqlResponseValueFields, responseValueColumnName } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
+import {
+  responseValueColumnName,
+  responseValueTableName,
+} from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 import { moduleKeyForFlow } from "../artifacts/api-server/src/lib/mysql-module-response-tables.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,16 +66,17 @@ const scheme = {
 };
 
 const procedures = generateValidationProcedures([scheme]);
-const schemeFields = collectMysqlResponseValueFields([scheme]);
 const recoveryCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_cgpan", "Text");
 const recoveryAmountColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_amount", "Currency");
 const claimCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Claim"), "claim_cgpan", "Text");
+const recoveryValueTable = responseValueTableName("ECLGS", moduleKeyForFlow("Recovery"));
+const claimValueTable = responseValueTableName("ECLGS", moduleKeyForFlow("Claim"));
 const recoveryProcedure = procedures.find((item) => item.name.startsWith("sp_validate_recovery_"));
 assert.ok(recoveryProcedure, "a dedicated recovery procedure should be generated");
 assert.ok(recoveryProcedure.sql.includes("scheme_responses prior_response"), "cross-module rules should read earlier responses");
 assert.ok(recoveryProcedure.sql.includes("prior_response.module_id IN"), "cross-module lookups must be scoped to the selected source module");
 assert.ok(recoveryProcedure.sql.includes("prior_response.approval_decision = 'approved'"), "claim approval must use the NCGTC decision column");
-assert.ok(recoveryProcedure.sql.includes(`prior_value.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``), "approved claims must match typed values from both staged and prior responses");
+assert.ok(recoveryProcedure.sql.includes(`prior_fields.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``), "approved claims must match typed values from both staged and prior responses");
 assert.ok(recoveryProcedure.sql.includes("current_response.id = p_stage_id"), "module rules must validate the staged table row");
 assert.ok(recoveryProcedure.sql.includes("DECIMAL(30,8)"), "numeric comparisons should use numeric casts");
 const failureMessageHex = Buffer.from("An NCGTC-approved claim for this CGPAN is required before recovery.", "utf8").toString("hex");
@@ -118,10 +122,10 @@ assert.throws(
 const querySchema = {
   scheme_responses: ["id", "scheme_code", "module_id", "cgpan", "approval_decision", "status"],
   scheme_response_values: [
-    "id", "response_id", "scheme_code", "scheme_version", "module_id", "status",
-    ...schemeFields.map((field) => field.columnName),
-    "validation_date",
+    "id", "response_id", "batch_id", "test_case_id", "scheme_code", "scheme_version", "module_id", "status",
   ],
+  [recoveryValueTable]: ["id", recoveryCgpanColumn, recoveryAmountColumn, "validation_date"],
+  [claimValueTable]: ["id", claimCgpanColumn],
 };
 const queryScheme = {
   ...scheme,
@@ -204,7 +208,7 @@ assert.throws(
   "multiple statements must be rejected",
 );
 const preparedTestQuery = prepareModuleValidationTestQuery(
-  `SELECT 1 FROM scheme_response_values current_response WHERE current_response.id = p_stage_id AND current_response.scheme_code = p_scheme_code AND current_response.module_id = p_module_id AND current_response.\`${recoveryCgpanColumn}\` = 'CGPAN-ECLGS-2026-000001'`,
+  `SELECT 1 FROM \`${recoveryValueTable}\` current_response WHERE current_response.id = p_stage_id AND current_response.\`${recoveryCgpanColumn}\` = 'CGPAN-ECLGS-2026-000001'`,
   querySchema,
   {
     stageId: "stage-current",
@@ -214,17 +218,17 @@ const preparedTestQuery = prepareModuleValidationTestQuery(
 );
 assert.equal(
   preparedTestQuery.querySql,
-  `SELECT 1 FROM \`scheme_response_values\` AS \`current_response\` WHERE \`current_response\`.\`id\` = ? AND \`current_response\`.\`scheme_code\` = ? AND \`current_response\`.\`module_id\` = ? AND \`current_response\`.\`${recoveryCgpanColumn}\` = 'CGPAN-ECLGS-2026-000001'`,
+  `SELECT 1 FROM \`${recoveryValueTable}\` AS \`current_response\` WHERE \`current_response\`.\`id\` = ? AND \`current_response\`.\`${recoveryCgpanColumn}\` = 'CGPAN-ECLGS-2026-000001'`,
   "test parameter values must be substituted as prepared-statement placeholders",
 );
 assert.deepEqual(
   preparedTestQuery.parameters,
-  ["stage-current", "ECLGS", "scheme-workflow-recovery"],
+  ["stage-current"],
   "test parameters must follow the final query placeholder order",
 );
 const structuredTestStatement = moduleValidationTestStatement(scheme, "scheme-workflow-recovery", scheme.moduleValidations[0]);
 assert.equal(structuredTestStatement.kind, "conditions", "legacy structured rules should use their existing condition compiler for tests");
-assert.match(structuredTestStatement.queryText, /^SELECT 1 FROM scheme_response_values current_response/, "structured rule tests should read the staged common-table row");
+assert.match(structuredTestStatement.queryText, new RegExp(`^SELECT 1 FROM \`${recoveryValueTable}\` current_response`), "structured rule tests should read the staged typed-value row");
 assert.ok(structuredTestStatement.queryText.includes("p_stage_id"), "structured rule tests should target the staged row ID");
 assert.throws(
   () => prepareModuleValidationTestQuery("DELETE FROM scheme_responses", querySchema, {
@@ -360,7 +364,7 @@ assert.throws(
 );
 for (const today of ["CURRENT_DATE", "CURRENT_DATE()", "CURDATE()"]) {
   const dated = validateModuleValidationQuery(
-    `SELECT 1 FROM scheme_response_values r WHERE r.id = p_stage_id AND CAST(r.validation_date AS DATE) > ${today}`,
+    `SELECT 1 FROM \`${recoveryValueTable}\` r WHERE r.id = p_stage_id AND CAST(r.validation_date AS DATE) > ${today}`,
     querySchema,
   );
   assert.equal(validateModuleValidationQuery(dated, querySchema), dated, `${today} must survive revalidation`);
@@ -426,9 +430,22 @@ try {
         scheme_version INT NOT NULL,
         module_id VARCHAR(191) NOT NULL,
         status VARCHAR(32) NOT NULL,
-        \`${claimCgpanColumn}\` LONGTEXT NULL,
+        response_id VARCHAR(191) NULL,
+        validation_remarks LONGTEXT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.query(`
+      CREATE TABLE \`${recoveryValueTable}\` (
+        id VARCHAR(191) PRIMARY KEY,
         \`${recoveryCgpanColumn}\` LONGTEXT NULL,
-        \`${recoveryAmountColumn}\` DECIMAL(30,8) NULL
+        \`${recoveryAmountColumn}\` DECIMAL(30,8) NULL,
+        validation_date DATE NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.query(`
+      CREATE TABLE \`${claimValueTable}\` (
+        id VARCHAR(191) PRIMARY KEY,
+        \`${claimCgpanColumn}\` LONGTEXT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
     await testDb.query(recoveryProcedure.sql);
@@ -436,8 +453,12 @@ try {
     const current = { recovery_cgpan: "CGPAN-ECLGS-2026-000001", recovery_amount: 2500 };
     await testDb.execute(
       `INSERT INTO scheme_response_values
-       (id, scheme_code, scheme_version, module_id, status, \`${recoveryCgpanColumn}\`, \`${recoveryAmountColumn}\`)
-       VALUES ('current-stage', 'ECLGS', 1, 'scheme-workflow-recovery', 'validating', ?, ?)`,
+       (id, scheme_code, scheme_version, module_id, status)
+       VALUES ('current-stage', 'ECLGS', 1, 'scheme-workflow-recovery', 'validating')`,
+    );
+    await testDb.execute(
+      `INSERT INTO \`${recoveryValueTable}\` (id, \`${recoveryCgpanColumn}\`, \`${recoveryAmountColumn}\`)
+       VALUES ('current-stage', ?, ?)`,
       [current.recovery_cgpan, current.recovery_amount],
     );
     const blocked = async (message) => {
@@ -454,8 +475,12 @@ try {
     );
     await testDb.execute(
       `INSERT INTO scheme_response_values
-       (id, response_id, scheme_code, scheme_version, module_id, status, \`${claimCgpanColumn}\`)
-       VALUES ('claim-stage', 'claim-stage', 'ECLGS', 1, 'scheme-workflow-claim', 'passed', ?)`,
+       (id, response_id, scheme_code, scheme_version, module_id, status)
+       VALUES ('claim-stage', 'claim-stage', 'ECLGS', 1, 'scheme-workflow-claim', 'passed')`,
+    );
+    await testDb.execute(
+      `INSERT INTO \`${claimValueTable}\` (id, \`${claimCgpanColumn}\`)
+       VALUES ('claim-stage', ?)`,
       [current.recovery_cgpan],
     );
     await blocked("recovery should be blocked when the matching claim is not approved");
@@ -464,7 +489,7 @@ try {
       ["CGPAN-ECLGS-2026-OTHER", "approved", "ECLGS", "scheme-workflow-claim"],
     );
     await testDb.execute(
-      `UPDATE scheme_response_values SET \`${claimCgpanColumn}\` = ? WHERE id = 'claim-stage'`,
+      `UPDATE \`${claimValueTable}\` SET \`${claimCgpanColumn}\` = ? WHERE id = 'claim-stage'`,
       ["CGPAN-ECLGS-2026-OTHER"],
     );
     await blocked("an approved claim with a different CGPAN must not authorize recovery");
@@ -473,7 +498,7 @@ try {
       [current.recovery_cgpan, null, "ECLGS", "scheme-workflow-claim"],
     );
     await testDb.execute(
-      `UPDATE scheme_response_values SET \`${claimCgpanColumn}\` = ? WHERE id = 'claim-stage'`,
+      `UPDATE \`${claimValueTable}\` SET \`${claimCgpanColumn}\` = ? WHERE id = 'claim-stage'`,
       [current.recovery_cgpan],
     );
     await blocked("an MLI-provided approval value must not authorize recovery without the NCGTC decision");
@@ -490,10 +515,12 @@ try {
     `);
     await testDb.execute("INSERT INTO scheme_response_sequences (scheme_code, next_sequence) VALUES (?, ?)", ["ECLGS", 42]);
     const testQuery = prepareModuleValidationTestQuery(
-      `SELECT 1 FROM scheme_response_values current_response INNER JOIN scheme_responses r ON r.scheme_code = current_response.scheme_code INNER JOIN scheme_response_values prior_value ON prior_value.response_id = r.id WHERE current_response.id = p_stage_id AND r.module_id = 'scheme-workflow-claim' AND prior_value.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``,
+      `SELECT 1 FROM \`${recoveryValueTable}\` current_response INNER JOIN scheme_response_values current_stage ON current_stage.id = current_response.id INNER JOIN scheme_responses r ON r.scheme_code = current_stage.scheme_code INNER JOIN scheme_response_values prior_value ON prior_value.response_id = r.id INNER JOIN \`${claimValueTable}\` prior_fields ON prior_fields.id = prior_value.id WHERE current_response.id = p_stage_id AND r.module_id = 'scheme-workflow-claim' AND prior_fields.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``,
       {
         scheme_responses: ["id", "scheme_code", "module_id", "cgpan", "approval_decision", "status"],
-        scheme_response_values: ["id", "response_id", "scheme_code", "module_id", "status", claimCgpanColumn, recoveryCgpanColumn],
+        scheme_response_values: ["id", "response_id", "scheme_code", "module_id", "status"],
+        [recoveryValueTable]: ["id", recoveryCgpanColumn, recoveryAmountColumn],
+        [claimValueTable]: ["id", claimCgpanColumn],
       },
       {
         stageId: "current-stage",
@@ -513,10 +540,12 @@ try {
       "a matching existing response should make a draft test return BLOCK",
     );
     const mismatchQuery = prepareModuleValidationTestQuery(
-      `SELECT 1 FROM scheme_response_values current_response INNER JOIN scheme_responses r ON r.scheme_code = current_response.scheme_code INNER JOIN scheme_response_values prior_value ON prior_value.response_id = r.id WHERE current_response.id = p_stage_id AND r.module_id = 'scheme-workflow-claim' AND prior_value.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``,
+      `SELECT 1 FROM \`${recoveryValueTable}\` current_response INNER JOIN scheme_response_values current_stage ON current_stage.id = current_response.id INNER JOIN scheme_responses r ON r.scheme_code = current_stage.scheme_code INNER JOIN scheme_response_values prior_value ON prior_value.response_id = r.id INNER JOIN \`${claimValueTable}\` prior_fields ON prior_fields.id = prior_value.id WHERE current_response.id = p_stage_id AND r.module_id = 'scheme-workflow-claim' AND prior_fields.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``,
       {
         scheme_responses: ["id", "scheme_code", "module_id", "cgpan", "approval_decision", "status"],
-        scheme_response_values: ["id", "response_id", "scheme_code", "module_id", "status", claimCgpanColumn, recoveryCgpanColumn],
+        scheme_response_values: ["id", "response_id", "scheme_code", "module_id", "status"],
+        [recoveryValueTable]: ["id", recoveryCgpanColumn, recoveryAmountColumn],
+        [claimValueTable]: ["id", claimCgpanColumn],
       },
       {
         stageId: "current-stage",
@@ -525,7 +554,7 @@ try {
       },
     );
     await testDb.execute(
-      `UPDATE scheme_response_values SET \`${recoveryCgpanColumn}\` = ? WHERE id = 'current-stage'`,
+      `UPDATE \`${recoveryValueTable}\` SET \`${recoveryCgpanColumn}\` = ? WHERE id = 'current-stage'`,
       ["CGPAN-ECLGS-2026-NO-MATCH"],
     );
     assert.equal(

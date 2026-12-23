@@ -132,6 +132,7 @@ export function buildMysqlResponseValueFieldsUpsert(input: {
   schemeVersion: number;
   values: Record<string, unknown>;
   fields: MysqlResponseValueField[];
+  ignoreExisting?: boolean;
 }): { tableName: string; sql: string; parameters: unknown[] } {
   const schemeCode = input.schemeCode.toUpperCase();
   const moduleKey = moduleKeyForFlow(input.moduleId);
@@ -144,7 +145,7 @@ export function buildMysqlResponseValueFieldsUpsert(input: {
   const updates = moduleFields.map((field) => `\`${field.columnName}\` = VALUES(\`${field.columnName}\`)`);
   return {
     tableName,
-    sql: `INSERT INTO \`${tableName}\` (${columns.map(quoteIdentifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")}) ON DUPLICATE KEY UPDATE ${updates.length ? `${updates.join(", ")}, ` : ""}\`id\` = VALUES(\`id\`)`,
+    sql: `INSERT ${input.ignoreExisting ? "IGNORE " : ""}INTO \`${tableName}\` (${columns.map(quoteIdentifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})${input.ignoreExisting ? "" : ` ON DUPLICATE KEY UPDATE ${updates.length ? `${updates.join(", ")}, ` : ""}\`id\` = VALUES(\`id\`)`}`,
     parameters: [
       input.id,
       ...moduleFields.map((field) => {

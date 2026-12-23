@@ -34,10 +34,13 @@ import {
   type MysqlModuleResponseField,
 } from "./mysql-module-response-tables";
 import {
+  buildMysqlResponseValueFieldsUpsert,
   buildMysqlResponseValueInsert,
   collectMysqlResponseValueFields,
+  mysqlResponseValuesFieldTableSql,
   mysqlResponseValuesTableSql,
   responseValueColumnName,
+  responseValueTableName,
 } from "./mysql-response-values";
 import {
   executeReadOnlyModuleValidationTestQuery,
@@ -141,8 +144,10 @@ export async function previewMysqlModuleValidation(
     "id", "response_id", "batch_id", "test_case_id", "scheme_code", "scheme_version", "module_id",
     "mli_id", "channel_type", "source_name", "row_number", "status", "validation_remarks",
     "created_at", "updated_at",
-    ...collectMysqlResponseValueFields([scheme]).map((field) => field.columnName),
   ]);
+  for (const field of collectMysqlResponseValueFields([scheme])) {
+    addColumns(field.tableName, ["id", field.columnName]);
+  }
   for (const field of collectMysqlModuleResponseFields([scheme])) {
     addColumns(field.tableName, [...moduleCoreColumns, field.columnName]);
   }
@@ -624,6 +629,7 @@ export async function initializeMysqlStore(): Promise<void> {
       module_key VARCHAR(100) NOT NULL,
       field_key VARCHAR(191) NOT NULL,
       field_type VARCHAR(64) NOT NULL,
+      table_name VARCHAR(64) NOT NULL,
       scheme_version INT NOT NULL,
       column_name VARCHAR(64) NOT NULL,
       mysql_type VARCHAR(64) NOT NULL,
@@ -634,6 +640,9 @@ export async function initializeMysqlStore(): Promise<void> {
       KEY idx_response_value_field (scheme_code, module_key, field_key, scheme_version)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  if (!await tableHasColumn(db, "scheme_response_value_field_registry", "table_name")) {
+    await db.query("ALTER TABLE scheme_response_value_field_registry ADD COLUMN table_name VARCHAR(64) NOT NULL DEFAULT '' AFTER field_type");
+  }
   const [uniqueResponseValueColumnIndex] = await db.query<RowDataPacket[]>(
     `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_response_value_field_registry'
@@ -768,6 +777,7 @@ export async function initializeMysqlStore(): Promise<void> {
   for (const scheme of allSchemeVersions) {
     await registerResponseValueFields(db, scheme, Number(scheme["versionNumber"] || 1));
   }
+  await migrateLegacyWideResponseValueColumns(db, allSchemeVersions);
   await backfillPayloadValues(db, allSchemeVersions);
   const [sharedMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
   const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
@@ -788,10 +798,12 @@ export async function initializeMysqlStore(): Promise<void> {
           cgpanKey,
           String(cgpanField["type"] || "Text"),
         );
+        const valueTable = responseValueTableName(schemeCode, moduleKeyForFlow(flow));
         await db.execute(
           `UPDATE scheme_responses AS response_row
              INNER JOIN scheme_response_values AS value_row ON value_row.response_id = response_row.id
-           SET response_row.cgpan = NULLIF(TRIM(value_row.\`${column}\`), '')
+             INNER JOIN \`${valueTable}\` AS field_row ON field_row.id = value_row.id
+           SET response_row.cgpan = NULLIF(TRIM(field_row.\`${column}\`), '')
            WHERE response_row.scheme_code = ? AND response_row.cgpan IS NULL
              AND response_row.module_id IN (${moduleIdPatterns(flow).map(() => "?").join(", ")})`,
           [schemeCode, ...moduleIdPatterns(flow)],
@@ -837,24 +849,32 @@ async function ensureResponseValueFieldColumns(
   schemes: Array<Record<string, unknown>>,
 ): Promise<void> {
   const fields = collectMysqlResponseValueFields(schemes);
-  const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_response_values'`,
-  );
-  const existing = new Set(rows.map((row) => String(row["COLUMN_NAME"]).toLowerCase()));
-  const types = new Map<string, string>();
+  const fieldsByTable = new Map<string, typeof fields>();
   for (const field of fields) {
-    const name = field.columnName.toLowerCase();
-    const priorType = types.get(name);
-    if (priorType && priorType !== field.mysqlType) {
-      throw new Error(`The response field column ${field.columnName} maps to incompatible MySQL types.`);
-    }
-    types.set(name, field.mysqlType);
-    if (existing.has(name)) continue;
-    await db.query(
-      `ALTER TABLE \`scheme_response_values\` ADD COLUMN \`${field.columnName}\` ${field.mysqlType} NULL`,
+    fieldsByTable.set(field.tableName, [...(fieldsByTable.get(field.tableName) || []), field]);
+  }
+  for (const [tableName, tableFields] of fieldsByTable) {
+    await db.query(mysqlResponseValuesFieldTableSql(tableName, tableFields));
+    const [rows] = await db.execute<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+      [tableName],
     );
-    existing.add(name);
+    const existing = new Set(rows.map((row) => String(row["COLUMN_NAME"]).toLowerCase()));
+    const types = new Map<string, string>();
+    for (const field of tableFields) {
+      const name = field.columnName.toLowerCase();
+      const priorType = types.get(name);
+      if (priorType && priorType !== field.mysqlType) {
+        throw new Error(`The response field column ${field.columnName} maps to incompatible MySQL types.`);
+      }
+      types.set(name, field.mysqlType);
+      if (existing.has(name)) continue;
+      await db.query(
+        `ALTER TABLE \`${tableName}\` ADD COLUMN \`${field.columnName}\` ${field.mysqlType} NULL`,
+      );
+      existing.add(name);
+    }
   }
 }
 
@@ -867,18 +887,66 @@ async function registerResponseValueFields(
   for (const field of fields) {
     await db.execute(
       `INSERT INTO scheme_response_value_field_registry
-        (scheme_code, module_key, field_key, field_type, scheme_version, column_name, mysql_type, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-       ON DUPLICATE KEY UPDATE column_name = VALUES(column_name), mysql_type = VALUES(mysql_type), active = 1`,
+        (scheme_code, module_key, field_key, field_type, table_name, scheme_version, column_name, mysql_type, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+       ON DUPLICATE KEY UPDATE table_name = VALUES(table_name), column_name = VALUES(column_name), mysql_type = VALUES(mysql_type), active = 1`,
       [
         field.schemeCode,
         field.moduleKey,
         field.fieldKey,
         field.fieldType,
+        field.tableName,
         schemeVersion,
         field.columnName,
         field.mysqlType,
       ],
+    );
+  }
+}
+
+async function migrateLegacyWideResponseValueColumns(
+  db: Pool | PoolConnection,
+  schemes: Array<Record<string, unknown>>,
+): Promise<void> {
+  const fields = collectMysqlResponseValueFields(schemes);
+  const [columnRows] = await db.query<RowDataPacket[]>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_response_values'`,
+  );
+  const existing = new Set(columnRows.map((row) => String(row["COLUMN_NAME"]).toLowerCase()));
+  const fieldsByTable = new Map<string, typeof fields>();
+  for (const field of fields) {
+    if (!existing.has(field.columnName.toLowerCase())) continue;
+    fieldsByTable.set(field.tableName, [...(fieldsByTable.get(field.tableName) || []), field]);
+  }
+  for (const [tableName, tableFields] of fieldsByTable) {
+    const uniqueFields = Array.from(new Map(tableFields.map((field) => [field.columnName, field])).values());
+    const columns = uniqueFields.map((field) => `\`${field.columnName}\``);
+    const updates = uniqueFields.map((field) =>
+      `\`${field.columnName}\` = COALESCE(VALUES(\`${field.columnName}\`), \`${tableName}\`.\`${field.columnName}\`)`,
+    );
+    const firstField = uniqueFields[0]!;
+    const moduleIds = Array.from(new Set(schemes
+      .filter((scheme) => String(scheme["code"] || "").toUpperCase() === firstField.schemeCode)
+      .flatMap((scheme) => (Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [])
+        .filter((field) => moduleKeyForFlow(String(field["flow"] || "General Submission")) === firstField.moduleKey)
+        .flatMap((field) => moduleIdPatterns(String(field["flow"] || "General Submission"))))));
+    await db.execute(
+      `INSERT INTO \`${tableName}\` (id, ${columns.join(", ")})
+         SELECT stage_row.id, ${columns.map((column) => `stage_row.${column}`).join(", ")}
+           FROM scheme_response_values AS stage_row
+          WHERE stage_row.scheme_code = ? AND stage_row.module_id IN (${moduleIds.map(() => "?").join(", ")})
+            AND (${columns.map((column) => `stage_row.${column} IS NOT NULL`).join(" OR ")})
+         ON DUPLICATE KEY UPDATE ${updates.join(", ")}`,
+      [firstField.schemeCode, ...moduleIds],
+    );
+  }
+  const legacyColumns = Array.from(new Set(
+    Array.from(fieldsByTable.values()).flat().map((field) => field.columnName),
+  ));
+  if (legacyColumns.length) {
+    await db.query(
+      `ALTER TABLE scheme_response_values ${legacyColumns.map((column) => `DROP COLUMN \`${column}\``).join(", ")}`,
     );
   }
 }
@@ -910,6 +978,16 @@ async function writeResponseValues(
     fields,
   });
   await db.execute(insert.sql, insert.parameters as never[]);
+  const valueInsert = buildMysqlResponseValueFieldsUpsert({
+    id: input.id,
+    schemeCode: String(input.scheme["code"] || ""),
+    moduleId: input.moduleId,
+    schemeVersion: input.schemeVersion,
+    values: input.values,
+    fields,
+    ignoreExisting: input.ignoreExisting,
+  });
+  await db.execute(valueInsert.sql, valueInsert.parameters as never[]);
 }
 
 async function updateResponseValues(
@@ -931,15 +1009,11 @@ async function updateResponseValues(
     values: Record<string, unknown>;
   },
 ): Promise<void> {
-  const fields = collectMysqlResponseValueFields([{ ...input.scheme, versionNumber: input.schemeVersion }])
-    .filter((field) => field.schemeCode === String(input.scheme["code"] || "").toUpperCase() &&
-      field.moduleKey === moduleKeyForFlow(input.moduleId));
   const setColumns = [
     "response_id = ?", "batch_id = ?", "test_case_id = ?", "scheme_code = ?",
     "scheme_version = ?", "module_id = ?", "mli_id = ?", "channel_type = ?",
     "source_name = ?", "`row_number` = ?", "status = ?", "validation_remarks = ?",
     "updated_at = UTC_TIMESTAMP(3)",
-    ...fields.map((field) => `\`${field.columnName}\` = ?`),
   ];
   const parameters: unknown[] = [
     input.responseId || null,
@@ -954,17 +1028,22 @@ async function updateResponseValues(
     input.rowNumber ?? null,
     input.status,
     input.validationRemarks || null,
-    ...fields.map((field) => {
-      const value = input.values[field.fieldKey];
-      if (value === undefined || value === null || value === "") return null;
-      return typeof value === "object" ? JSON.stringify(value) : value;
-    }),
     input.id,
   ];
   await db.execute(
     `UPDATE scheme_response_values SET ${setColumns.join(", ")} WHERE id = ?`,
     parameters as never[],
   );
+  const fields = collectMysqlResponseValueFields([{ ...input.scheme, versionNumber: input.schemeVersion }]);
+  const valueUpsert = buildMysqlResponseValueFieldsUpsert({
+    id: input.id,
+    schemeCode: String(input.scheme["code"] || ""),
+    moduleId: input.moduleId,
+    schemeVersion: input.schemeVersion,
+    values: input.values,
+    fields,
+  });
+  await db.execute(valueUpsert.sql, valueUpsert.parameters as never[]);
 }
 
 async function upsertResponseValues(
@@ -990,16 +1069,22 @@ async function responseValuesForRecord(
   schemeVersion: number,
 ): Promise<Record<string, unknown>> {
   const [registryRows] = await db.execute<RowDataPacket[]>(
-    `SELECT field_key, column_name
+    `SELECT field_key, column_name, table_name
        FROM scheme_response_value_field_registry
       WHERE scheme_code = ? AND module_key = ? AND scheme_version = ?`,
     [schemeCode.toUpperCase(), moduleKeyForFlow(moduleId), schemeVersion],
   );
+  const tableName = responseValueTableName(schemeCode, moduleKeyForFlow(moduleId));
+  const [valueRows] = await db.execute<RowDataPacket[]>(
+    `SELECT * FROM \`${tableName}\` WHERE id = ? LIMIT 1`,
+    [String(row["id"] || "")],
+  );
+  const valueRow = valueRows[0];
   const values: Record<string, unknown> = {};
   for (const field of registryRows) {
     const key = String(field["field_key"]);
     const column = String(field["column_name"]);
-    if (Object.hasOwn(row, column) && row[column] !== null) values[key] = row[column];
+    if (valueRow && valueRow[column] !== null && valueRow[column] !== undefined) values[key] = valueRow[column];
   }
   return values;
 }
@@ -1011,38 +1096,57 @@ async function responseValuesForRows(
   const output = new Map<string, Record<string, unknown>>();
   if (!records.length) return output;
   const ids = records.map((record) => record.id);
-  const [valueRows] = await db.execute<RowDataPacket[]>(
+  const [stageRows] = await db.execute<RowDataPacket[]>(
     `SELECT * FROM scheme_response_values
       WHERE id IN (${ids.map(() => "?").join(", ")})
          OR response_id IN (${ids.map(() => "?").join(", ")})`,
     [...ids, ...ids],
   );
-  const schemeCodes = Array.from(new Set(records.map((record) => record.schemeCode.toUpperCase())));
-  const [registryRows] = await db.execute<RowDataPacket[]>(
-    `SELECT scheme_code, module_key, field_key, scheme_version, column_name
-       FROM scheme_response_value_field_registry
-      WHERE scheme_code IN (${schemeCodes.map(() => "?").join(", ")})`,
-    schemeCodes,
-  );
   const metadata = new Map(records.map((record) => [record.id, record]));
-  for (const row of valueRows) {
-    const responseId = metadata.has(String(row["id"]))
-      ? String(row["id"])
-      : String(row["response_id"] || "");
+  const recordsByStageId = new Map<string, typeof records[number]>();
+  for (const stageRow of stageRows) {
+    const stageId = String(stageRow["id"]);
+    const responseId = metadata.has(stageId) ? stageId : String(stageRow["response_id"] || "");
     const record = metadata.get(responseId);
-    if (!record) continue;
-    const moduleKey = moduleKeyForFlow(record.moduleId);
-    const values: Record<string, unknown> = {};
-    for (const field of registryRows) {
-      if (String(field["scheme_code"]).toUpperCase() !== record.schemeCode.toUpperCase() ||
-          String(field["module_key"]) !== moduleKey ||
-          Number(field["scheme_version"]) !== record.schemeVersion) continue;
-      const column = String(field["column_name"]);
-      if (row[column] !== null && row[column] !== undefined) {
-        values[String(field["field_key"])] = row[column];
+    if (record) recordsByStageId.set(stageId, record);
+  }
+  const stagesByTable = new Map<string, Array<{ stageId: string; record: typeof records[number] }>>();
+  for (const [stageId, record] of recordsByStageId) {
+    const tableName = responseValueTableName(record.schemeCode, moduleKeyForFlow(record.moduleId));
+    stagesByTable.set(tableName, [...(stagesByTable.get(tableName) || []), { stageId, record }]);
+  }
+  const registryCache = new Map<string, RowDataPacket[]>();
+  for (const [tableName, group] of stagesByTable) {
+    const stageIds = group.map((item) => item.stageId);
+    const [valueRows] = await db.execute<RowDataPacket[]>(
+      `SELECT * FROM \`${tableName}\` WHERE id IN (${stageIds.map(() => "?").join(", ")})`,
+      stageIds,
+    );
+    for (const valueRow of valueRows) {
+      const stageId = String(valueRow["id"]);
+      const record = recordsByStageId.get(stageId);
+      if (!record) continue;
+      const moduleKey = moduleKeyForFlow(record.moduleId);
+      const scope = `${record.schemeCode.toUpperCase()}:${moduleKey}:${record.schemeVersion}`;
+      let registryRows = registryCache.get(scope);
+      if (!registryRows) {
+        const [rows] = await db.execute<RowDataPacket[]>(
+          `SELECT field_key, column_name FROM scheme_response_value_field_registry
+            WHERE scheme_code = ? AND module_key = ? AND scheme_version = ?`,
+          [record.schemeCode.toUpperCase(), moduleKey, record.schemeVersion],
+        );
+        registryRows = rows;
+        registryCache.set(scope, rows);
       }
+      const values: Record<string, unknown> = {};
+      for (const field of registryRows) {
+        const column = String(field["column_name"]);
+        if (valueRow[column] !== null && valueRow[column] !== undefined) {
+          values[String(field["field_key"])] = valueRow[column];
+        }
+      }
+      output.set(record.id, values);
     }
-    output.set(responseId, values);
   }
   return output;
 }
@@ -2199,15 +2303,20 @@ async function loadNewCgBatchReferences(
       cgpanKey,
       String(appIdField["type"] || "Text"),
     );
+    const appValueTable = responseValueTableName(
+      String(scheme["code"] || "").toUpperCase(),
+      moduleKeyForFlow(String(appIdField["flow"] || "General Submission")),
+    );
     for (let offset = 0; offset < appIds.length; offset += 400) {
       const slice = appIds.slice(offset, offset + 400);
       const [responseRows] = await connection.execute<RowDataPacket[]>(
         `SELECT response_row.id, response_row.status
            FROM scheme_responses response_row
            INNER JOIN scheme_response_values value_row ON value_row.response_id = response_row.id
+           INNER JOIN \`${appValueTable}\` field_row ON field_row.id = value_row.id
           WHERE response_row.scheme_code = ?
             AND REPLACE(REPLACE(LOWER(response_row.module_id), '-', ''), '_', '') LIKE '%newcg%'
-            AND CAST(value_row.\`${appIdColumn}\` AS CHAR) IN (${slice.map(() => "?").join(", ")})`,
+            AND CAST(field_row.\`${appIdColumn}\` AS CHAR) IN (${slice.map(() => "?").join(", ")})`,
         [String(scheme["code"]).toUpperCase(), ...slice],
       );
       for (const row of responseRows) {

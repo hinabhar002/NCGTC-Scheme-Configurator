@@ -179,16 +179,20 @@ CREATE TABLE scheme_response_values (
   \`row_number\` INT NULL,
   status VARCHAR(32) NOT NULL,
   validation_remarks LONGTEXT NULL,
-  applicant LONGTEXT NULL,
-  amount DECIMAL(30,8) NULL,
   created_at DATETIME(3) NOT NULL,
   updated_at DATETIME(3) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE scheme_response_values_test_scheme_test_module (
+  id VARCHAR(191) PRIMARY KEY,
+  applicant LONGTEXT NULL,
+  amount DECIMAL(30,8) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE scheme_response_value_field_registry (
   scheme_code VARCHAR(100) NOT NULL,
   module_key VARCHAR(100) NOT NULL,
   field_key VARCHAR(191) NOT NULL,
   field_type VARCHAR(64) NOT NULL,
+  table_name VARCHAR(64) NOT NULL,
   scheme_version INT NOT NULL,
   column_name VARCHAR(64) NOT NULL,
   mysql_type VARCHAR(64) NOT NULL,
@@ -224,11 +228,13 @@ VALUES
    '2026-06-15 10:30:00.000', '2026-06-15 10:30:00.000');
 INSERT INTO scheme_response_values
   (id, response_id, scheme_code, scheme_version, module_id, mli_id, channel_type,
-   status, applicant, amount, created_at, updated_at)
+   status, created_at, updated_at)
 VALUES
   ('response-restore-test', 'response-restore-test', 'TEST-SCHEME', 3,
-   'test-module-id', 'test-mli-id', 'portal', 'passed', 'Example Applicant', 125000,
+   'test-module-id', 'test-mli-id', 'portal', 'passed',
    '2026-06-15 10:30:00.000', '2026-06-15 10:30:00.000');
+INSERT INTO scheme_response_values_test_scheme_test_module (id, applicant, amount)
+VALUES ('response-restore-test', 'Example Applicant', 125000);
 `;
 }
 
@@ -286,7 +292,7 @@ async function assertRestoredRows(config, database) {
   const response = await run(
     "mysql",
     [...clientArgs(config, database), "--execute",
-      "SELECT CONCAT(r.id, '|', r.cgpan, '|', r.scheme_code, '|', r.scheme_version, '|', r.module_id, '|', r.mli_id, '|', r.status, '|', v.applicant, '|', v.amount, '|', JSON_UNQUOTE(JSON_EXTRACT(r.validation_messages, '$[0].message'))) FROM scheme_responses r INNER JOIN scheme_response_values v ON v.response_id = r.id;"],
+      "SELECT CONCAT(r.id, '|', r.cgpan, '|', r.scheme_code, '|', r.scheme_version, '|', r.module_id, '|', r.mli_id, '|', r.status, '|', typed_values.applicant, '|', typed_values.amount, '|', JSON_UNQUOTE(JSON_EXTRACT(r.validation_messages, '$[0].message'))) FROM scheme_responses r INNER JOIN scheme_response_values v ON v.response_id = r.id INNER JOIN scheme_response_values_test_scheme_test_module typed_values ON typed_values.id = v.id;"],
     config,
   );
   if (response !== "response-restore-test|CGPAN-RESTORE-TEST|TEST-SCHEME|3|test-module-id|test-mli-id|submitted|Example Applicant|125000|Validated") {

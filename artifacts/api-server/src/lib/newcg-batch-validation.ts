@@ -1,5 +1,5 @@
 import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
-import { responseValueColumnName } from "./mysql-response-values.ts";
+import { responseValueColumnName, responseValueTableName } from "./mysql-response-values.ts";
 
 export interface NewCgBatchInputRow {
   id: string;
@@ -387,10 +387,16 @@ function valueColumn(scheme: Record<string, unknown>, source: string): string {
   return `\`${responseValueColumnName(schemeCode, moduleKey, String(field["key"]), String(field["type"] || "Text"))}\``;
 }
 
+function valueTable(scheme: Record<string, unknown>, source: string): string {
+  const field = fieldForSource(scheme, source);
+  if (!field) throw new Error(`The scheme does not define a typed field for ${source}.`);
+  return `\`${responseValueTableName(String(scheme["code"] || ""), moduleKeyForFlow(String(field["flow"] || "General Submission")))}\``;
+}
+
 function eclgs5RowProcedureChecks(scheme: Record<string, unknown>): string {
   const value = (source: string) =>
     `NULLIF(TRIM(CAST((SELECT current_value.${valueColumn(scheme, source)}
-      FROM scheme_response_values current_value WHERE current_value.id = v_row_id) AS CHAR)), '')`;
+      FROM ${valueTable(scheme, source)} current_value WHERE current_value.id = v_row_id) AS CHAR)), '')`;
   const amount = value("SANCTION_AMOUNT");
   const fund = value("FUND_BASE_AMT");
   const nonFund = value("NON_FUND_BASE_AMT");
@@ -487,16 +493,17 @@ export function generateNewCgBatchProcedure(
     };
 
     const idColumn = valueColumn(scheme, "JANSAMARTH_ID");
+    const valuesTable = valueTable(scheme, "JANSAMARTH_ID");
     const amount = `NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "SANCTION_AMOUNT")} AS CHAR)), '')`;
     const airline = `UPPER(COALESCE(NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "AIRLINE_FLAG")} AS CHAR)), ''), ''))`;
     const entity = `UPPER(COALESCE(NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "TYPE_OF_ENTITY")} AS CHAR)), ''), ''))`;
     const duplicate = `IF EXISTS (
       SELECT 1 FROM scheme_submission_batch_rows a
-      INNER JOIN scheme_response_values av ON av.id = a.row_id
+      INNER JOIN ${valuesTable} av ON av.id = a.row_id
       INNER JOIN scheme_submission_batch_rows b
         ON a.batch_id = b.batch_id
        AND a.row_id < b.row_id
-      INNER JOIN scheme_response_values bv ON bv.id = b.row_id
+       INNER JOIN ${valuesTable} bv ON bv.id = b.row_id
        AND NULLIF(TRIM(CAST(av.${idColumn} AS CHAR)), '') =
            NULLIF(TRIM(CAST(bv.${idColumn} AS CHAR)), '')
       WHERE a.batch_id = p_batch_id
@@ -510,8 +517,8 @@ export function generateNewCgBatchProcedure(
 
     const aggregate = (predicate: string, referenceKey: string, cap: string, message: string) => `SELECT COALESCE(SUM(CAST(${amount} AS DECIMAL(20,2))), 0)
       INTO v_file_total
-       FROM scheme_submission_batch_rows r
-       INNER JOIN scheme_response_values value_row ON value_row.id = r.row_id
+        FROM scheme_submission_batch_rows r
+        INNER JOIN ${valuesTable} value_row ON value_row.id = r.row_id
        WHERE r.batch_id = p_batch_id AND r.validation_status = 'valid'
         AND ${predicate};
     SET v_existing_total = COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(v_reference_totals, ${procedureText(`$.${referenceKey}`)})) AS DECIMAL(20,2)), 0);

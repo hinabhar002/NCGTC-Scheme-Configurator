@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import { collectMysqlPhysicalMasters } from "./mysql-master-tables";
-import { collectMysqlResponseValueFields } from "./mysql-response-values.ts";
+import { collectMysqlResponseValueFields, responseValueTableName } from "./mysql-response-values.ts";
 import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
 import { validateModuleValidationQuery, type ValidationQuerySchema } from "./module-validation-query.ts";
 import { moduleIdPatterns } from "./scheme-validation-procedure";
@@ -44,10 +44,15 @@ function createClient(): OpenAI {
 
 function draftingContext(scheme: Record<string, unknown>, moduleId: string) {
   const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
-  const modules = new Map<string, { name: string; moduleIds: string[]; fields: Array<Record<string, unknown>> }>();
+  const modules = new Map<string, { name: string; moduleIds: string[]; tableName: string; fields: Array<Record<string, unknown>> }>();
   for (const field of fields) {
     const flow = String(field["flow"] || "").trim() || "General Submission";
-    const current = modules.get(flow) || { name: flow, moduleIds: moduleIdPatterns(flow), fields: [] };
+    const current = modules.get(flow) || {
+      name: flow,
+      moduleIds: moduleIdPatterns(flow),
+      tableName: responseValueTableName(String(scheme["code"] || ""), moduleKeyForFlow(flow)),
+      fields: [],
+    };
     current.fields.push({ key: field["key"], label: field["label"], type: field["type"] });
     modules.set(flow, current);
   }
@@ -66,8 +71,11 @@ function draftingContext(scheme: Record<string, unknown>, moduleId: string) {
       "created_at", "updated_at",
     ],
   };
+  for (const module of modules.values()) {
+    schema[module.tableName] = ["id"];
+  }
   for (const field of collectMysqlResponseValueFields([scheme])) {
-    schema["scheme_response_values"]!.push(field.columnName);
+    schema[field.tableName]!.push(field.columnName);
     const target = Array.from(modules.values()).find((item) =>
       item.fields.some((entry) => String(entry["key"]) === field.fieldKey &&
         moduleKeyForFlow(item.name) === field.moduleKey),
@@ -95,9 +103,10 @@ Query rules:
 - Only these functions: ABS, CEIL, CHAR_LENGTH, COALESCE, CONVERT, CURDATE, CURRENT_DATE, FLOOR, IFNULL, LENGTH, LOWER, NULLIF, ROUND, TRIM, UPPER. CAST is also allowed.
 - Today's date is CURRENT_DATE. Cast a submitted date with CAST(... AS DATE) before comparing.
 - Variables available: p_stage_id, p_scheme_code, p_module_id.
-- Current staged values are individual typed columns in scheme_response_values, aliased current_response. Use current_response.<field column> and always filter current_response.id = p_stage_id.
+- Current staged values are individual typed columns in the target module's scheme_response_values_<scheme>_<module> table. That table is listed below with the field columns. Alias it current_response and always filter current_response.id = p_stage_id.
+- The shared scheme_response_values table stores staging metadata, status, and remarks. Do not use it for field values.
 - Each field lists its physical column beside its key. Cast numbers with CAST(... AS DECIMAL(30,8)).
-- Earlier accepted submissions use scheme_responses joined to scheme_response_values through prior_value.response_id = prior_response.id. Filter prior_response.scheme_code = p_scheme_code and prior_response.module_id IN (the module's ids); require prior_value.status = 'passed'. Claim approvals also require prior_response.approval_decision = 'approved'.
+- Earlier accepted submissions use scheme_responses joined to scheme_response_values through prior_value.response_id = prior_response.id. Filter prior_response.scheme_code = p_scheme_code and prior_response.module_id IN (the module's ids); require prior_value.status = 'passed'. Join the listed source-module values table on prior_response.id to read earlier fields. Claim approvals also require prior_response.approval_decision = 'approved'.
 - Avoid JSON payload expressions. The generated query is stored as plain text and checked against the current MySQL schema before it is saved.
 - Do not add conditions the rule did not ask for. Never invent field keys.
 ruleName is short. failureMessage tells the MLI user what to fix. explanation is one or two plain sentences saying exactly what gets blocked.
