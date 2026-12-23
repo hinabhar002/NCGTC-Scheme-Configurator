@@ -1,3 +1,6 @@
+import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
+import { responseValueColumnName } from "./mysql-response-values.ts";
+
 export interface NewCgBatchInputRow {
   id: string;
   rowNumber: number | null;
@@ -370,18 +373,24 @@ function procedureText(value: string): string {
   return `CONVERT(0x${hex || "00"} USING utf8mb4)`;
 }
 
-function jsonPath(scheme: Record<string, unknown>, source: string): string {
+function fieldForSource(scheme: Record<string, unknown>, source: string): Record<string, unknown> | undefined {
   const key = fieldKeyForSource(scheme, source);
-  return `$.${JSON.stringify(key)}`;
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  return fields.find((field) => String(field["key"] || "") === key);
 }
 
-function jsonValue(alias: string, path: string): string {
-  return `NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${alias}.payload, ${procedureText(path)}))), '')`;
+function valueColumn(scheme: Record<string, unknown>, source: string): string {
+  const field = fieldForSource(scheme, source);
+  if (!field) throw new Error(`The scheme does not define a typed field for ${source}.`);
+  const schemeCode = String(scheme["code"] || "").toUpperCase();
+  const moduleKey = moduleKeyForFlow(String(field["flow"] || "General Submission"));
+  return `\`${responseValueColumnName(schemeCode, moduleKey, String(field["key"]), String(field["type"] || "Text"))}\``;
 }
 
 function eclgs5RowProcedureChecks(scheme: Record<string, unknown>): string {
   const value = (source: string) =>
-    `NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(v_payload, ${procedureText(jsonPath(scheme, source))}))), '')`;
+    `NULLIF(TRIM(CAST((SELECT current_value.${valueColumn(scheme, source)}
+      FROM scheme_response_values current_value WHERE current_value.id = v_row_id) AS CHAR)), '')`;
   const amount = value("SANCTION_AMOUNT");
   const fund = value("FUND_BASE_AMT");
   const nonFund = value("NON_FUND_BASE_AMT");
@@ -477,19 +486,21 @@ export function generateNewCgBatchProcedure(
        WHERE batch_id = p_batch_id;`,
     };
 
-    const idPath = procedureText(jsonPath(scheme, "JANSAMARTH_ID"));
-    const amount = jsonValue("r", jsonPath(scheme, "SANCTION_AMOUNT"));
-    const airline = `UPPER(COALESCE(${jsonValue("r", jsonPath(scheme, "AIRLINE_FLAG"))}, ''))`;
-    const entity = `UPPER(COALESCE(${jsonValue("r", jsonPath(scheme, "TYPE_OF_ENTITY"))}, ''))`;
+    const idColumn = valueColumn(scheme, "JANSAMARTH_ID");
+    const amount = `NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "SANCTION_AMOUNT")} AS CHAR)), '')`;
+    const airline = `UPPER(COALESCE(NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "AIRLINE_FLAG")} AS CHAR)), ''), ''))`;
+    const entity = `UPPER(COALESCE(NULLIF(TRIM(CAST(value_row.${valueColumn(scheme, "TYPE_OF_ENTITY")} AS CHAR)), ''), ''))`;
     const duplicate = `IF EXISTS (
       SELECT 1 FROM scheme_submission_batch_rows a
+      INNER JOIN scheme_response_values av ON av.id = a.row_id
       INNER JOIN scheme_submission_batch_rows b
         ON a.batch_id = b.batch_id
        AND a.row_id < b.row_id
-       AND ${`NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(a.payload, ${idPath}))), '')`} =
-           ${`NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(b.payload, ${idPath}))), '')`}
+      INNER JOIN scheme_response_values bv ON bv.id = b.row_id
+       AND NULLIF(TRIM(CAST(av.${idColumn} AS CHAR)), '') =
+           NULLIF(TRIM(CAST(bv.${idColumn} AS CHAR)), '')
       WHERE a.batch_id = p_batch_id
-        AND ${`NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(a.payload, ${idPath}))), '')`} IS NOT NULL
+        AND NULLIF(TRIM(CAST(av.${idColumn} AS CHAR)), '') IS NOT NULL
     ) THEN
       UPDATE scheme_submission_batches
          SET file_messages = JSON_ARRAY_APPEND(COALESCE(file_messages, JSON_ARRAY()), '$',
@@ -499,8 +510,9 @@ export function generateNewCgBatchProcedure(
 
     const aggregate = (predicate: string, referenceKey: string, cap: string, message: string) => `SELECT COALESCE(SUM(CAST(${amount} AS DECIMAL(20,2))), 0)
       INTO v_file_total
-      FROM scheme_submission_batch_rows r
-      WHERE r.batch_id = p_batch_id AND r.validation_status = 'valid'
+       FROM scheme_submission_batch_rows r
+       INNER JOIN scheme_response_values value_row ON value_row.id = r.row_id
+       WHERE r.batch_id = p_batch_id AND r.validation_status = 'valid'
         AND ${predicate};
     SET v_existing_total = COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(v_reference_totals, ${procedureText(`$.${referenceKey}`)})) AS DECIMAL(20,2)), 0);
     IF v_existing_total + v_file_total >= ${cap} THEN
@@ -536,7 +548,6 @@ export function generateNewCgBatchProcedure(
   BEGIN
     DECLARE v_done TINYINT DEFAULT 0;
     DECLARE v_row_id VARCHAR(191);
-    DECLARE v_payload JSON;
     DECLARE v_row_messages JSON;
     DECLARE v_error VARCHAR(512);
     DECLARE v_reference_totals JSON;
@@ -544,7 +555,7 @@ export function generateNewCgBatchProcedure(
     DECLARE v_file_total DECIMAL(20,2) DEFAULT 0;
     DECLARE v_existing_total DECIMAL(20,2) DEFAULT 0;
     DECLARE batch_rows CURSOR FOR
-      SELECT row_id, payload, validation_messages
+      SELECT row_id, validation_messages
         FROM scheme_submission_batch_rows
        WHERE batch_id = p_batch_id
        ORDER BY source_row_number, row_id;
@@ -559,7 +570,7 @@ export function generateNewCgBatchProcedure(
 
     OPEN batch_rows;
     validate_loop: LOOP
-      FETCH batch_rows INTO v_row_id, v_payload, v_row_messages;
+      FETCH batch_rows INTO v_row_id, v_row_messages;
       IF v_done = 1 THEN LEAVE validate_loop; END IF;
       SET v_row_messages = COALESCE(v_row_messages, JSON_ARRAY());
       SET v_error = NULL;
@@ -571,13 +582,18 @@ export function generateNewCgBatchProcedure(
             SET v_row_messages = JSON_ARRAY_APPEND(v_row_messages, '$', v_error);
           END IF;
         END;
-        CALL \`sp_validate_newcg\`(p_scheme_code, p_module_id, v_payload);
+        CALL \`sp_validate_newcg\`(p_scheme_code, p_module_id, v_row_id);
       END;
       ${eclgs5Checks}
       UPDATE scheme_submission_batch_rows
          SET validation_messages = v_row_messages,
              validation_status = IF(JSON_LENGTH(v_row_messages) = 0, 'valid', 'invalid')
        WHERE batch_id = p_batch_id AND row_id = v_row_id;
+      UPDATE scheme_response_values
+         SET status = IF(JSON_LENGTH(v_row_messages) = 0, 'passed', 'failed'),
+             validation_remarks = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v_row_messages, '$')), '[]'),
+             updated_at = UTC_TIMESTAMP(3)
+       WHERE id = v_row_id;
     END LOOP;
     CLOSE batch_rows;
 

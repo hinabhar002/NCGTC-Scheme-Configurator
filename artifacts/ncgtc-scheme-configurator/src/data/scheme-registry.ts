@@ -42,11 +42,12 @@ export async function previewModuleValidation(
   scheme: object,
   queryText: string,
   failureMessage: string,
+  moduleId: string,
 ): Promise<ModuleValidationPreview> {
   const response = await fetch(`${API_BASE_PATH}/scheme-registry/module-validation-preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scheme, queryText, failureMessage }),
+    body: JSON.stringify({ scheme, queryText, failureMessage, moduleId }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: string } | null;

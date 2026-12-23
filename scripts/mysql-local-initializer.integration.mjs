@@ -8,6 +8,8 @@ import path from "node:path";
 import process from "node:process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { moduleKeyForFlow } from "../artifacts/api-server/src/lib/mysql-module-response-tables.ts";
+import { responseValueColumnName } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -23,11 +25,14 @@ const coreTables = [
   "mli_master",
   "scheme_mli_access",
   "scheme_responses",
+  "scheme_response_values",
+  "scheme_response_value_field_registry",
   "scheme_submission_batches",
   "scheme_submission_batch_rows",
   "scheme_response_sequences",
   "scheme_validation_procedure_registry",
   "scheme_module_validations",
+  "scheme_module_validation_test_cases",
   "mli_user",
   "module_response_table_registry",
   "scheme_module_field_columns",
@@ -369,11 +374,25 @@ async function saveFixture(api, db) {
     [staged.batchId, "local-init-batch-row-2"],
   );
   assert.equal(invalidStatus[0].validation_status, "invalid");
+  const [invalidStage] = await db.execute(
+    "SELECT status, validation_remarks, response_id FROM scheme_response_values WHERE id = ? AND batch_id = ?",
+    ["local-init-batch-row-2", staged.batchId],
+  );
+  assert.equal(invalidStage[0].status, "failed");
+  assert.ok(invalidStage[0].validation_remarks, "failed staged values must retain validation remarks");
+  assert.equal(invalidStage[0].response_id, null, "failed staged rows must not link to an accepted response");
   const [invalidResponses] = await db.execute(
     "SELECT id FROM scheme_responses WHERE id = ?",
     ["local-init-batch-row-2"],
   );
   assert.equal(invalidResponses.length, 0, "an invalid staged row must never be saved as an accepted response");
+  const [passedStage] = await db.execute(
+    "SELECT status, response_id, batch_id FROM scheme_response_values WHERE id = ?",
+    ["local-init-batch-row-1"],
+  );
+  assert.equal(passedStage[0].status, "passed");
+  assert.equal(passedStage[0].response_id, "local-init-batch-row-1");
+  assert.equal(passedStage[0].batch_id, staged.batchId, "the promoted row must retain its source batch link");
 
   const rollbackValidation = await fetch(`${api.baseUrl}/submissions/batches/validate`, {
     method: "POST",
@@ -443,6 +462,19 @@ async function removeDynamicStructures(db) {
 
 async function assertInitializedStructures(db, api) {
   const names = await tableNames(db);
+  const [legacyPayloadColumns] = await db.query(
+    `SELECT TABLE_NAME, COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND COLUMN_NAME IN ('payload', 'sample_payload')
+        AND TABLE_NAME IN ('scheme_responses', 'scheme_submission_batch_rows', 'scheme_module_validation_test_cases')`,
+  );
+  assert.equal(legacyPayloadColumns.length, 0, "canonical response and validation tables must store values in typed columns");
+  const [newCgColumns] = await db.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'newcg_response'`,
+  );
+  assert.equal(newCgColumns.some((row) => String(row.COLUMN_NAME) === "payload"), false);
   const [moduleRows] = await db.query(
     "SELECT module_key, table_name FROM module_response_table_registry ORDER BY module_key",
   );
@@ -507,6 +539,105 @@ async function assertInitializedStructures(db, api) {
   assert.equal(registry.mlis[0].users[0].id, "local-init-test-user");
 }
 
+async function prepareLegacyPayloadFixture(db) {
+  const scheme = {
+    code: "LEGACY-MIGRATION",
+    id: "legacy-migration",
+    name: "Legacy payload migration fixture",
+    status: "published",
+    fields: [
+      { id: "cgpan", key: "cgpan", label: "CGPAN", type: "Text", flow: "New CG" },
+      { id: "loan-amount", key: "loan_amount", label: "Loan amount", type: "Currency", flow: "New CG" },
+    ],
+  };
+  await db.query(`
+    CREATE TABLE scheme_master (
+      scheme_code VARCHAR(100) PRIMARY KEY,
+      scheme_id VARCHAR(191) NOT NULL,
+      name VARCHAR(255) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      current_version INT NOT NULL DEFAULT 1,
+      data JSON NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.execute(
+    `INSERT INTO scheme_master (scheme_code, scheme_id, name, status, current_version, data)
+     VALUES (?, ?, ?, ?, 1, ?)`,
+    ["LEGACY-MIGRATION", "legacy-migration", scheme.name, "published", JSON.stringify(scheme)],
+  );
+  await db.query(`
+    CREATE TABLE scheme_responses (
+      id VARCHAR(191) PRIMARY KEY,
+      cgpan VARCHAR(191) NULL,
+      scheme_code VARCHAR(100) NOT NULL,
+      scheme_version INT NOT NULL,
+      module_id VARCHAR(191) NOT NULL,
+      mli_id VARCHAR(191) NULL,
+      channel_type VARCHAR(32) NOT NULL,
+      source_name VARCHAR(255) NULL,
+      \`row_number\` INT NULL,
+      payload JSON NOT NULL,
+      validation_messages JSON NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      approval_decision VARCHAR(16) NULL,
+      approval_decided_at DATETIME(3) NULL,
+      approval_decided_by VARCHAR(120) NULL,
+      submitted_at DATETIME(3) NOT NULL,
+      created_at DATETIME(3) NOT NULL,
+      KEY idx_response_scheme_module (scheme_code, module_id, submitted_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.execute(
+    `INSERT INTO scheme_responses
+      (id, cgpan, scheme_code, scheme_version, module_id, channel_type, payload,
+       validation_messages, status, submitted_at, created_at)
+     VALUES (?, ?, ?, 1, ?, 'form', ?, JSON_ARRAY(), 'submitted', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))`,
+    [
+      "legacy-migration-response",
+      "CGPAN-LEGACY-MIGRATION-000001",
+      "LEGACY-MIGRATION",
+      "scheme-workflow-new-cg",
+      JSON.stringify({ cgpan: "CGPAN-LEGACY-MIGRATION-000001", loan_amount: 42000 }),
+    ],
+  );
+}
+
+async function assertLegacyPayloadMigrated(db) {
+  const cgpanColumn = responseValueColumnName(
+    "LEGACY-MIGRATION",
+    moduleKeyForFlow("New CG"),
+    "cgpan",
+    "Text",
+  );
+  const amountColumn = responseValueColumnName(
+    "LEGACY-MIGRATION",
+    moduleKeyForFlow("New CG"),
+    "loan_amount",
+    "Currency",
+  );
+  const [rows] = await db.execute(
+    `SELECT response_id, status, \`${cgpanColumn}\` AS cgpan, \`${amountColumn}\` AS loan_amount
+       FROM scheme_response_values WHERE id = ?`,
+    ["legacy-migration-response"],
+  );
+  assert.equal(rows.length, 1, "an existing JSON response must migrate into the common value table");
+  assert.equal(rows[0].response_id, "legacy-migration-response");
+  assert.equal(rows[0].status, "passed");
+  assert.equal(rows[0].cgpan, "CGPAN-LEGACY-MIGRATION-000001");
+  assert.equal(Number(rows[0].loan_amount), 42000);
+  const [payloadColumns] = await db.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_responses' AND COLUMN_NAME = 'payload'`,
+  );
+  assert.equal(payloadColumns.length, 0, "legacy JSON columns must be removed only after the migration");
+  const [moduleRows] = await db.execute(
+    `SELECT \`${amountColumn}\` AS loan_amount FROM newcg_response WHERE response_id = ?`,
+    ["legacy-migration-response"],
+  );
+  assert.equal(Number(moduleRows[0]?.loan_amount), 42000, "legacy response data must also backfill into the module table");
+}
+
 async function main() {
   const config = testConfig();
   if (!config) return;
@@ -540,8 +671,10 @@ async function main() {
     databaseCreated = true;
 
     testDb = await mysql.createConnection({ ...config, database, multipleStatements: true });
+    await prepareLegacyPayloadFixture(testDb);
     api = await startApi(database, emptyEnvFile);
     await assertCoreSchema(testDb);
+    await assertLegacyPayloadMigrated(testDb);
 
     await saveFixture(api, testDb);
     await stopApi(api);

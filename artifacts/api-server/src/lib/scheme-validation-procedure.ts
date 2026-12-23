@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { validateModuleValidationQuery, type ValidationQuerySchema } from "./module-validation-query.ts";
+import { responseValueColumnName } from "./mysql-response-values.ts";
+import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
 
 interface PlainRule {
   operator: "required" | "min" | "max" | "greaterThan" | "lessThan" | "between";
@@ -131,9 +133,11 @@ function sqlText(value: string): string {
   return `CONVERT(0x${hex || "00"} USING utf8mb4)`;
 }
 
-function jsonValueExpression(key: string, payloadExpression = "p_payload"): string {
-  const path = `$.${JSON.stringify(key)}`;
-  return `JSON_UNQUOTE(JSON_EXTRACT(${payloadExpression}, ${sqlText(path)}))`;
+function responseValueExpression(field: SchemeFieldLike, schemeCode: string, alias = "current_response"): string {
+  const key = String(field["key"] || "");
+  const flow = String(field["flow"] || "General Submission");
+  const column = responseValueColumnName(schemeCode, moduleKeyForFlow(flow), key, String(field["type"] || "Text"));
+  return `${alias}.\`${column}\``;
 }
 
 function signalStatement(message: string): string {
@@ -180,7 +184,6 @@ function moduleRuleConditions(
   targetFields: SchemeFieldLike[],
   allFields: SchemeFieldLike[],
   schemeCode: string,
-  payloadExpression = "p_payload",
 ): string[] {
   const conditions = Array.isArray(rule["conditions"]) ? rule["conditions"] as ModuleValidationConditionLike[] : [];
   if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} needs at least one condition.`);
@@ -191,7 +194,7 @@ function moduleRuleConditions(
       const fieldKey = String(condition["fieldKey"] || "");
       const field = targetFieldMap.get(fieldKey);
       if (!field) throw new Error(`Module validation ${String(rule["name"] || "")} references a current field outside its target module.`);
-      const expression = jsonValueExpression(fieldKey, payloadExpression);
+       const expression = responseValueExpression(field, schemeCode);
       return compareExpression(expression, condition["operator"], condition["value"], String(field["type"] || "Text"), `Module validation ${String(rule["name"] || "")}`);
     }
     if (condition["kind"] === "priorApproval") {
@@ -214,16 +217,21 @@ function moduleRuleConditions(
       if (targetFlow && sourceFlow === targetFlow) {
         throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier claim module.`);
       }
-      const currentExpression = jsonValueExpression(currentMatchKey, payloadExpression);
+       const currentExpression = responseValueExpression(currentMatchField, schemeCode);
+       const sourceCgpanField = sourceFields.find(isCgpanField)!;
+       const sourceCgpanExpression = responseValueExpression(sourceCgpanField, schemeCode, "prior_value");
       const predicates = [
         `prior_response.scheme_code = ${sqlText(schemeCode)}`,
         `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
         `prior_response.approval_decision = 'approved'`,
-        `prior_response.cgpan = ${currentExpression}`,
+        `prior_value.status = 'passed'`,
+         `${sourceCgpanExpression} = ${currentExpression}`,
         `${currentExpression} IS NOT NULL`,
         `TRIM(${currentExpression}) <> ''`,
       ];
-      return `EXISTS (SELECT 1 FROM scheme_responses prior_response WHERE ${predicates.join(" AND ")} LIMIT 1)`;
+       return `EXISTS (SELECT 1 FROM scheme_responses prior_response
+         INNER JOIN scheme_response_values prior_value ON prior_value.response_id = prior_response.id
+        WHERE ${predicates.join(" AND ")} LIMIT 1)`;
     }
     if (condition["kind"] !== "priorResponse") {
       throw new Error(`Module validation ${String(rule["name"] || "")} has an unsupported condition type.`);
@@ -245,11 +253,12 @@ function moduleRuleConditions(
     if (targetFlow && sourceFlow === targetFlow) {
       throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier module.`);
     }
-    const currentExpression = jsonValueExpression(currentMatchKey, payloadExpression);
-    const sourceExpression = `JSON_UNQUOTE(JSON_EXTRACT(prior_response.payload, ${sqlText(`$.${JSON.stringify(sourceMatchKey)}`)}))`;
+     const currentExpression = responseValueExpression(currentMatchField, schemeCode);
+     const sourceExpression = responseValueExpression(sourceMatchField, schemeCode, "prior_value");
     const predicates = [
       `prior_response.scheme_code = ${sqlText(schemeCode)}`,
       `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
+      `prior_value.status = 'passed'`,
       `${currentExpression} IS NOT NULL`,
       `TRIM(${currentExpression}) <> ''`,
       `${sourceExpression} = ${currentExpression}`,
@@ -258,7 +267,7 @@ function moduleRuleConditions(
     if (sourceFieldKey) {
       const sourceField = sourceFieldMap.get(sourceFieldKey);
       if (!sourceField) throw new Error(`Module validation ${String(rule["name"] || "")} references an unknown field in its earlier module.`);
-      const earlierExpression = `JSON_UNQUOTE(JSON_EXTRACT(prior_response.payload, ${sqlText(`$.${JSON.stringify(sourceFieldKey)}`)}))`;
+       const earlierExpression = responseValueExpression(sourceField, schemeCode, "prior_value");
       predicates.push(compareExpression(
         earlierExpression,
         condition["sourceOperator"],
@@ -267,8 +276,48 @@ function moduleRuleConditions(
         `Module validation ${String(rule["name"] || "")}`,
       ));
     }
-    return `EXISTS (SELECT 1 FROM scheme_responses prior_response WHERE ${predicates.join(" AND ")} LIMIT 1)`;
+     return `EXISTS (SELECT 1 FROM scheme_responses prior_response
+       INNER JOIN scheme_response_values prior_value ON prior_value.response_id = prior_response.id
+      WHERE ${predicates.join(" AND ")} LIMIT 1)`;
   });
+}
+
+export function rewriteLegacyPayloadQuery(
+  query: string,
+  targetFields: SchemeFieldLike[],
+  schemeCode: string,
+): string {
+  const expression = /JSON_(?:UNQUOTE\s*\(\s*)?JSON_EXTRACT\s*\(\s*p_payload\s*,\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)\s*\)?/gi;
+  let changed = false;
+  const rewritten = query.replace(expression, (_match, _quote: string, path: string) => {
+    const normalizedPath = String(path).replaceAll("\\'", "'").replaceAll('\\"', '"');
+    if (!normalizedPath.startsWith("$.")) throw new Error("Legacy p_payload validation must use a direct field key.");
+    const pathKey = normalizedPath.slice(2);
+    let key = pathKey;
+    if (pathKey.startsWith('"') && pathKey.endsWith('"')) {
+      try {
+        key = JSON.parse(pathKey) as string;
+      } catch {
+        throw new Error("A legacy p_payload field path is not valid JSON.");
+      }
+    }
+    const field = targetFields.find((candidate) => String(candidate["key"] || "") === key);
+    if (!field) throw new Error(`The legacy validation query references unknown current field ${key}.`);
+    changed = true;
+    return responseValueExpression(field, schemeCode);
+  });
+  if (!changed) {
+    if (!/\bp_stage_id\b/i.test(rewritten) || !/\bscheme_response_values\b/i.test(rewritten)) {
+      throw new Error("Validation queries must read the staged row from scheme_response_values using p_stage_id.");
+    }
+    return rewritten;
+  }
+  const join = " INNER JOIN scheme_response_values current_response ON current_response.id = p_stage_id ";
+  const whereIndex = rewritten.search(/\bWHERE\b/i);
+  const withStageJoin = whereIndex >= 0
+    ? `${rewritten.slice(0, whereIndex)}${join}${rewritten.slice(whereIndex)}`
+    : `${rewritten}${join}WHERE current_response.id = p_stage_id`;
+  return withStageJoin;
 }
 
 export function moduleValidationTestStatement(
@@ -289,7 +338,14 @@ export function moduleValidationTestStatement(
   if (!String(rule["failureMessage"] || "").trim()) throw new Error("Enter a block message before testing this validation.");
 
   if (typeof rule["queryText"] === "string") {
-    return { kind: "query", queryText: rule["queryText"].trim() };
+    return {
+      kind: "query",
+      queryText: rewriteLegacyPayloadQuery(
+        rule["queryText"].trim(),
+        fieldsForFlow(fields, targetFlow),
+        schemeCode,
+      ),
+    };
   }
 
   const conditions = moduleRuleConditions(
@@ -297,12 +353,12 @@ export function moduleValidationTestStatement(
     fieldsForFlow(fields, targetFlow),
     fields,
     schemeCode,
-    "CAST(? AS JSON)",
   );
   if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || "")} needs at least one condition.`);
   return {
     kind: "conditions",
-    queryText: `SELECT 1 FROM DUAL WHERE NOT (${conditions.join(" AND ")})`,
+    queryText: `SELECT 1 FROM scheme_response_values current_response
+      WHERE current_response.id = p_stage_id AND NOT (${conditions.join(" AND ")})`,
   };
 }
 
@@ -318,11 +374,16 @@ function moduleRuleStatement(
   const queryText = String(rule["queryText"] || "").trim();
   if (queryText) {
     if (!querySchema) throw new Error("A current MySQL application schema is required to compile module validation queries.");
-    const query = validateModuleValidationQuery(queryText, querySchema);
+    const query = validateModuleValidationQuery(
+      rewriteLegacyPayloadQuery(queryText, targetFields, schemeCode),
+      querySchema,
+    );
     return `IF EXISTS (${query}) THEN ${signalStatement(message)} END IF;`;
   }
-  const conditions = moduleRuleConditions(rule, targetFields, allFields, schemeCode);
-  return `IF NOT (${conditions.join(" AND ")}) THEN ${signalStatement(message)} END IF;`;
+   const conditions = moduleRuleConditions(rule, targetFields, allFields, schemeCode);
+   return `IF EXISTS (SELECT 1 FROM scheme_response_values current_response
+     WHERE current_response.id = p_stage_id AND NOT (${conditions.join(" AND ")}))
+     THEN ${signalStatement(message)} END IF;`;
 }
 
 export function moduleIdPatterns(flow: string): string[] {
@@ -335,11 +396,15 @@ export function moduleIdPatterns(flow: string): string[] {
   return Array.from(aliases);
 }
 
-function validationStatements(field: SchemeFieldLike): string[] {
+function validationStatements(field: SchemeFieldLike, schemeCode: string): string[] {
   const key = String(field["key"] || "");
   if (!key) return [];
   const label = String(field["label"] || key);
-  const expression = jsonValueExpression(key);
+  const expression = responseValueExpression(field, schemeCode);
+  const fail = (condition: string, message: string) =>
+    `IF EXISTS (SELECT 1 FROM scheme_response_values current_response
+      WHERE current_response.id = p_stage_id AND (${condition}))
+      THEN ${signalStatement(message)} END IF;`;
   const custom = typeof field["customValidation"] === "string" ? field["customValidation"] : "";
   const parsed = parseCustomValidation(custom, String(field["type"] || "Text"));
   if (parsed.errors.length) throw new Error(`Validation for ${label}: ${parsed.errors.join(" ")}`);
@@ -347,22 +412,22 @@ function validationStatements(field: SchemeFieldLike): string[] {
   for (const rule of parsed.rules) {
     const message = `Custom validation failed for ${label}: ${rule.operator}.`;
     if (rule.operator === "required") {
-      statements.push(`IF ${expression} IS NULL OR TRIM(${expression}) = '' THEN ${signalStatement(message)} END IF;`);
+      statements.push(fail(`${expression} IS NULL OR TRIM(${expression}) = ''`, message));
       continue;
     }
     if (rule.measure === "length") {
       const length = `CHAR_LENGTH(COALESCE(${expression}, ''))`;
-      if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} < ${rule.value} THEN ${signalStatement(message)} END IF;`);
-      if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${length} > ${rule.value} THEN ${signalStatement(message)} END IF;`);
-      if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${length} < ${rule.value} OR ${length} > ${rule.upperValue}) THEN ${signalStatement(message)} END IF;`);
+      if (rule.operator === "min") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${length} < ${rule.value}`, message));
+      if (rule.operator === "max") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${length} > ${rule.value}`, message));
+      if (rule.operator === "between") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND (${length} < ${rule.value} OR ${length} > ${rule.upperValue})`, message));
       continue;
     }
     const number = `CAST(${expression} AS DECIMAL(30,8))`;
-    if (rule.operator === "min") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} < ${rule.value} THEN ${signalStatement(message)} END IF;`);
-    if (rule.operator === "max") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} > ${rule.value} THEN ${signalStatement(message)} END IF;`);
-    if (rule.operator === "greaterThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} <= ${rule.value} THEN ${signalStatement(message)} END IF;`);
-    if (rule.operator === "lessThan") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND ${number} >= ${rule.value} THEN ${signalStatement(message)} END IF;`);
-    if (rule.operator === "between") statements.push(`IF ${expression} IS NOT NULL AND ${expression} <> '' AND (${number} < ${rule.value} OR ${number} > ${rule.upperValue}) THEN ${signalStatement(message)} END IF;`);
+    if (rule.operator === "min") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${number} < ${rule.value}`, message));
+    if (rule.operator === "max") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${number} > ${rule.value}`, message));
+    if (rule.operator === "greaterThan") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${number} <= ${rule.value}`, message));
+    if (rule.operator === "lessThan") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND ${number} >= ${rule.value}`, message));
+    if (rule.operator === "between") statements.push(fail(`${expression} IS NOT NULL AND ${expression} <> '' AND (${number} < ${rule.value} OR ${number} > ${rule.upperValue})`, message));
   }
   return statements;
 }
@@ -472,7 +537,7 @@ export function generateValidationProcedures(
   return Array.from(grouped.entries()).map(([name, branches]) => {
     const branchSql = branches.map((branch, index) => {
       const tests = [
-        ...branch.fields.flatMap(validationStatements),
+        ...branch.fields.flatMap((field) => validationStatements(field, branch.schemeCode)),
         ...branch.moduleValidations.map((rule) => moduleRuleStatement(
           rule,
           branch.fields,
@@ -487,7 +552,7 @@ export function generateValidationProcedures(
       return `${keyword} p_scheme_code = ${sqlText(branch.schemeCode)} AND p_module_id IN (${aliases}) THEN\n    ${statements}`;
     }).join("\n  ");
     const fallback = signalStatement("No scheme validation branch is configured for this module.");
-    const sql = `CREATE PROCEDURE \`${name}\`(IN p_scheme_code VARCHAR(100), IN p_module_id VARCHAR(191), IN p_payload JSON)\nBEGIN\n  DECLARE v_message VARCHAR(128);\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND`;
+    const sql = `CREATE PROCEDURE \`${name}\`(IN p_scheme_code VARCHAR(100), IN p_module_id VARCHAR(191), IN p_stage_id VARCHAR(191))\nBEGIN\n  DECLARE v_message VARCHAR(128);\n  IF NOT EXISTS (SELECT 1 FROM scheme_response_values WHERE id = p_stage_id AND scheme_code = p_scheme_code AND module_id = p_module_id) THEN\n    ${fallback}\n  END IF;\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND`;
     return { name, sql };
   });
 }

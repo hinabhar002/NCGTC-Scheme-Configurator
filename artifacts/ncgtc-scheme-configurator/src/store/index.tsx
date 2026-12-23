@@ -216,23 +216,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!active) return;
         setSubmissions((previous) => {
           const existing = new Map(previous.map((submission) => [submission.id, submission]));
-          records.forEach((record) => existing.set(record.id, {
-            id: record.id,
-            cgpan: record.cgpan || undefined,
-            schemeCode: record.schemeCode,
-            moduleId: record.moduleId,
-            mliId: record.mliId || undefined,
-            channelType: record.channelType,
-            sourceName: record.sourceName || undefined,
-            rowNumber: record.rowNumber || undefined,
-            values: record.values,
-            validationMessages: record.validationMessages,
-            status: record.status,
-            approvalDecision: record.approvalDecision ?? null,
-            approvalDecidedAt: record.approvalDecidedAt ?? null,
-            approvalDecidedBy: record.approvalDecidedBy ?? null,
-            submittedAt: record.submittedAt,
-          }));
+          records.forEach((record) => {
+            if (record.status === 'failed') return;
+            existing.set(record.id, {
+              id: record.id,
+              cgpan: record.cgpan || undefined,
+              schemeCode: record.schemeCode,
+              moduleId: record.moduleId,
+              mliId: record.mliId || undefined,
+              channelType: record.channelType,
+              sourceName: record.sourceName || undefined,
+              rowNumber: record.rowNumber || undefined,
+              values: record.values,
+              validationMessages: record.validationMessages,
+              status: record.status,
+              approvalDecision: record.approvalDecision ?? null,
+              approvalDecidedAt: record.approvalDecidedAt ?? null,
+              approvalDecidedBy: record.approvalDecidedBy ?? null,
+              submittedAt: record.submittedAt,
+            });
+          });
           return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
         });
       })
@@ -401,23 +404,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const records = await fetchSchemeSubmissions(filters);
     setSubmissions((previous) => {
       const existing = new Map(previous.map((submission) => [submission.id, submission]));
-      records.forEach((record) => existing.set(record.id, {
-        id: record.id,
-        cgpan: record.cgpan || undefined,
-        schemeCode: record.schemeCode,
-        moduleId: record.moduleId,
-        mliId: record.mliId || undefined,
-        channelType: record.channelType,
-        sourceName: record.sourceName || undefined,
-        rowNumber: record.rowNumber || undefined,
-        values: record.values,
-        validationMessages: record.validationMessages,
-        status: record.status,
-        approvalDecision: record.approvalDecision ?? null,
-        approvalDecidedAt: record.approvalDecidedAt ?? null,
-        approvalDecidedBy: record.approvalDecidedBy ?? null,
-        submittedAt: record.submittedAt,
-      }));
+      records.forEach((record) => {
+        if (record.status === 'failed') return;
+        existing.set(record.id, {
+          id: record.id,
+          cgpan: record.cgpan || undefined,
+          schemeCode: record.schemeCode,
+          moduleId: record.moduleId,
+          mliId: record.mliId || undefined,
+          channelType: record.channelType,
+          sourceName: record.sourceName || undefined,
+          rowNumber: record.rowNumber || undefined,
+          values: record.values,
+          validationMessages: record.validationMessages,
+          status: record.status,
+          approvalDecision: record.approvalDecision ?? null,
+          approvalDecidedAt: record.approvalDecidedAt ?? null,
+          approvalDecidedBy: record.approvalDecidedBy ?? null,
+          submittedAt: record.submittedAt,
+        });
+      });
       return Array.from(existing.values()).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
     });
   }, []);

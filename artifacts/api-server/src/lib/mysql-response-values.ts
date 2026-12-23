@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { moduleKeyForFlow, mysqlTypeForSchemeField } from "./mysql-module-response-tables";
+import { moduleKeyForFlow, mysqlTypeForSchemeField } from "./mysql-module-response-tables.ts";
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 

@@ -24,6 +24,8 @@ const requiredTables = [
   "mli_master",
   "scheme_mli_access",
   "scheme_responses",
+  "scheme_response_values",
+  "scheme_response_value_field_registry",
 ];
 
 function usage() {

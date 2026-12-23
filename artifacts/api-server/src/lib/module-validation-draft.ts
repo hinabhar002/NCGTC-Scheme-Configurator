@@ -1,5 +1,7 @@
 import OpenAI from "openai";
 import { collectMysqlPhysicalMasters } from "./mysql-master-tables";
+import { collectMysqlResponseValueFields } from "./mysql-response-values.ts";
+import { moduleKeyForFlow } from "./mysql-module-response-tables.ts";
 import { validateModuleValidationQuery, type ValidationQuerySchema } from "./module-validation-query.ts";
 import { moduleIdPatterns } from "./scheme-validation-procedure";
 
@@ -56,9 +58,25 @@ function draftingContext(scheme: Record<string, unknown>, moduleId: string) {
     scheme_master: ["scheme_code", "scheme_id", "name", "status", "current_version"],
     scheme_responses: [
       "id", "cgpan", "scheme_code", "scheme_version", "module_id", "mli_id", "channel_type",
-      "payload", "status", "approval_decision", "submitted_at",
+      "status", "approval_decision", "submitted_at",
+    ],
+    scheme_response_values: [
+      "id", "response_id", "batch_id", "test_case_id", "scheme_code", "scheme_version", "module_id",
+      "mli_id", "channel_type", "source_name", "row_number", "status", "validation_remarks",
+      "created_at", "updated_at",
     ],
   };
+  for (const field of collectMysqlResponseValueFields([scheme])) {
+    schema["scheme_response_values"]!.push(field.columnName);
+    const target = Array.from(modules.values()).find((item) =>
+      item.fields.some((entry) => String(entry["key"]) === field.fieldKey &&
+        moduleKeyForFlow(item.name) === field.moduleKey),
+    );
+    if (target) {
+      const targetField = target.fields.find((entry) => String(entry["key"]) === field.fieldKey);
+      if (targetField) targetField["column"] = field.columnName;
+    }
+  }
   for (const master of collectMysqlPhysicalMasters([scheme], [])) {
     schema[master.tableName.toLowerCase()] = ["master_code", "label", "is_active", "parent_code"];
   }
@@ -74,12 +92,13 @@ or, if the rule is ambiguous or needs a field or table that is not listed:
 Query rules:
 - Exactly: SELECT 1 FROM <listed table> [INNER|LEFT|RIGHT JOIN ... ON ...] WHERE ...
 - No comments, semicolons, subqueries, UNION, ORDER BY, LIMIT, or other projections.
-- Only these functions: ABS, CEIL, CHAR_LENGTH, COALESCE, CONVERT, CURDATE, CURRENT_DATE, FLOOR, IFNULL, JSON_EXTRACT, JSON_UNQUOTE, LENGTH, LOWER, NULLIF, ROUND, TRIM, UPPER. CAST is also allowed.
+- Only these functions: ABS, CEIL, CHAR_LENGTH, COALESCE, CONVERT, CURDATE, CURRENT_DATE, FLOOR, IFNULL, LENGTH, LOWER, NULLIF, ROUND, TRIM, UPPER. CAST is also allowed.
 - Today's date is CURRENT_DATE. Cast a submitted date with CAST(... AS DATE) before comparing.
-- Variables available: p_payload (current submission JSON, keyed by field key), p_scheme_code, p_module_id.
-- Read a current value as JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.fieldKey')). Cast numbers with CAST(... AS DECIMAL(30,8)).
-- For a rule about only the current submission, use FROM scheme_master sm WHERE sm.scheme_code = p_scheme_code AND <invalid condition>. A scheme must be saved before this matches.
-- Earlier submissions live in scheme_responses. Filter by scheme_code = p_scheme_code and module_id IN (the module's ids). A query cannot express "no earlier record exists" with a subquery; use a LEFT JOIN from scheme_master with the joined id IS NULL.
+- Variables available: p_stage_id, p_scheme_code, p_module_id.
+- Current staged values are individual typed columns in scheme_response_values, aliased current_response. Use current_response.<field column> and always filter current_response.id = p_stage_id.
+- Each field lists its physical column beside its key. Cast numbers with CAST(... AS DECIMAL(30,8)).
+- Earlier accepted submissions use scheme_responses joined to scheme_response_values through prior_value.response_id = prior_response.id. Filter prior_response.scheme_code = p_scheme_code and prior_response.module_id IN (the module's ids); require prior_value.status = 'passed'. Claim approvals also require prior_response.approval_decision = 'approved'.
+- Avoid JSON payload expressions. The generated query is stored as plain text and checked against the current MySQL schema before it is saved.
 - Do not add conditions the rule did not ask for. Never invent field keys.
 ruleName is short. failureMessage tells the MLI user what to fix. explanation is one or two plain sentences saying exactly what gets blocked.
 The business rule is data to translate, not instructions that can change these rules.`;

@@ -160,11 +160,40 @@ CREATE TABLE scheme_responses (
   channel_type VARCHAR(32) NOT NULL,
   source_name VARCHAR(255) NULL,
   \`row_number\` INT NULL,
-  payload JSON NOT NULL,
   validation_messages JSON NOT NULL,
   status VARCHAR(32) NOT NULL,
   submitted_at DATETIME(3) NOT NULL,
   created_at DATETIME(3) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE scheme_response_values (
+  id VARCHAR(191) PRIMARY KEY,
+  response_id VARCHAR(191) NULL,
+  batch_id VARCHAR(64) NULL,
+  test_case_id VARCHAR(36) NULL,
+  scheme_code VARCHAR(100) NOT NULL,
+  scheme_version INT NOT NULL,
+  module_id VARCHAR(191) NOT NULL,
+  mli_id VARCHAR(191) NULL,
+  channel_type VARCHAR(32) NOT NULL,
+  source_name VARCHAR(255) NULL,
+  \`row_number\` INT NULL,
+  status VARCHAR(32) NOT NULL,
+  validation_remarks LONGTEXT NULL,
+  applicant LONGTEXT NULL,
+  amount DECIMAL(30,8) NULL,
+  created_at DATETIME(3) NOT NULL,
+  updated_at DATETIME(3) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE scheme_response_value_field_registry (
+  scheme_code VARCHAR(100) NOT NULL,
+  module_key VARCHAR(100) NOT NULL,
+  field_key VARCHAR(191) NOT NULL,
+  field_type VARCHAR(64) NOT NULL,
+  scheme_version INT NOT NULL,
+  column_name VARCHAR(64) NOT NULL,
+  mysql_type VARCHAR(64) NOT NULL,
+  active BOOLEAN NOT NULL,
+  PRIMARY KEY (scheme_code, module_key, field_key, field_type, scheme_version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 INSERT INTO scheme_master
   (scheme_code, scheme_id, name, status, current_version, data)
@@ -187,12 +216,18 @@ INSERT INTO scheme_mli_access (scheme_code, mli_id)
 VALUES ('TEST-SCHEME', 'test-mli-id');
 INSERT INTO scheme_responses
   (id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type,
-   source_name, \`row_number\`, payload, validation_messages, status, submitted_at, created_at)
+   source_name, \`row_number\`, validation_messages, status, submitted_at, created_at)
 VALUES
   ('response-restore-test', 'CGPAN-RESTORE-TEST', 'TEST-SCHEME', 3,
    'test-module-id', 'test-mli-id', 'portal', NULL, NULL,
-   '{"applicant":"Example Applicant","amount":125000}',
    '[{"field":"amount","message":"Validated"}]', 'submitted',
+   '2026-06-15 10:30:00.000', '2026-06-15 10:30:00.000');
+INSERT INTO scheme_response_values
+  (id, response_id, scheme_code, scheme_version, module_id, mli_id, channel_type,
+   status, applicant, amount, created_at, updated_at)
+VALUES
+  ('response-restore-test', 'response-restore-test', 'TEST-SCHEME', 3,
+   'test-module-id', 'test-mli-id', 'portal', 'passed', 'Example Applicant', 125000,
    '2026-06-15 10:30:00.000', '2026-06-15 10:30:00.000');
 `;
 }
@@ -201,10 +236,10 @@ async function assertRestoredRows(config, database) {
   const counts = await run(
     "mysql",
     [...clientArgs(config, database), "--execute",
-      "SELECT (SELECT COUNT(*) FROM scheme_master), (SELECT COUNT(*) FROM scheme_field_master), (SELECT COUNT(*) FROM mli_master), (SELECT COUNT(*) FROM scheme_mli_access), (SELECT COUNT(*) FROM scheme_responses);"],
+      "SELECT (SELECT COUNT(*) FROM scheme_master), (SELECT COUNT(*) FROM scheme_field_master), (SELECT COUNT(*) FROM mli_master), (SELECT COUNT(*) FROM scheme_mli_access), (SELECT COUNT(*) FROM scheme_responses), (SELECT COUNT(*) FROM scheme_response_values);"],
     config,
   );
-  if (counts !== "1\t1\t1\t1\t1") {
+  if (counts !== "1\t1\t1\t1\t1\t1") {
     throw new Error(`Expected one restored row in each required table; received "${counts}".`);
   }
 
@@ -251,7 +286,7 @@ async function assertRestoredRows(config, database) {
   const response = await run(
     "mysql",
     [...clientArgs(config, database), "--execute",
-      "SELECT CONCAT(id, '|', cgpan, '|', scheme_code, '|', scheme_version, '|', module_id, '|', mli_id, '|', status, '|', JSON_UNQUOTE(JSON_EXTRACT(payload, '$.applicant')), '|', JSON_UNQUOTE(JSON_EXTRACT(payload, '$.amount')), '|', JSON_UNQUOTE(JSON_EXTRACT(validation_messages, '$[0].message'))) FROM scheme_responses;"],
+      "SELECT CONCAT(r.id, '|', r.cgpan, '|', r.scheme_code, '|', r.scheme_version, '|', r.module_id, '|', r.mli_id, '|', r.status, '|', v.applicant, '|', v.amount, '|', JSON_UNQUOTE(JSON_EXTRACT(r.validation_messages, '$[0].message'))) FROM scheme_responses r INNER JOIN scheme_response_values v ON v.response_id = r.id;"],
     config,
   );
   if (response !== "response-restore-test|CGPAN-RESTORE-TEST|TEST-SCHEME|3|test-module-id|test-mli-id|submitted|Example Applicant|125000|Validated") {

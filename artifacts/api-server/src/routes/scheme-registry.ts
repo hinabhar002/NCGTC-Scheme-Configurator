@@ -107,8 +107,9 @@ router.post("/scheme-registry/module-validation-preview", async (req, res): Prom
   }
   const queryText = typeof req.body?.queryText === "string" ? req.body.queryText : "";
   const failureMessage = typeof req.body?.failureMessage === "string" ? req.body.failureMessage : "";
+  const moduleId = typeof req.body?.moduleId === "string" ? req.body.moduleId : undefined;
   try {
-    res.json(await previewMysqlModuleValidation(req.body.scheme, queryText, failureMessage));
+    res.json(await previewMysqlModuleValidation(req.body.scheme, queryText, failureMessage, moduleId));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Validating the module query failed." });
   }

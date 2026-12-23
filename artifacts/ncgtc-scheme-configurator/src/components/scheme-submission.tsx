@@ -271,6 +271,16 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     let savedCgpan: string | undefined;
     try {
       const saved = await saveSchemeSubmission(submission);
+      if (saved.status === 'failed') {
+        setFormIssues(saved.validationMessages.map((message) => ({ fieldKey: '', message })));
+        toast({
+          title: 'Entry did not pass server validation',
+          description: saved.validationMessages.join(' ') || 'The staged values were retained with a validation remark.',
+          variant: 'destructive',
+        });
+        setIsSaving(false);
+        return;
+      }
       addSubmission({ ...submission, cgpan: saved.cgpan || undefined });
       savedCgpan = saved.cgpan || undefined;
     } catch (error) {
@@ -403,8 +413,31 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
         return;
       }
       const saved = await saveSchemeSubmissions(nextSubmissions);
-      addSubmissions(saved.map((record, index) => ({ ...nextSubmissions[index], cgpan: record.cgpan || undefined })));
-      cgpanCount = saved.filter((record) => Boolean(record.cgpan)).length;
+      const savedById = new Map(saved.map((record) => [record.id, record]));
+      const failed = new Set(saved.filter((record) => record.status === 'failed').map((record) => record.id));
+      addSubmissions(saved
+        .filter((record) => record.status !== 'failed')
+        .map((record) => {
+          const original = nextSubmissions.find((item) => item.id === record.id);
+          return { ...original, ...record, cgpan: record.cgpan || undefined } as SchemeSubmission;
+        }));
+      cgpanCount = saved.filter((record) => record.status !== 'failed' && Boolean(record.cgpan)).length;
+      if (failed.size) {
+        const failedRows = uploadReview
+          .filter((row) => failed.has(row.id))
+          .map((row) => ({
+            ...row,
+            issues: (savedById.get(row.id)?.validationMessages || []).map((message) => ({ fieldKey: '', message })),
+          }));
+        setUploadReview(failedRows);
+        setIsSaving(false);
+        toast({
+          title: `${failedRows.length} row${failedRows.length === 1 ? '' : 's'} did not pass server validation`,
+          description: `${saved.length - failedRows.length} other row${saved.length - failedRows.length === 1 ? '' : 's'} were saved. Failed staged values and remarks were retained.`,
+          variant: 'destructive',
+        });
+        return;
+      }
     } catch (error) {
       toast({ title: 'Upload was not saved', description: error instanceof Error ? error.message : 'The database could not save this upload.', variant: 'destructive' });
       setIsSaving(false);

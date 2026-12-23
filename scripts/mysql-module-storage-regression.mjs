@@ -10,6 +10,11 @@ import {
   collectMysqlPhysicalMasters,
   createMysqlPhysicalMasterSql,
 } from "../artifacts/api-server/src/lib/mysql-master-tables.ts";
+import {
+  buildMysqlResponseValueInsert,
+  collectMysqlResponseValueFields,
+  mysqlResponseValuesTableSql,
+} from "../artifacts/api-server/src/lib/mysql-response-values.ts";
 
 const schemes = [
   {
@@ -68,6 +73,31 @@ assert.equal(insert.tableName, "newcg_response");
 assert.ok(insert.sql.startsWith("INSERT INTO `newcg_response`"));
 assert.ok(insert.parameters.includes("CGPAN-ECLGS-2026-000001"));
 assert.ok(insert.parameters.includes(250000));
+
+const responseValueFields = collectMysqlResponseValueFields(schemes);
+const responseValuesSql = mysqlResponseValuesTableSql();
+assert.match(responseValuesSql, /CREATE TABLE IF NOT EXISTS scheme_response_values/);
+assert.doesNotMatch(responseValuesSql, /\bpayload\b/i, "staged response values must not use a JSON payload column");
+assert.notEqual(
+  responseValueFields.find((field) => field.schemeCode === "ECLGS" && field.fieldKey === "cgpan")?.columnName,
+  responseValueFields.find((field) => field.schemeCode === "ECLGS5.0" && field.fieldKey === "cgpan")?.columnName,
+  "response-value columns must be namespaced by scheme",
+);
+const valueInsert = buildMysqlResponseValueInsert({
+  id: "stage-1",
+  responseId: null,
+  schemeCode: "ECLGS",
+  schemeVersion: 3,
+  moduleId: "scheme-workflow-new-cg-application",
+  mliId: "mli-1",
+  channelType: "form",
+  status: "staged",
+  values: { cgpan: "CGPAN-ECLGS-2026-000001", sanctionAmount: 250000 },
+  fields: collectMysqlResponseValueFields([{ ...schemes[0], versionNumber: 3 }]),
+});
+assert.match(valueInsert.sql, /INSERT INTO `scheme_response_values`/);
+assert.ok(valueInsert.parameters.includes("CGPAN-ECLGS-2026-000001"));
+assert.ok(valueInsert.parameters.includes(250000));
 
 const masters = collectMysqlPhysicalMasters(
   [{

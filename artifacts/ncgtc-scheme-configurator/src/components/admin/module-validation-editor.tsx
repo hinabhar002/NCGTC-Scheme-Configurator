@@ -398,6 +398,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
         { ...scheme, fields, moduleValidations },
         editing.queryText,
         editing.failureMessage,
+        editing.moduleId,
       );
       setQueryPreview({
         signature: queryPreviewSignature(scheme.code, editing),
@@ -585,7 +586,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                       maxLength={12000}
                       value={editing.queryText || ''}
                       onChange={(event) => setEditing({ ...editing, queryText: event.target.value })}
-                      placeholder={"SELECT 1\nFROM scheme_responses r\nWHERE r.scheme_code = p_scheme_code\n  AND r.module_id = 'scheme-workflow-new-cg'\n  AND r.cgpan = JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.cgpan'))"}
+                      placeholder={"SELECT 1\nFROM scheme_response_values current_response\nWHERE current_response.id = p_stage_id\n  AND current_response.scheme_code = p_scheme_code\n  AND current_response.<field_column> <= 0"}
                       className="mt-1.5 min-h-48 font-mono text-xs leading-5"
                       spellCheck={false}
                     />
@@ -594,7 +595,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                     </Button>
                     <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
                       <p><strong>Rule meaning:</strong> if this query returns one or more rows, the submission is blocked.</p>
-                      <p><strong>Available procedure values:</strong> <code>p_payload</code> (current module JSON), <code>p_scheme_code</code>, and <code>p_module_id</code>.</p>
+                      <p><strong>Available procedure values:</strong> <code>p_stage_id</code>, <code>p_scheme_code</code>, and <code>p_module_id</code>. Read current input from typed columns in <code>scheme_response_values</code>.</p>
                       <p>Use one <code>SELECT 1 FROM … WHERE …</code> query. It can read application tables and join them. Writes, system schemas, comments, multiple statements, nested SELECTs, and unsafe functions are rejected.</p>
                     </div>
                     <details className="mt-2 rounded-md border border-slate-200 bg-white p-3">

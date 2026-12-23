@@ -116,7 +116,7 @@ export interface StoredSchemeSubmission {
   rowNumber?: number | null;
   values: Record<string, unknown>;
   validationMessages: string[];
-  status: "submitted" | "needs_review";
+  status: "submitted" | "needs_review" | "failed";
   approvalDecision?: "approved" | "rejected" | null;
   approvalDecidedAt?: string | null;
   approvalDecidedBy?: string | null;
