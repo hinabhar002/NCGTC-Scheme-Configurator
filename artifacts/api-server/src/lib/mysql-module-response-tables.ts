@@ -121,7 +121,6 @@ export function createMysqlModuleResponseTableSql(tableName: string, fields: Mys
     "`channel_type` VARCHAR(32) NOT NULL",
     "`source_name` VARCHAR(255) NULL",
     "`row_number` INT NULL",
-    "`payload` JSON NOT NULL",
     "`validation_messages` JSON NOT NULL",
     "`status` VARCHAR(32) NOT NULL",
     "`approval_decision` VARCHAR(16) NULL",
@@ -172,7 +171,7 @@ export function buildMysqlModuleResponseInsert(
   }
   const columns = [
     "response_id", "scheme_code", "scheme_version", "module_id", "mli_id", "cgpan",
-    "channel_type", "source_name", "row_number", "payload", "validation_messages", "status",
+    "channel_type", "source_name", "row_number", "validation_messages", "status",
     "approval_decision", "approval_decided_at", "approval_decided_by", "submitted_at", "created_at",
     ...moduleFields.map((field) => field.columnName),
   ];
@@ -186,7 +185,6 @@ export function buildMysqlModuleResponseInsert(
     record.channelType,
     record.sourceName || null,
     record.rowNumber ?? null,
-    JSON.stringify(record.values),
     JSON.stringify(record.validationMessages),
     record.status,
     record.approvalDecision || null,

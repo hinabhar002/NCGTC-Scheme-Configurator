@@ -20,7 +20,7 @@ const allowedFunctions = new Set([
   "TRIM",
   "UPPER",
 ]);
-const procedureParameters = new Set(["p_payload", "p_scheme_code", "p_module_id"]);
+const procedureParameters = new Set(["p_stage_id", "p_scheme_code", "p_module_id"]);
 
 export type ValidationQuerySchema = Record<string, string[]>;
 
@@ -191,12 +191,12 @@ export function validateModuleValidationQuery(
 export function prepareModuleValidationTestQuery(
   input: string,
   schema: ValidationQuerySchema,
-  values: { payload: Record<string, unknown>; schemeCode: string; moduleId: string },
+  values: { stageId: string; schemeCode: string; moduleId: string },
 ): { querySql: string; parameters: string[] } {
   const root = parseValidatedModuleValidationQuery(input, schema);
   const parameters: string[] = [];
   const parameterValues: Record<string, string> = {
-    p_payload: JSON.stringify(values.payload),
+    p_stage_id: values.stageId,
     p_scheme_code: values.schemeCode,
     p_module_id: values.moduleId,
   };
@@ -213,15 +213,6 @@ export function prepareModuleValidationTestQuery(
       const name = String(current["column"] || "").toLowerCase();
       if (procedureParameters.has(name)) {
         parameters.push(parameterValues[name]);
-        if (name === "p_payload") {
-          return {
-            type: "cast",
-            keyword: "cast",
-            expr: { type: "origin", value: "?" },
-            symbol: "as",
-            target: [{ dataType: "JSON" }],
-          };
-        }
         return { type: "origin", value: "?" };
       }
     }
