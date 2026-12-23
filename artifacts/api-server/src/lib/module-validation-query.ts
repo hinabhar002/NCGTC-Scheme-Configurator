@@ -7,6 +7,8 @@ const allowedFunctions = new Set([
   "CHAR_LENGTH",
   "COALESCE",
   "CONVERT",
+  "CURDATE",
+  "CURRENT_DATE",
   "FLOOR",
   "IFNULL",
   "JSON_EXTRACT",

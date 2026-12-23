@@ -346,6 +346,13 @@ assert.throws(
   /unknown field/,
   "backtick quoting must not bypass the field check",
 );
+for (const today of ["CURRENT_DATE", "CURRENT_DATE()", "CURDATE()"]) {
+  const dated = validateModuleValidationQuery(
+    `SELECT 1 FROM scheme_responses r WHERE CAST(JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.d')) AS DATE) > ${today}`,
+    querySchema,
+  );
+  assert.equal(validateModuleValidationQuery(dated, querySchema), dated, `${today} must survive revalidation`);
+}
 console.info("Module-validation compiler regression passed: module procedures, legacy-rule compatibility, SQL branch generation, and query-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {

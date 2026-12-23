@@ -74,7 +74,8 @@ or, if the rule is ambiguous or needs a field or table that is not listed:
 Query rules:
 - Exactly: SELECT 1 FROM <listed table> [INNER|LEFT|RIGHT JOIN ... ON ...] WHERE ...
 - No comments, semicolons, subqueries, UNION, ORDER BY, LIMIT, or other projections.
-- Only these functions: ABS, CEIL, CHAR_LENGTH, COALESCE, CONVERT, FLOOR, IFNULL, JSON_EXTRACT, JSON_UNQUOTE, LENGTH, LOWER, NULLIF, ROUND, TRIM, UPPER. CAST is also allowed.
+- Only these functions: ABS, CEIL, CHAR_LENGTH, COALESCE, CONVERT, CURDATE, CURRENT_DATE, FLOOR, IFNULL, JSON_EXTRACT, JSON_UNQUOTE, LENGTH, LOWER, NULLIF, ROUND, TRIM, UPPER. CAST is also allowed.
+- Today's date is CURRENT_DATE. Cast a submitted date with CAST(... AS DATE) before comparing.
 - Variables available: p_payload (current submission JSON, keyed by field key), p_scheme_code, p_module_id.
 - Read a current value as JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.fieldKey')). Cast numbers with CAST(... AS DECIMAL(30,8)).
 - For a rule about only the current submission, use FROM scheme_master sm WHERE sm.scheme_code = p_scheme_code AND <invalid condition>. A scheme must be saved before this matches.
