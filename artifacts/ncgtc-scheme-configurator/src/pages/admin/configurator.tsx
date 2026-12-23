@@ -17,6 +17,7 @@ import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Da
 import { useToast } from '@/hooks/use-toast';
 import { saveApiCollectionConfig } from '@/data/api-collection';
 import { resolveSharedMasters } from '@/data/shared-masters';
+import { filterSchemeToModules, getSchemeModuleOptions } from '@/data/scheme-module-selection';
 
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
@@ -58,6 +59,7 @@ export default function Configurator() {
   const [setupComplete, setSetupComplete] = useState(!isNew);
   const [setupMode, setSetupMode] = useState<'new' | 'copy'>('new');
   const [setupSourceCode, setSetupSourceCode] = useState('');
+  const [selectedModuleKeys, setSelectedModuleKeys] = useState<string[]>([]);
   const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
   const [selectedMliIds, setSelectedMliIds] = useState<string[]>([]);
   const [uploadedMasterFileName, setUploadedMasterFileName] = useState('');
@@ -99,6 +101,22 @@ export default function Configurator() {
     return Array.from(byKey.values()).sort((a, b) => a.label.localeCompare(b.label));
   }, [schemes, codeMasters, sharedMasters]);
 
+  const availableSetupModules = useMemo(() => {
+    const source = setupMode === 'copy' ? schemes.find((scheme) => scheme.code === setupSourceCode) : undefined;
+    return getSchemeModuleOptions(source);
+  }, [schemes, setupMode, setupSourceCode]);
+  const setupModuleSignature = availableSetupModules.map((module) => module.key).join('|');
+
+  const schemeWorkflowOptions = useMemo(() => {
+    const flows = [
+      ...(draft.sections || [])
+        .filter((section) => section.title.toLowerCase().includes('operational workflow'))
+        .flatMap((section) => (section.items || []).map((item) => item?.title || '')),
+      ...(draft.fields || []).map((field) => field.flow || ''),
+    ].map((flow) => flow.trim()).filter(Boolean);
+    return Array.from(new Set(flows));
+  }, [draft.fields, draft.sections]);
+
   useEffect(() => {
     if (!isNew && schemeCode) {
       const existing = schemes.find(s => s.code.toLowerCase() === schemeCode.toLowerCase());
@@ -124,8 +142,23 @@ export default function Configurator() {
     }
   }, [setupMode, setupSourceCode, schemes, selectedMasterKeys.length]);
 
+  useEffect(() => {
+    if (setupMode !== 'copy') {
+      setSelectedModuleKeys([]);
+      return;
+    }
+    setSelectedModuleKeys(availableSetupModules.map((module) => module.key));
+  }, [setupMode, setupSourceCode, setupModuleSignature]);
+
   const applySchemeSetup = async () => {
     const source = setupMode === 'copy' ? schemes.find((scheme) => scheme.code === setupSourceCode) : undefined;
+    const selectedFlows = availableSetupModules
+      .filter((module) => selectedModuleKeys.includes(module.key))
+      .map((module) => module.flow);
+    if (selectedFlows.length === 0) {
+      toast({ title: 'Select at least one module', description: 'Choose one or more workflows to include in this scheme draft.', variant: 'destructive' });
+      return;
+    }
     const selectedMasters = availableMasterOptions.filter((master) => selectedMasterKeys.includes(master.key));
     const mergedMasters = [...selectedMasters];
     uploadedMasters.forEach((master) => {
@@ -134,7 +167,7 @@ export default function Configurator() {
       else mergedMasters.push(master);
     });
     const selectedMlis = mlis.filter((mli) => selectedMliIds.includes(mli.id));
-    const base = source ? {
+    const copiedOrBlank = source ? {
       ...source,
       id: initialDraft.id,
       code: '',
@@ -148,6 +181,7 @@ export default function Configurator() {
       fields: [...(source.fields || [])],
       inputChannels: (source.inputChannels || createDefaultSchemeInputChannels()).map((channel) => ({ ...channel })),
     } : initialDraft;
+    const base = filterSchemeToModules(copiedOrBlank, selectedFlows);
     setDraft({
       ...base,
       masters: mergedMasters,
@@ -396,6 +430,9 @@ export default function Configurator() {
           setSetupMode={setSetupMode}
           setupSourceCode={setupSourceCode}
           setSetupSourceCode={setSetupSourceCode}
+          moduleOptions={availableSetupModules}
+          selectedModuleKeys={selectedModuleKeys}
+          setSelectedModuleKeys={setSelectedModuleKeys}
           selectedMasterKeys={selectedMasterKeys}
           setSelectedMasterKeys={setSelectedMasterKeys}
           selectedMliIds={selectedMliIds}
@@ -794,7 +831,7 @@ export default function Configurator() {
             <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-key">Field key</Label><Input id="field-key" value={editingField.key} onChange={(event) => setEditingField({ ...editingField, key: event.target.value.replace(/\s/g, '').toLowerCase() })} placeholder="e.g. projecttype" className="mt-1.5" /><p className="mt-1 text-[11px] text-muted-foreground">Stable identifier used in generated layouts.</p></div><div><Label htmlFor="field-label">Display label</Label><Input id="field-label" value={editingField.label} onChange={(event) => setEditingField({ ...editingField, label: event.target.value })} placeholder="Project type" className="mt-1.5" /></div></div>
             {editingField.sourceTable && editingField.sourceColumn && <p className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">Legacy schema mapping: <code>{editingField.sourceTable}.{editingField.sourceColumn}</code> ({editingField.sourceType}).</p>}
             <div className="grid gap-4 sm:grid-cols-2"><div><Label>Data type</Label><Select value={editingField.type} onValueChange={(value: SchemeFieldType) => setEditingField({ ...editingField, type: value, masterKey: value === 'List' ? editingField.masterKey : undefined })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent>{(['Text', 'Long Text', 'Alphanumeric', 'Email', 'Phone', 'Number', 'Decimal', 'Currency', 'Percentage', 'Date', 'DateTime', 'List', 'Boolean', 'File'] as SchemeFieldType[]).map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></div><div><Label>Requirement rule</Label><Select value={editingField.requirement} onValueChange={(value: SchemeFieldRequirement) => setEditingField({ ...editingField, requirement: value })}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Mandatory">Mandatory · always required</SelectItem><SelectItem value="Optional">Optional · may be blank</SelectItem><SelectItem value="Conditional">Conditional · required when a rule matches</SelectItem></SelectContent></Select></div></div>
-            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-flow">Workflow / layout</Label><Input id="field-flow" value={editingField.flow} onChange={(event) => setEditingField({ ...editingField, flow: event.target.value })} placeholder="New CG, Disbursement, Claims..." className="mt-1.5" /></div><div><Label>Master data source</Label><Select value={editingField.masterKey || 'none'} onValueChange={(value) => setEditingField({ ...editingField, masterKey: value === 'none' ? undefined : value })} disabled={editingField.type !== 'List'}><SelectTrigger className="mt-1.5"><SelectValue placeholder="No master" /></SelectTrigger><SelectContent><SelectItem value="none">No master</SelectItem><SelectItem value="mli-bank-codes">Active MLI registry bank codes</SelectItem>{(draft.masters || []).map((master) => <SelectItem key={master.key} value={master.key}>{master.label} ({master.key})</SelectItem>)}</SelectContent></Select></div></div>
+            <div className="grid gap-4 sm:grid-cols-2"><div><Label htmlFor="field-flow">Workflow / layout</Label><Input id="field-flow" list="scheme-workflow-options" value={editingField.flow} onChange={(event) => setEditingField({ ...editingField, flow: event.target.value })} placeholder="Choose a module or enter a new one" className="mt-1.5" /><datalist id="scheme-workflow-options">{schemeWorkflowOptions.map((flow) => <option key={flow} value={flow} />)}</datalist><p className="mt-1 text-[11px] text-muted-foreground">Use an existing module name to attach this field to that module.</p></div><div><Label>Master data source</Label><Select value={editingField.masterKey || 'none'} onValueChange={(value) => setEditingField({ ...editingField, masterKey: value === 'none' ? undefined : value })} disabled={editingField.type !== 'List'}><SelectTrigger className="mt-1.5"><SelectValue placeholder="No master" /></SelectTrigger><SelectContent><SelectItem value="none">No master</SelectItem><SelectItem value="mli-bank-codes">Active MLI registry bank codes</SelectItem>{(draft.masters || []).map((master) => <SelectItem key={master.key} value={master.key}>{master.label} ({master.key})</SelectItem>)}</SelectContent></Select></div></div>
             {editingField.requirement === 'Conditional' && <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-amber-800">Conditional requirement rule</p><p className="mt-1 text-xs leading-5 text-amber-700">This field becomes mandatory only when the selected condition is true.</p><div className="mt-3 grid gap-3 sm:grid-cols-3"><div><Label htmlFor="condition-field">When field</Label><Input id="condition-field" value={editingField.rules?.conditionField || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionField: event.target.value } })} placeholder="e.g. accountstatus" className="mt-1.5 bg-white" /></div><div><Label>Operator</Label><Select value={editingField.rules?.conditionOperator || 'equals'} onValueChange={(value: SchemeConditionOperator) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionOperator: value } })}><SelectTrigger className="mt-1.5 bg-white"><SelectValue /></SelectTrigger><SelectContent>{([['equals', 'equals'], ['notEquals', 'does not equal'], ['notEmpty', 'is not empty'], ['empty', 'is empty'], ['greaterThan', 'is greater than'], ['lessThan', 'is less than'], ['contains', 'contains']] as [SchemeConditionOperator, string][]).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div><Label htmlFor="condition-value">Expected value</Label><Input id="condition-value" value={editingField.rules?.conditionValue || ''} disabled={['notEmpty', 'empty'].includes(editingField.rules?.conditionOperator || '')} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, conditionValue: event.target.value } })} placeholder="e.g. Y" className="mt-1.5 bg-white disabled:bg-slate-100" /></div></div></div>}
             <div><Label htmlFor="field-description">Description</Label><Textarea id="field-description" value={editingField.description} onChange={(event) => setEditingField({ ...editingField, description: event.target.value })} placeholder="What this field captures" className="mt-1.5 h-20" /></div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4"><p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-600">Field validation</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><Label htmlFor="field-min">Minimum</Label><Input id="field-min" value={editingField.rules?.min || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, min: event.target.value } })} placeholder="Length or numeric minimum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-max">Maximum</Label><Input id="field-max" value={editingField.rules?.max || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, max: event.target.value } })} placeholder="Length or numeric maximum" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-pattern">Pattern / regular expression</Label><Input id="field-pattern" value={editingField.rules?.pattern || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, pattern: event.target.value } })} placeholder="Optional pattern, e.g. ^[A-Z]{5}" className="mt-1.5 bg-white" /></div><div><Label htmlFor="field-error">Validation error message</Label><Input id="field-error" value={editingField.rules?.errorMessage || ''} onChange={(event) => setEditingField({ ...editingField, rules: { ...editingField.rules, errorMessage: event.target.value } })} placeholder="Shown when the value is invalid" className="mt-1.5 bg-white" /></div></div><div className="mt-3"><Label htmlFor="field-validation">Additional validation note</Label><Input id="field-validation" value={editingField.validation} onChange={(event) => setEditingField({ ...editingField, validation: event.target.value })} placeholder="Allowed codes, date format, or business rule" className="mt-1.5 bg-white" /></div><p className="mt-3 text-[11px] leading-5 text-slate-500">Use module-level validations for conditions that combine fields or inspect previous responses. This field editor only configures the current field’s format and range.</p></div>
@@ -829,6 +866,9 @@ interface SchemeSetupStepProps {
   setSetupMode: (mode: 'new' | 'copy') => void;
   setupSourceCode: string;
   setSetupSourceCode: (code: string) => void;
+  moduleOptions: ReturnType<typeof getSchemeModuleOptions>;
+  selectedModuleKeys: string[];
+  setSelectedModuleKeys: (keys: string[]) => void;
   selectedMasterKeys: string[];
   setSelectedMasterKeys: (keys: string[]) => void;
   selectedMliIds: string[];
@@ -847,6 +887,9 @@ function SchemeSetupStep({
   setSetupMode,
   setupSourceCode,
   setSetupSourceCode,
+  moduleOptions,
+  selectedModuleKeys,
+  setSelectedModuleKeys,
   selectedMasterKeys,
   setSelectedMasterKeys,
   selectedMliIds,
@@ -896,6 +939,41 @@ function SchemeSetupStep({
 
         <div>
           <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <Label className="text-xs font-bold uppercase tracking-wider text-slate-500">Modules to include now</Label>
+              <p className="mt-1 max-w-3xl text-sm leading-5 text-slate-500">
+                {setupMode === 'copy'
+                  ? 'All modules from the source are selected. Remove any workflows you do not want in this copy.'
+                  : 'Choose the workflows to configure first. You can add more modules to this scheme later.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <Badge variant="outline">{selectedModuleKeys.length} selected</Badge>
+              <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => setSelectedModuleKeys(moduleOptions.map((module) => module.key))}>Select all</button>
+              <button type="button" className="text-xs font-semibold text-slate-500 hover:underline" onClick={() => setSelectedModuleKeys([])}>Clear</button>
+            </div>
+          </div>
+          <div className="mt-4 grid max-h-72 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+            {moduleOptions.map((module) => (
+              <label key={module.key} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${selectedModuleKeys.includes(module.key) ? 'border-primary bg-primary/5' : 'border-slate-200'}`}>
+                <input
+                  type="checkbox"
+                  checked={selectedModuleKeys.includes(module.key)}
+                  onChange={() => toggle(selectedModuleKeys, module.key, setSelectedModuleKeys)}
+                  className="mt-1 h-4 w-4 accent-primary"
+                />
+                <span>
+                  <span className="block font-medium text-slate-800">{module.flow}</span>
+                  <span className="mt-1 block text-xs text-slate-500">{module.description}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {selectedModuleKeys.length === 0 && <p className="mt-2 text-xs font-medium text-amber-700">Select at least one module to continue.</p>}
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div><Label className="text-xs font-bold uppercase tracking-wider text-slate-500">Master data needed in this scheme</Label><p className="mt-1 text-sm text-slate-500">Select from official workspace masters and master lists already used by other schemes.</p></div>
             <Badge variant="outline">{selectedMasterKeys.length} selected</Badge>
           </div>
@@ -936,7 +1014,7 @@ function SchemeSetupStep({
         </div>
 
         <div className="flex justify-end border-t pt-5">
-          <Button onClick={onContinue} className="gap-2">Continue to scheme details <span aria-hidden>→</span></Button>
+          <Button onClick={onContinue} disabled={selectedModuleKeys.length === 0} className="gap-2">Continue to scheme details <span aria-hidden>→</span></Button>
         </div>
       </CardContent>
     </Card>
