@@ -54,3 +54,4 @@ Thumbs.db
 !.env.example
 /backups/mysql/
 /generated-artifacts/
+/.data/

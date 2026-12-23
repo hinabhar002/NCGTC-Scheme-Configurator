@@ -8,3 +8,4 @@
 !.env.example
 /backups/mysql/
 /generated-artifacts/
+/.data/

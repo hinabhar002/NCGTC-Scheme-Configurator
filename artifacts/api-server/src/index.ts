@@ -26,7 +26,8 @@ if (process.env["DATA_STORE"] === "mysql") {
   logger.info("Local MySQL schema and connection are ready");
 }
 
-const host = process.env["DATA_STORE"] === "mysql" ? "127.0.0.1" : undefined;
+// The Replit preview proxy must reach the server, so only a computer-local MySQL run is limited to loopback.
+const host = process.env["DATA_STORE"] === "mysql" && !process.env["REPLIT_PREVIEW_MYSQL"] ? "127.0.0.1" : undefined;
 
 const onListen = (err?: Error) => {
   if (err) {

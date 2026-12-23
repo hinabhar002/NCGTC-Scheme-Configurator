@@ -11,6 +11,10 @@ export function moduleValidationTestUnavailableReason(
       localFrontendRequest =
         originUrl.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(originUrl.hostname.toLowerCase());
+      localFrontendRequest ||=
+        process.env["NODE_ENV"] !== "production" &&
+        originUrl.protocol === "https:" &&
+        originUrl.hostname === process.env["REPLIT_DEV_DOMAIN"];
     } catch {
       localFrontendRequest = false;
     }

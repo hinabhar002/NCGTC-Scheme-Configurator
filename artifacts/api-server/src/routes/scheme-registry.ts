@@ -55,6 +55,11 @@ function parseSnapshot(value: unknown): SchemeRegistrySnapshot | null {
   };
 }
 
+// Browsers omit Origin on same-origin GET requests, which is how the Replit preview calls the API.
+function requestOrigin(req: { get(name: string): string | undefined }): string | undefined {
+  return req.get("origin") ?? req.get("referer");
+}
+
 router.get("/scheme-registry", async (_req, res): Promise<void> => {
   if (process.env["DATA_STORE"] !== "mysql") {
     res.status(404).json({ error: "The persistent scheme registry is available in local MySQL mode only." });
@@ -138,7 +143,7 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
 });
 
 router.post("/scheme-registry/module-validation-test", async (req, res): Promise<void> => {
-  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     const status = unavailableReason.includes("local MySQL mode") ? 404 : 403;
     res.status(status).json({ error: unavailableReason });
@@ -163,7 +168,7 @@ router.post("/scheme-registry/module-validation-test", async (req, res): Promise
 });
 
 router.get("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
-  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
     return;
@@ -188,7 +193,7 @@ router.get("/scheme-registry/module-validation-test-cases", async (req, res): Pr
 });
 
 router.post("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
-  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
     return;
@@ -209,7 +214,7 @@ router.post("/scheme-registry/module-validation-test-cases", async (req, res): P
 });
 
 router.put("/scheme-registry/module-validation-test-cases/:caseId", async (req, res): Promise<void> => {
-  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
     return;
@@ -238,7 +243,7 @@ router.put("/scheme-registry/module-validation-test-cases/:caseId", async (req, 
 });
 
 router.delete("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
-  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
     return;

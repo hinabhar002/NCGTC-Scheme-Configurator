@@ -5,6 +5,12 @@ import { defineConfig } from 'vite';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
 
+// The Replit preview API runs on its own MySQL server (see scripts/replit-preview-mysql.mjs).
+// Only the dev server opts in; builds for publishing are unchanged.
+if (process.env.REPL_ID !== undefined && process.argv.includes('--host') && !process.argv.includes('build')) {
+  process.env.VITE_DATA_STORE ??= 'mysql';
+}
+
 const rawPort = process.env.PORT;
 
 if (!rawPort) {
