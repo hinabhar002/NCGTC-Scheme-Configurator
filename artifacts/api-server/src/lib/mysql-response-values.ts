@@ -15,6 +15,7 @@ function quoteIdentifier(value: string): string {
 export interface MysqlResponseValueField {
   schemeCode: string;
   moduleKey: string;
+  tableName: string;
   fieldKey: string;
   fieldType: string;
   schemeVersion: number;
@@ -33,6 +34,14 @@ export function responseValueColumnName(
   const suffix = createHash("sha256").update(identity).digest("hex").slice(0, 10);
   const name = `${readable.slice(0, 53)}_${suffix}`;
   if (!identifier.test(name)) throw new Error("A response field produced an invalid database column name.");
+  return name;
+}
+
+export function responseValueTableName(schemeCode: string, moduleKey: string): string {
+  const readable = `scheme_response_values_${slug(schemeCode)}_${slug(moduleKey)}`;
+  const suffix = createHash("sha256").update(`${schemeCode.toUpperCase()}\u0000${moduleKey}`).digest("hex").slice(0, 8);
+  const name = `${readable.slice(0, 54)}_${suffix}`;
+  if (!identifier.test(name)) throw new Error("A response value table produced an invalid MySQL identifier.");
   return name;
 }
 
@@ -58,6 +67,7 @@ export function collectMysqlResponseValueFields(
       fields.set(identity, {
         schemeCode,
         moduleKey,
+        tableName: responseValueTableName(schemeCode, moduleKey),
         fieldKey,
         fieldType,
         schemeVersion,
@@ -88,44 +98,82 @@ export function buildMysqlResponseValueInsert(input: {
   ignoreExisting?: boolean;
 }): { sql: string; parameters: unknown[] } {
   const schemeCode = input.schemeCode.toUpperCase();
+  const columns = [
+    "id", "response_id", "batch_id", "test_case_id", "scheme_code", "scheme_version",
+    "module_id", "mli_id", "channel_type", "source_name", "row_number", "status",
+    "validation_remarks", "created_at", "updated_at",
+  ];
+  return {
+    sql: `INSERT ${input.ignoreExisting ? "IGNORE " : ""}INTO \`scheme_response_values\` (${columns.map(quoteIdentifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+    parameters: [
+      input.id,
+      input.responseId || null,
+      input.batchId || null,
+      input.testCaseId || null,
+      schemeCode,
+      input.schemeVersion,
+      input.moduleId,
+      input.mliId || null,
+      input.channelType,
+      input.sourceName || null,
+      input.rowNumber ?? null,
+      input.status,
+      input.validationRemarks || null,
+      new Date(),
+      new Date(),
+    ],
+  };
+}
+
+export function buildMysqlResponseValueFieldsUpsert(input: {
+  id: string;
+  schemeCode: string;
+  moduleId: string;
+  schemeVersion: number;
+  values: Record<string, unknown>;
+  fields: MysqlResponseValueField[];
+}): { tableName: string; sql: string; parameters: unknown[] } {
+  const schemeCode = input.schemeCode.toUpperCase();
   const moduleKey = moduleKeyForFlow(input.moduleId);
   const moduleFields = input.fields.filter((field) =>
     field.schemeCode === schemeCode && field.moduleKey === moduleKey &&
     field.schemeVersion === input.schemeVersion,
   );
-  const columns = [
-    "id", "response_id", "batch_id", "test_case_id", "scheme_code", "scheme_version",
-    "module_id", "mli_id", "channel_type", "source_name", "row_number", "status",
-    "validation_remarks", "created_at", "updated_at",
-    ...moduleFields.map((field) => field.columnName),
-  ];
-  const parameters: unknown[] = [
-    input.id,
-    input.responseId || null,
-    input.batchId || null,
-    input.testCaseId || null,
-    schemeCode,
-    input.schemeVersion,
-    input.moduleId,
-    input.mliId || null,
-    input.channelType,
-    input.sourceName || null,
-    input.rowNumber ?? null,
-    input.status,
-    input.validationRemarks || null,
-    new Date(),
-    new Date(),
-    ...moduleFields.map((field) => {
-      const value = input.values[field.fieldKey];
-      if (value === undefined || value === null || value === "") return null;
-      if (typeof value === "object") return JSON.stringify(value);
-      return value;
-    }),
-  ];
+  const tableName = responseValueTableName(schemeCode, moduleKey);
+  const columns = ["id", ...moduleFields.map((field) => field.columnName)];
+  const updates = moduleFields.map((field) => `\`${field.columnName}\` = VALUES(\`${field.columnName}\`)`);
   return {
-    sql: `INSERT ${input.ignoreExisting ? "IGNORE " : ""}INTO \`scheme_response_values\` (${columns.map(quoteIdentifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-    parameters,
+    tableName,
+    sql: `INSERT INTO \`${tableName}\` (${columns.map(quoteIdentifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")}) ON DUPLICATE KEY UPDATE ${updates.length ? `${updates.join(", ")}, ` : ""}\`id\` = VALUES(\`id\`)`,
+    parameters: [
+      input.id,
+      ...moduleFields.map((field) => {
+        const value = input.values[field.fieldKey];
+        if (value === undefined || value === null || value === "") return null;
+        return typeof value === "object" ? JSON.stringify(value) : value;
+      }),
+    ],
   };
+}
+
+export function mysqlResponseValuesFieldTableSql(
+  tableName: string,
+  fields: MysqlResponseValueField[],
+): string {
+  if (!identifier.test(tableName)) throw new Error("A response value table produced an invalid MySQL identifier.");
+  const columns = new Map<string, string>();
+  for (const field of fields) {
+    const priorType = columns.get(field.columnName);
+    if (priorType && priorType !== field.mysqlType) {
+      throw new Error(`The response field column ${field.columnName} maps to incompatible MySQL types.`);
+    }
+    columns.set(field.columnName, field.mysqlType);
+  }
+  return `CREATE TABLE IF NOT EXISTS \`${tableName}\` (
+    id VARCHAR(191) NOT NULL PRIMARY KEY,
+    ${Array.from(columns, ([name, type]) => `\`${name}\` ${type} NULL`).join(",\n    ") || "reserved_value TINYINT NULL"},
+    CONSTRAINT \`fk_${tableName.slice(-18)}_stage\` FOREIGN KEY (id) REFERENCES scheme_response_values (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 }
 
 export function responseValueColumnsForModule(
