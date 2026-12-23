@@ -1,12 +1,15 @@
 import { Router, type IRouter } from "express";
+import { TestSchemeModuleValidationBody, TestSchemeModuleValidationResponse } from "@workspace/api-zod";
 import {
   readSchemeRegistry,
   readSchemeAuditHistory,
   readMysqlModuleValidationTables,
   previewMysqlModuleValidation,
+  testMysqlModuleValidation,
   writeSchemeRegistry,
   type SchemeRegistrySnapshot,
 } from "../lib/mysql-store";
+import { moduleValidationTestUnavailableReason } from "../lib/module-validation-test-runner.ts";
 
 const router: IRouter = Router();
 
@@ -79,6 +82,31 @@ router.post("/scheme-registry/module-validation-preview", async (req, res): Prom
     res.json(await previewMysqlModuleValidation(req.body.scheme, queryText, failureMessage));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Validating the module query failed." });
+  }
+});
+
+router.post("/scheme-registry/module-validation-test", async (req, res): Promise<void> => {
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  if (unavailableReason) {
+    const status = unavailableReason.includes("local MySQL mode") ? 404 : 403;
+    res.status(status).json({ error: unavailableReason });
+    return;
+  }
+  const parsed = TestSchemeModuleValidationBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  try {
+    const result = await testMysqlModuleValidation(
+      parsed.data.scheme,
+      parsed.data.moduleId,
+      parsed.data.rule,
+      parsed.data.samplePayload,
+    );
+    res.json(TestSchemeModuleValidationResponse.parse(result));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Testing the module validation failed." });
   }
 });
 

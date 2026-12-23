@@ -12,7 +12,33 @@ tags:
     description: Health operations
   - name: submissions
     description: Scheme submissions and upload-batch validation
+  - name: scheme-registry
+    description: Scheme authoring and validation tools
 paths:
+  /scheme-registry/module-validation-test:
+    post:
+      operationId: testSchemeModuleValidation
+      tags: [scheme-registry]
+      summary: Test a draft module validation with sample values
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemeModuleValidationTestInput"
+      responses:
+        "200":
+          description: Draft validation test result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationTestResult"
+        "400":
+          description: Invalid validation rule, sample input, or database query
+        "403":
+          description: Request did not originate from the local configurator
+        "404":
+          description: Local MySQL mode is not enabled
   /healthz:
     get:
       operationId: healthCheck
@@ -103,6 +129,33 @@ components:
           type: string
       required:
         - status
+    SchemeModuleValidationTestInput:
+      type: object
+      properties:
+        scheme:
+          type: object
+          additionalProperties: true
+        moduleId:
+          type: string
+          minLength: 1
+        rule:
+          type: object
+          additionalProperties: true
+        samplePayload:
+          type: object
+          additionalProperties: true
+      required: [scheme, moduleId, rule, samplePayload]
+    SchemeModuleValidationTestResult:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum: [pass, blocked]
+        message:
+          type: string
+        warning:
+          type: string
+      required: [outcome, message]
     SubmissionBatchOwnerInput:
       type: object
       properties:

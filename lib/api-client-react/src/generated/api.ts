@@ -21,6 +21,8 @@ import type {
 
 import type {
   HealthStatus,
+  SchemeModuleValidationTestInput,
+  SchemeModuleValidationTestResult,
   SubmissionBatchCommitResult,
   SubmissionBatchInput,
   SubmissionBatchOwnerInput,
@@ -53,6 +55,94 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getTestSchemeModuleValidationUrl = () => {
+
+
+
+
+  return `/api/scheme-registry/module-validation-test`
+}
+
+/**
+ * @summary Test a draft module validation with sample values
+ */
+export const testSchemeModuleValidation = async (schemeModuleValidationTestInput: SchemeModuleValidationTestInput, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationTestResult> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SchemeModuleValidationTestResult>(getTestSchemeModuleValidationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(schemeModuleValidationTestInput)
+  }
+);}
+
+
+
+
+
+export const getTestSchemeModuleValidationMutationKey = () => ['testSchemeModuleValidation'] as const;
+
+export const getTestSchemeModuleValidationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSchemeModuleValidation>>, TError,TestSchemeModuleValidationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof testSchemeModuleValidation>>, TError,TestSchemeModuleValidationMutationVariables, TContext> => {
+
+const mutationKey = getTestSchemeModuleValidationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testSchemeModuleValidation>>, TestSchemeModuleValidationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  testSchemeModuleValidation(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestSchemeModuleValidationMutationResult = NonNullable<Awaited<ReturnType<typeof testSchemeModuleValidation>>>
+    export type TestSchemeModuleValidationMutationBody = BodyType<SchemeModuleValidationTestInput>
+    export type TestSchemeModuleValidationMutationError = ErrorType<void>
+    export type TestSchemeModuleValidationMutationVariables = {data: BodyType<SchemeModuleValidationTestInput>}
+
+    /**
+ * @summary Test a draft module validation with sample values
+ */
+export const useTestSchemeModuleValidation = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSchemeModuleValidation>>, TError,TestSchemeModuleValidationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof testSchemeModuleValidation>>,
+        TError,
+        TestSchemeModuleValidationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTestSchemeModuleValidationMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 
@@ -397,3 +487,4 @@ export const useCancelNewCgSubmissionBatch = <TError = ErrorType<void>,
       > => {
       return useMutation(getCancelNewCgSubmissionBatchMutationOptions(options));
     }
+

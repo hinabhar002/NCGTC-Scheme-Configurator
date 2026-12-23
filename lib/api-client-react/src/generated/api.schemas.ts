@@ -9,6 +9,34 @@ export interface HealthStatus {
   status: string;
 }
 
+export type SchemeModuleValidationTestInputScheme = { [key: string]: unknown };
+
+export type SchemeModuleValidationTestInputRule = { [key: string]: unknown };
+
+export type SchemeModuleValidationTestInputSamplePayload = { [key: string]: unknown };
+
+export interface SchemeModuleValidationTestInput {
+  scheme: SchemeModuleValidationTestInputScheme;
+  /** @minLength 1 */
+  moduleId: string;
+  rule: SchemeModuleValidationTestInputRule;
+  samplePayload: SchemeModuleValidationTestInputSamplePayload;
+}
+
+export type SchemeModuleValidationTestResultOutcome = typeof SchemeModuleValidationTestResultOutcome[keyof typeof SchemeModuleValidationTestResultOutcome];
+
+
+export const SchemeModuleValidationTestResultOutcome = {
+  pass: 'pass',
+  blocked: 'blocked',
+} as const;
+
+export interface SchemeModuleValidationTestResult {
+  outcome: SchemeModuleValidationTestResultOutcome;
+  message: string;
+  warning?: string;
+}
+
 export interface SubmissionBatchOwnerInput {
   mliId: string;
 }
@@ -102,3 +130,4 @@ export interface SubmissionBatchCommitResult {
   saved: SubmissionRecord[];
   skippedRowCount: number;
 }
+

@@ -124,10 +124,10 @@ function validateTree(root: SqlNode, aliases: Map<string, Set<string>>): void {
   }
 }
 
-export function validateModuleValidationQuery(
+function parseValidatedModuleValidationQuery(
   input: string,
   schema: ValidationQuerySchema,
-): string {
+): SqlNode {
   const sql = input.trim().replace(/;\s*$/, "").trim();
   if (!sql) throw new Error("Enter a read-only SELECT query for this module validation.");
   if (sql.length > 12000) throw new Error("Module validation queries must be 12,000 characters or fewer.");
@@ -167,7 +167,65 @@ export function validateModuleValidationQuery(
   }
   const aliases = tableReferences(root, schema);
   validateTree(root, aliases);
+  return root;
+}
+
+function sqlForTree(root: SqlNode): string {
   return parser.sqlify(root as unknown as Parameters<typeof parser.sqlify>[0], { database: "MySQL" }).replace(/;\s*$/, "");
+}
+
+export function validateModuleValidationQuery(
+  input: string,
+  schema: ValidationQuerySchema,
+): string {
+  return sqlForTree(parseValidatedModuleValidationQuery(input, schema));
+}
+
+export function prepareModuleValidationTestQuery(
+  input: string,
+  schema: ValidationQuerySchema,
+  values: { payload: Record<string, unknown>; schemeCode: string; moduleId: string },
+): { querySql: string; parameters: string[] } {
+  const root = parseValidatedModuleValidationQuery(input, schema);
+  const parameters: string[] = [];
+  const parameterValues: Record<string, string> = {
+    p_payload: JSON.stringify(values.payload),
+    p_scheme_code: values.schemeCode,
+    p_module_id: values.moduleId,
+  };
+
+  function replaceParameters(node: unknown): unknown {
+    if (Array.isArray(node)) return node.map(replaceParameters);
+    const current = asNode(node);
+    if (!current) return node;
+    if (
+      String(current["type"] || "").toLowerCase() === "column_ref" &&
+      !current["table"] &&
+      !current["db"]
+    ) {
+      const name = String(current["column"] || "").toLowerCase();
+      if (procedureParameters.has(name)) {
+        parameters.push(parameterValues[name]);
+        if (name === "p_payload") {
+          return {
+            type: "cast",
+            keyword: "cast",
+            expr: { type: "origin", value: "?" },
+            symbol: "as",
+            target: [{ dataType: "JSON" }],
+          };
+        }
+        return { type: "origin", value: "?" };
+      }
+    }
+    for (const [key, value] of Object.entries(current)) {
+      current[key] = replaceParameters(value);
+    }
+    return current;
+  }
+
+  const parameterized = replaceParameters(root) as SqlNode;
+  return { querySql: sqlForTree(parameterized), parameters };
 }
 
 export function previewModuleValidationBranch(

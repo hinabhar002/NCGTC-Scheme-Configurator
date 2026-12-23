@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { useTestSchemeModuleValidation, type SchemeModuleValidationTestInput, type SchemeModuleValidationTestResult } from '@workspace/api-client-react';
 import { fetchModuleValidationTables, previewModuleValidation, type ModuleValidationTable } from '@/data/scheme-registry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,6 +32,8 @@ interface ModuleValidationEditorProps {
 }
 
 const emptyValue = '__select__';
+const sampleNotProvided = '__not_provided__';
+const sampleEmptyString = '__empty_string__';
 
 function queryPreviewSignature(schemeCode: string, rule: SchemeModuleValidation) {
   return JSON.stringify([schemeCode, rule.moduleId, rule.queryText || '', rule.failureMessage || '']);
@@ -128,10 +131,17 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
   const [tableCatalog, setTableCatalog] = useState<ModuleValidationTable[]>([]);
   const [tableCatalogError, setTableCatalogError] = useState('');
   const [isLoadingTableCatalog, setIsLoadingTableCatalog] = useState(false);
+  const [sampleValues, setSampleValues] = useState<Record<string, string>>({});
+  const [sampleFieldSearch, setSampleFieldSearch] = useState('');
+  const moduleValidationTest = useTestSchemeModuleValidation();
+  const [moduleTestResult, setModuleTestResult] = useState<{ signature: string; result: SchemeModuleValidationTestResult | { outcome: 'error'; message: string } } | null>(null);
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
   const conditions = editing?.conditions || [];
   const queryMode = editing?.queryText !== undefined;
   const queryEditingId = queryMode ? editing?.id : undefined;
+  const currentTestSignature = editing
+    ? JSON.stringify([scheme.code, editing.moduleId, editing.name, editing.queryText || '', editing.conditions, editing.failureMessage, sampleValues])
+    : '';
 
   useEffect(() => {
     if (!queryEditingId) return;
@@ -146,6 +156,12 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
       .finally(() => { if (current) setIsLoadingTableCatalog(false); });
     return () => { current = false; };
   }, [queryEditingId]);
+
+  useEffect(() => {
+    setSampleValues({});
+    setSampleFieldSearch('');
+    setModuleTestResult(null);
+  }, [editing?.id, editing?.moduleId]);
 
   function updateCondition(id: string, patch: Partial<SchemeModuleValidationCondition>) {
     if (!editing) return;
@@ -276,6 +292,42 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
       setFormError(error instanceof Error ? error.message : 'Validating the module query failed.');
     } finally {
       setIsPreviewingQuery(false);
+    }
+  }
+
+  async function runModuleRuleTest() {
+    if (!editing || !targetModule) return;
+    setModuleTestResult(null);
+    const payload = Object.fromEntries(Object.entries(sampleValues).map(([key, rawValue]) => {
+      const field = targetModule.fields.find((item) => item.key === key);
+      if (field?.type === 'Boolean') {
+        return [key, rawValue === 'true' ? true : rawValue === 'false' ? false : rawValue];
+      }
+      if (field && ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type) && rawValue.trim()) {
+        const numericValue = Number(rawValue);
+        if (Number.isFinite(numericValue)) return [key, numericValue];
+      }
+      return [key, rawValue];
+    }));
+    const draftScheme = {
+      ...scheme,
+      fields,
+      moduleValidations: [...validations.filter((item) => item.id !== editing.id), editing],
+    };
+    try {
+      const requestData = JSON.parse(JSON.stringify({
+        scheme: draftScheme,
+        moduleId: editing.moduleId,
+        rule: editing,
+        samplePayload: payload,
+      })) as SchemeModuleValidationTestInput;
+      const result = await moduleValidationTest.mutateAsync({ data: requestData });
+      setModuleTestResult({ signature: currentTestSignature, result });
+    } catch (error) {
+      setModuleTestResult({
+        signature: currentTestSignature,
+        result: { outcome: 'error', message: error instanceof Error ? error.message : 'Testing the module validation failed.' },
+      });
     }
   }
 
@@ -543,6 +595,88 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
               </div>
               )}
 
+              <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+                <div>
+                  <h4 className="text-sm font-semibold text-amber-950">Test this draft rule</h4>
+                  <p className="mt-1 text-xs leading-5 text-amber-900/80">
+                    Enter example values used by this rule. The test reads current database records for cross-module checks, but does not submit or save this example or change the stored procedure.
+                  </p>
+                </div>
+                <details open className="rounded-md border border-amber-200/80 bg-white/80 p-3">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-800" data-testid="summary-module-validation-sample-values">
+                    Sample values for {targetModule?.flow || 'selected module'} ({targetModule?.fields.length || 0} fields)
+                  </summary>
+                  <Input
+                    value={sampleFieldSearch}
+                    onChange={(event) => setSampleFieldSearch(event.target.value)}
+                    placeholder="Find a field by name or key"
+                    aria-label="Find a sample field"
+                    data-testid="input-module-validation-test-search"
+                    className="mt-3"
+                  />
+                  <div className="mt-3 grid max-h-64 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {(targetModule?.fields || [])
+                      .filter((field) => `${field.label} ${field.key}`.toLowerCase().includes(sampleFieldSearch.trim().toLowerCase()))
+                      .map((field) => (
+                        <div key={field.id} className="min-w-0">
+                          <Label htmlFor={`test-value-${field.id}`} className="text-xs">{fieldLabel(field)}</Label>
+                          {field.type === 'Boolean' ? (
+                            <Select
+                              value={sampleValues[field.key] ?? sampleNotProvided}
+                              onValueChange={(value) => {
+                                setSampleValues((previous) => {
+                                  const next = { ...previous };
+                                  if (value === sampleNotProvided) delete next[field.key];
+                                  else if (value === sampleEmptyString) next[field.key] = '';
+                                  else next[field.key] = value;
+                                  return next;
+                                });
+                              }}
+                            >
+                              <SelectTrigger id={`test-value-${field.id}`} data-testid={`input-module-validation-sample-${field.id}`} className="mt-1.5 bg-white"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={sampleNotProvided}>Not provided</SelectItem>
+                                <SelectItem value={sampleEmptyString}>Empty string</SelectItem>
+                                <SelectItem value="true">True</SelectItem>
+                                <SelectItem value="false">False</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <Input
+                              id={`test-value-${field.id}`}
+                              type={['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type) ? 'number' : field.type === 'Date' ? 'date' : field.type === 'DateTime' ? 'datetime-local' : 'text'}
+                              step={['Decimal', 'Currency', 'Percentage'].includes(field.type) ? 'any' : undefined}
+                              value={sampleValues[field.key] ?? ''}
+                              onChange={(event) => setSampleValues((previous) => ({ ...previous, [field.key]: event.target.value }))}
+                              placeholder="Not provided"
+                              data-testid={`input-module-validation-sample-${field.id}`}
+                              className="mt-1.5 bg-white"
+                            />
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                  {!targetModule?.fields.length && <p className="mt-3 text-xs text-slate-500">Add fields to this module before testing its validation.</p>}
+                </details>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button type="button" size="sm" variant="outline" onClick={runModuleRuleTest} disabled={!targetModule || moduleValidationTest.isPending} data-testid="button-test-module-validation">
+                    {moduleValidationTest.isPending ? 'Testing…' : 'Run test'}
+                  </Button>
+                  <p className="text-xs text-slate-600">Only this draft rule is tested. A related prior response must already exist for cross-module rules to match.</p>
+                </div>
+                {moduleTestResult?.signature === currentTestSignature && (
+                  <div
+                    role="status"
+                    data-testid="status-module-validation-test-result"
+                    className={`rounded-md border p-3 text-sm ${moduleTestResult.result.outcome === 'pass' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : moduleTestResult.result.outcome === 'blocked' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-white text-amber-900'}`}
+                  >
+                    <strong>{moduleTestResult.result.outcome === 'pass' ? 'PASS' : moduleTestResult.result.outcome === 'blocked' ? 'BLOCK' : 'TEST ERROR'}</strong>
+                    <span className="ml-2">{moduleTestResult.result.message}</span>
+                    {moduleTestResult.result.outcome !== 'error' && moduleTestResult.result.warning && <p className="mt-2 text-xs">{moduleTestResult.result.warning}</p>}
+                  </div>
+                )}
+              </div>
+
               <div>
                 <Label htmlFor="module-validation-message">Block message</Label>
                 <Textarea id="module-validation-message" maxLength={2000} value={editing.failureMessage} onChange={(event) => setEditing({ ...editing, failureMessage: event.target.value })} placeholder="This response does not meet the scheme requirement." className="mt-1.5 min-h-20" />
@@ -550,7 +684,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
               {formError && <p className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p>}
             </div>
           )}
-          <DialogFooter><Button type="button" variant="outline" onClick={() => { setEditing(null); setQueryPreview(null); }}>Cancel</Button><Button type="button" onClick={saveRule} disabled={isPreviewingQuery}>Save rule</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => { setEditing(null); setQueryPreview(null); }}>Cancel</Button><Button type="button" onClick={saveRule} disabled={isPreviewingQuery || moduleValidationTest.isPending}>Save rule</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

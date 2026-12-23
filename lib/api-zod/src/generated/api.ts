@@ -9,6 +9,26 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Test a draft module validation with sample values
+ */
+
+
+
+export const TestSchemeModuleValidationBody = zod.object({
+  "scheme": zod.record(zod.string(), zod.unknown()),
+  "moduleId": zod.string().min(1),
+  "rule": zod.record(zod.string(), zod.unknown()),
+  "samplePayload": zod.record(zod.string(), zod.unknown())
+})
+
+export const TestSchemeModuleValidationResponse = zod.object({
+  "outcome": zod.enum(['pass', 'blocked']),
+  "message": zod.string(),
+  "warning": zod.string().optional()
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */
@@ -102,3 +122,5 @@ export const CancelNewCgSubmissionBatchBody = zod.object({
 })
 
 export const CancelNewCgSubmissionBatchResponse = zod.unknown()
+
+

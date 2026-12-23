@@ -131,9 +131,9 @@ function sqlText(value: string): string {
   return `CONVERT(0x${hex || "00"} USING utf8mb4)`;
 }
 
-function jsonValueExpression(key: string): string {
+function jsonValueExpression(key: string, payloadExpression = "p_payload"): string {
   const path = `$.${JSON.stringify(key)}`;
-  return `JSON_UNQUOTE(JSON_EXTRACT(p_payload, ${sqlText(path)}))`;
+  return `JSON_UNQUOTE(JSON_EXTRACT(${payloadExpression}, ${sqlText(path)}))`;
 }
 
 function signalStatement(message: string): string {
@@ -180,6 +180,7 @@ function moduleRuleConditions(
   targetFields: SchemeFieldLike[],
   allFields: SchemeFieldLike[],
   schemeCode: string,
+  payloadExpression = "p_payload",
 ): string[] {
   const conditions = Array.isArray(rule["conditions"]) ? rule["conditions"] as ModuleValidationConditionLike[] : [];
   if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || rule["id"] || "")} needs at least one condition.`);
@@ -190,7 +191,7 @@ function moduleRuleConditions(
       const fieldKey = String(condition["fieldKey"] || "");
       const field = targetFieldMap.get(fieldKey);
       if (!field) throw new Error(`Module validation ${String(rule["name"] || "")} references a current field outside its target module.`);
-      const expression = jsonValueExpression(fieldKey);
+      const expression = jsonValueExpression(fieldKey, payloadExpression);
       return compareExpression(expression, condition["operator"], condition["value"], String(field["type"] || "Text"), `Module validation ${String(rule["name"] || "")}`);
     }
     if (condition["kind"] === "priorApproval") {
@@ -213,7 +214,7 @@ function moduleRuleConditions(
       if (targetFlow && sourceFlow === targetFlow) {
         throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier claim module.`);
       }
-      const currentExpression = jsonValueExpression(currentMatchKey);
+      const currentExpression = jsonValueExpression(currentMatchKey, payloadExpression);
       const predicates = [
         `prior_response.scheme_code = ${sqlText(schemeCode)}`,
         `prior_response.module_id IN (${moduleIdPatterns(sourceFlow).map(sqlText).join(", ")})`,
@@ -244,7 +245,7 @@ function moduleRuleConditions(
     if (targetFlow && sourceFlow === targetFlow) {
       throw new Error(`Module validation ${String(rule["name"] || "")} cannot use its target module as an earlier module.`);
     }
-    const currentExpression = jsonValueExpression(currentMatchKey);
+    const currentExpression = jsonValueExpression(currentMatchKey, payloadExpression);
     const sourceExpression = `JSON_UNQUOTE(JSON_EXTRACT(prior_response.payload, ${sqlText(`$.${JSON.stringify(sourceMatchKey)}`)}))`;
     const predicates = [
       `prior_response.scheme_code = ${sqlText(schemeCode)}`,
@@ -270,6 +271,41 @@ function moduleRuleConditions(
   });
 }
 
+export function moduleValidationTestStatement(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+  rule: Record<string, unknown>,
+): { kind: "query"; queryText: string } | { kind: "conditions"; queryText: string } {
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as SchemeFieldLike[] : [];
+  const schemeCode = String(scheme["code"] || "").trim().toUpperCase();
+  if (!schemeCode) throw new Error("Enter the scheme code before testing a module validation.");
+  if (String(rule["moduleId"] || "") !== moduleId) {
+    throw new Error("The test module must match the module selected for this validation.");
+  }
+  const flows = Array.from(new Set(fields.map((field) => String(field["flow"] || "General Submission").trim() || "General Submission")));
+  const targetFlow = flows.find((flow) => moduleIdPatterns(flow).includes(moduleId));
+  if (!targetFlow) throw new Error("The selected module does not have any configured fields in this scheme draft.");
+  if (!String(rule["name"] || "").trim()) throw new Error("Enter a name for this module validation before testing it.");
+  if (!String(rule["failureMessage"] || "").trim()) throw new Error("Enter a block message before testing this validation.");
+
+  if (typeof rule["queryText"] === "string") {
+    return { kind: "query", queryText: rule["queryText"].trim() };
+  }
+
+  const conditions = moduleRuleConditions(
+    rule as ModuleValidationLike,
+    fieldsForFlow(fields, targetFlow),
+    fields,
+    schemeCode,
+    "CAST(? AS JSON)",
+  );
+  if (!conditions.length) throw new Error(`Module validation ${String(rule["name"] || "")} needs at least one condition.`);
+  return {
+    kind: "conditions",
+    queryText: `SELECT 1 FROM DUAL WHERE NOT (${conditions.join(" AND ")})`,
+  };
+}
+
 function moduleRuleStatement(
   rule: ModuleValidationLike,
   targetFields: SchemeFieldLike[],
@@ -289,7 +325,7 @@ function moduleRuleStatement(
   return `IF NOT (${conditions.join(" AND ")}) THEN ${signalStatement(message)} END IF;`;
 }
 
-function moduleIdPatterns(flow: string): string[] {
+export function moduleIdPatterns(flow: string): string[] {
   const key = moduleKey(flow);
   const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "general";
   const aliases = new Set([`scheme-workflow-${slug}`, slug]);

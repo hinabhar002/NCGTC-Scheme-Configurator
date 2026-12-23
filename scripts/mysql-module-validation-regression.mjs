@@ -4,11 +4,20 @@ import path from "node:path";
 import process from "node:process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { generateValidationProcedures } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
+import {
+  generateValidationProcedures,
+  moduleValidationTestStatement,
+} from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
 import {
   previewModuleValidationBranch,
+  prepareModuleValidationTestQuery,
   validateModuleValidationQuery,
 } from "../artifacts/api-server/src/lib/module-validation-query.ts";
+import {
+  executeReadOnlyModuleValidationTestQuery,
+  moduleValidationTestUnavailableReason,
+  moduleValidationUnsavedSchemeWarning,
+} from "../artifacts/api-server/src/lib/module-validation-test-runner.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -181,6 +190,54 @@ assert.throws(
   /one SQL query without comments or statement separators/,
   "multiple statements must be rejected",
 );
+const preparedTestQuery = prepareModuleValidationTestQuery(
+  "SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code AND r.module_id = p_module_id AND JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.recovery_cgpan')) = r.cgpan",
+  querySchema,
+  {
+    payload: { recovery_cgpan: "CGPAN-ECLGS-2026-000001" },
+    schemeCode: "ECLGS",
+    moduleId: "scheme-workflow-recovery",
+  },
+);
+assert.equal(
+  preparedTestQuery.querySql,
+  "SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`.`scheme_code` = ? AND `r`.`module_id` = ? AND JSON_UNQUOTE(JSON_EXTRACT(CAST(? AS JSON), '$.recovery_cgpan')) = `r`.`cgpan`",
+  "test parameter values must be substituted as prepared-statement placeholders",
+);
+assert.deepEqual(
+  preparedTestQuery.parameters,
+  ["ECLGS", "scheme-workflow-recovery", '{"recovery_cgpan":"CGPAN-ECLGS-2026-000001"}'],
+  "test parameters must follow the final query placeholder order",
+);
+const structuredTestStatement = moduleValidationTestStatement(scheme, "scheme-workflow-recovery", scheme.moduleValidations[0]);
+assert.equal(structuredTestStatement.kind, "conditions", "legacy structured rules should use their existing condition compiler for tests");
+assert.match(structuredTestStatement.queryText, /^SELECT 1 FROM DUAL WHERE NOT \(/, "structured rule tests should return a row only when the rule blocks");
+assert.equal((structuredTestStatement.queryText.match(/\?/g) || []).length, 4, "structured test values should parameterize each use of the current sample payload");
+assert.throws(
+  () => prepareModuleValidationTestQuery("DELETE FROM scheme_responses", querySchema, {
+    payload: {},
+    schemeCode: "ECLGS",
+    moduleId: "scheme-workflow-recovery",
+  }),
+  /SELECT queries only/,
+  "the test-query preparer must enforce the same read-only SELECT restrictions",
+);
+assert.equal(
+  moduleValidationTestUnavailableReason("memory", "http://localhost:21476"),
+  "Module validation tests are available in local MySQL mode only.",
+  "tests without a database context must fail closed instead of returning PASS",
+);
+assert.equal(
+  moduleValidationTestUnavailableReason("mysql", "https://untrusted.example"),
+  "Module validation tests can only be requested from the local configurator.",
+  "draft test execution must reject cross-origin requests",
+);
+assert.match(
+  moduleValidationUnsavedSchemeWarning(false) || "",
+  /scheme code is not saved yet/,
+  "unsaved scheme tests must warn that scheme_master does not contain the draft",
+);
+assert.equal(moduleValidationUnsavedSchemeWarning(true), undefined, "saved schemes should not show the unsaved-scheme warning");
 console.info("Module-validation compiler regression passed: module procedures, legacy-rule compatibility, SQL branch generation, and query-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {
@@ -264,7 +321,59 @@ try {
       [current.recovery_cgpan, "approved", "ECLGS", "scheme-workflow-claim"],
     );
     await testDb.query(call, ["ECLGS", "scheme-workflow-recovery", JSON.stringify(current)]);
-    console.info("MySQL procedure execution regression passed: missing, pending, and mismatched claims are blocked; only an approved same-CGPAN claim is allowed.");
+    await testDb.query(`
+      CREATE TABLE scheme_response_sequences (
+        scheme_code VARCHAR(100) PRIMARY KEY,
+        next_sequence BIGINT NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.execute("INSERT INTO scheme_response_sequences (scheme_code, next_sequence) VALUES (?, ?)", ["ECLGS", 42]);
+    const testQuery = prepareModuleValidationTestQuery(
+      "SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code AND r.module_id = 'scheme-workflow-claim' AND r.cgpan = JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.recovery_cgpan'))",
+      {
+        scheme_responses: ["scheme_code", "module_id", "cgpan", "approval_decision", "payload"],
+      },
+      {
+        payload: { recovery_cgpan: current.recovery_cgpan },
+        schemeCode: "ECLGS",
+        moduleId: "scheme-workflow-recovery",
+      },
+    );
+    const [[beforeCounts]] = await testDb.query(`
+      SELECT
+        (SELECT COUNT(*) FROM scheme_responses) AS responses,
+        (SELECT next_sequence FROM scheme_response_sequences WHERE scheme_code = 'ECLGS') AS next_sequence,
+        (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_type = 'PROCEDURE') AS procedures
+    `);
+    assert.equal(
+      await executeReadOnlyModuleValidationTestQuery(testDb, testQuery.querySql, testQuery.parameters),
+      true,
+      "a matching existing response should make a draft test return BLOCK",
+    );
+    const mismatchQuery = prepareModuleValidationTestQuery(
+      "SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code AND r.module_id = 'scheme-workflow-claim' AND r.cgpan = JSON_UNQUOTE(JSON_EXTRACT(p_payload, '$.recovery_cgpan'))",
+      {
+        scheme_responses: ["scheme_code", "module_id", "cgpan", "approval_decision", "payload"],
+      },
+      {
+        payload: { recovery_cgpan: "CGPAN-ECLGS-2026-NO-MATCH" },
+        schemeCode: "ECLGS",
+        moduleId: "scheme-workflow-recovery",
+      },
+    );
+    assert.equal(
+      await executeReadOnlyModuleValidationTestQuery(testDb, mismatchQuery.querySql, mismatchQuery.parameters),
+      false,
+      "a non-matching sample should make a draft test return PASS",
+    );
+    const [[afterCounts]] = await testDb.query(`
+      SELECT
+        (SELECT COUNT(*) FROM scheme_responses) AS responses,
+        (SELECT next_sequence FROM scheme_response_sequences WHERE scheme_code = 'ECLGS') AS next_sequence,
+        (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_type = 'PROCEDURE') AS procedures
+    `);
+    assert.deepEqual(afterCounts, beforeCounts, "draft tests must not save responses, allocate sequences, or create procedures");
+    console.info("MySQL procedure and draft-test execution regressions passed: test queries block/pass read-only without changing response, sequence, or procedure counts.");
   } finally {
     await testDb.end();
   }

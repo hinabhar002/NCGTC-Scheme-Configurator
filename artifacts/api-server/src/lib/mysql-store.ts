@@ -5,6 +5,8 @@ import type { SchemeSubmissionRecord } from "./memory-store";
 import {
   customValidationIssues,
   generateValidationProcedures,
+  moduleIdPatterns,
+  moduleValidationTestStatement,
   validationFieldsForModule,
   validationProcedureHasBranch,
   validationProcedureForSubmission,
@@ -19,6 +21,7 @@ import {
 } from "./mysql-scheme-data-tables";
 import {
   previewModuleValidationBranch,
+  prepareModuleValidationTestQuery,
   type ValidationQuerySchema,
 } from "./module-validation-query.ts";
 import {
@@ -29,6 +32,10 @@ import {
   moduleResponseTableName,
   type MysqlModuleResponseField,
 } from "./mysql-module-response-tables";
+import {
+  executeReadOnlyModuleValidationTestQuery,
+  moduleValidationUnsavedSchemeWarning,
+} from "./module-validation-test-runner.ts";
 import {
   collectMysqlPhysicalMasters,
   createMysqlPhysicalMasterSql,
@@ -135,6 +142,78 @@ export async function previewMysqlModuleValidation(
     addColumns(physicalMysqlTableName(schemeCode, table.name, schemeId), table.columns.map((column) => column.name));
   }
   return previewModuleValidationBranch(queryText, failureMessage, schemeCode, schema);
+}
+
+export async function testMysqlModuleValidation(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+  rule: Record<string, unknown>,
+  samplePayload: Record<string, unknown>,
+): Promise<{ outcome: "pass" | "blocked"; message: string; warning?: string }> {
+  const statement = moduleValidationTestStatement(scheme, moduleId, rule);
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  const targetFields = fields.filter((field) =>
+    moduleIdPatterns(String(field["flow"] || "General Submission")).includes(moduleId),
+  );
+  if (!targetFields.length) throw new Error("The selected module has no fields to test.");
+  const allowedKeys = new Set(targetFields.map((field) => String(field["key"] || "")).filter(Boolean));
+  const unknownKeys = Object.keys(samplePayload).filter((key) => !allowedKeys.has(key));
+  if (unknownKeys.length) {
+    throw new Error(`Test values include fields outside the selected module: ${unknownKeys.slice(0, 5).join(", ")}.`);
+  }
+  const payloadBytes = Buffer.byteLength(JSON.stringify(samplePayload), "utf8");
+  if (payloadBytes > 65536) throw new Error("Test values must be 64 KB or smaller.");
+
+  const connection = await getPool().getConnection();
+  let previousMaxExecutionTime: number | null = null;
+  try {
+    const [settings] = await connection.query<RowDataPacket[]>("SELECT @@SESSION.max_execution_time AS max_execution_time");
+    const prior = Number(settings[0]?.["max_execution_time"]);
+    if (Number.isFinite(prior) && prior >= 0) previousMaxExecutionTime = prior;
+    await connection.query("SET SESSION max_execution_time = 3000");
+
+    const querySchema = await readValidationQuerySchema(connection);
+    let warning: string | undefined;
+    if (querySchema["scheme_master"]?.includes("scheme_code")) {
+      const [schemeRows] = await connection.execute<RowDataPacket[]>(
+        "SELECT 1 FROM scheme_master WHERE scheme_code = ? LIMIT 1",
+        [String(scheme["code"] || "").trim().toUpperCase()],
+      );
+      warning = moduleValidationUnsavedSchemeWarning(schemeRows.length > 0);
+    }
+    let querySql: string;
+    let parameters: string[];
+    if (statement.kind === "query") {
+      const prepared = prepareModuleValidationTestQuery(statement.queryText, querySchema, {
+        payload: samplePayload,
+        schemeCode: String(scheme["code"] || "").trim().toUpperCase(),
+        moduleId,
+      });
+      querySql = prepared.querySql;
+      parameters = prepared.parameters;
+    } else {
+      querySql = statement.queryText;
+      const payloadParameterCount = (querySql.match(/\?/g) || []).length;
+      parameters = Array.from({ length: payloadParameterCount }, () => JSON.stringify(samplePayload));
+    }
+
+    const blocked = await executeReadOnlyModuleValidationTestQuery(connection, querySql, parameters);
+    return {
+      outcome: blocked ? "blocked" : "pass",
+      message: blocked
+        ? String(rule["failureMessage"] || "This submission does not meet the configured module validation.")
+        : "The example would pass this module validation.",
+      ...(warning ? { warning } : {}),
+    };
+  } finally {
+    try {
+      if (previousMaxExecutionTime !== null) {
+        await connection.query(`SET SESSION max_execution_time = ${previousMaxExecutionTime}`).catch(() => undefined);
+      }
+    } finally {
+      connection.release();
+    }
+  }
 }
 
 export async function readMysqlModuleValidationTables(): Promise<Array<{ name: string; columns: string[] }>> {

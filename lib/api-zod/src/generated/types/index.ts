@@ -7,6 +7,12 @@
  */
 
 export * from './healthStatus';
+export * from './schemeModuleValidationTestInput';
+export * from './schemeModuleValidationTestInputRule';
+export * from './schemeModuleValidationTestInputSamplePayload';
+export * from './schemeModuleValidationTestInputScheme';
+export * from './schemeModuleValidationTestResult';
+export * from './schemeModuleValidationTestResultOutcome';
 export * from './submissionBatchCommitResult';
 export * from './submissionBatchInput';
 export * from './submissionBatchOwnerInput';
