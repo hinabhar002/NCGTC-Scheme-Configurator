@@ -30,6 +30,8 @@ interface State {
   addScheme: (scheme: Scheme) => void;
   updateScheme: (id: string, scheme: Scheme) => void;
   deleteScheme: (id: string) => void;
+  /** Writes one scheme's module rules to the database now; rejects if the database refuses them. */
+  saveModuleValidations: (schemeId: string, rules: NonNullable<Scheme['moduleValidations']>) => Promise<void>;
   createMli: (input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => ManagedMLI;
   updateMliStatus: (id: string, status: ManagedMLI['status']) => void;
   setMliSchemeAccess: (schemeId: string, mliId: string, assigned: boolean) => void;
@@ -292,6 +294,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     commitSchemes(schemes.filter((item) => item.id !== id));
   }, [commitSchemes, schemes]);
 
+  const saveModuleValidations = useCallback(async (schemeId: string, rules: NonNullable<Scheme['moduleValidations']>) => {
+    if (mysqlMode && !registryReady) throw new Error('The database is not connected. Refresh the page and try again.');
+    const next = schemes.map((item) => item.id === schemeId
+      ? { ...item, moduleValidations: rules, lastUpdated: new Date().toISOString() }
+      : item);
+    if (mysqlMode) {
+      if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
+      setAuditHistory(await saveSchemeRegistry({ schemes: next, mlis, sharedMasters }, getSchemeActor()));
+      setRegistryError(null);
+      setRegistryStatus('ready');
+      setSchemes(next);
+      return;
+    }
+    commitSchemes(next);
+  }, [commitSchemes, mlis, registryReady, schemes, sharedMasters]);
+
   const createMli = useCallback((input: Pick<ManagedMLI, 'bankName' | 'bankSector'>) => {
     let created: ManagedMLI;
     setMlis((previous) => {
@@ -422,7 +440,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   return (
     <StoreContext.Provider value={{
       schemes, auditHistory, mlis, sharedMasters, setSharedMasters, codeMasters, codeMasterStatus, registryStatus, registryError, disbursements, npaRecords, claims, recoveries, submissions, reportSchedules,
-      addScheme, updateScheme, deleteScheme,
+      addScheme, updateScheme, deleteScheme, saveModuleValidations,
       createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus,
       addDisbursement, updateDisbursement, addNpaRecord, updateNpaRecord,
       addClaim, updateClaim, addRecovery, updateRecovery, addSubmission, addSubmissions, refreshSubmissions, updateSubmissionDecision,

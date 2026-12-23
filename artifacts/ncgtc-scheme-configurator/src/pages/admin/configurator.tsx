@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
@@ -22,7 +22,7 @@ import { filterSchemeToModules, getSchemeModuleOptions } from '@/data/scheme-mod
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
   const isNew = !params?.code;
-  const { schemes, mlis, sharedMasters, codeMasters, codeMasterStatus, addScheme, updateScheme } = useStore();
+  const { schemes, mlis, sharedMasters, codeMasters, codeMasterStatus, addScheme, updateScheme, saveModuleValidations, registryStatus } = useStore();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const schemeCode = params?.code;
@@ -117,17 +117,22 @@ export default function Configurator() {
     return Array.from(new Set(flows));
   }, [draft.fields, draft.sections]);
 
+  // Load the draft once (and again when the database copy arrives), so saving a rule keeps other unsaved edits.
+  const loadedDraftKey = useRef('');
   useEffect(() => {
     if (!isNew && schemeCode) {
+      const draftKey = `${schemeCode}:${registryStatus === 'loading'}`;
+      if (loadedDraftKey.current === draftKey) return;
       const existing = schemes.find(s => s.code.toLowerCase() === schemeCode.toLowerCase());
       if (existing) {
+        loadedDraftKey.current = draftKey;
         setDraft({ ...existing, inputChannels: existing.inputChannels?.length ? existing.inputChannels : createDefaultSchemeInputChannels() });
       } else {
         toast({ title: 'Error', description: 'Scheme not found.', variant: 'destructive' });
         setLocation('/admin');
       }
     }
-  }, [isNew, schemeCode, schemes]);
+  }, [isNew, schemeCode, schemes, registryStatus]);
 
   useEffect(() => {
     if (!isNew || setupSourceCode || schemes.length === 0) return;
@@ -247,6 +252,24 @@ export default function Configurator() {
       description: `Scheme successfully ${status === 'published' ? 'published' : 'saved as draft'}.` 
     });
     setLocation('/admin');
+  };
+
+  const handleModuleValidationsChange = async (moduleValidations: NonNullable<Scheme['moduleValidations']>) => {
+    setDraft((previous) => ({ ...previous, moduleValidations }));
+    if (isNew) {
+      toast({ title: 'Rule not in the database yet', description: 'Save or publish this new scheme to store its rules.' });
+      return;
+    }
+    try {
+      await saveModuleValidations(draft.id, moduleValidations);
+      toast({ title: 'Module rules saved', description: 'The database now has this list of rules.' });
+    } catch (error) {
+      toast({
+        title: 'Module rules were not saved',
+        description: `${error instanceof Error ? error.message : 'The database refused the change.'} If the rule uses new fields, save the scheme first.`,
+        variant: 'destructive',
+      });
+    }
   };
 
   const handleAddSection = () => {
@@ -642,7 +665,7 @@ export default function Configurator() {
               scheme={draft}
               fields={draft.fields || []}
               validations={draft.moduleValidations || []}
-              onChange={(moduleValidations) => setDraft((previous) => ({ ...previous, moduleValidations }))}
+              onChange={handleModuleValidationsChange}
             />
           </TabsContent>
 
