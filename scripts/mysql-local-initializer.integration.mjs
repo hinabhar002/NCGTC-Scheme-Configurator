@@ -23,6 +23,8 @@ const coreTables = [
   "mli_master",
   "scheme_mli_access",
   "scheme_responses",
+  "scheme_submission_batches",
+  "scheme_submission_batch_rows",
   "scheme_response_sequences",
   "scheme_validation_procedure_registry",
   "scheme_module_validations",
@@ -194,7 +196,7 @@ async function assertCoreSchema(db) {
   assert.equal(Number(schemes[0]["total"]), 0, "the first launch must begin with an empty scheme registry");
 }
 
-async function saveFixture(api) {
+async function saveFixture(api, db) {
   const snapshot = {
     schemes: [{
       id: "local-init-test-scheme",
@@ -202,7 +204,9 @@ async function saveFixture(api) {
       name: "Local Initializer Test",
       status: "published",
       fields: [
-        { id: "new-cg-cgpan", key: "cgpan", label: "CGPAN", type: "Text", flow: "New CG" },
+        { id: "new-cg-cgpan", key: "cgpan", label: "CGPAN", type: "Text", flow: "New CG", sourceTable: "local_init_newcg_legacy", sourceColumn: "CGPAN" },
+        { id: "new-cg-app-ref", key: "app_ref_no", label: "Application reference", type: "Text", flow: "New CG", sourceTable: "local_init_newcg_legacy", sourceColumn: "APP_REF_NO" },
+        { id: "new-cg-jansamarth", key: "jansamarth_id", label: "Jansamarth ID", type: "Text", flow: "New CG", customValidation: "required", sourceTable: "local_init_newcg_legacy", sourceColumn: "JANSAMARTH_ID" },
         { id: "claim-cgpan", key: "claim_cgpan", label: "Claim CGPAN", type: "Text", flow: "Claim" },
         { id: "recovery-cgpan", key: "recovery_cgpan", label: "Recovery CGPAN", type: "Text", flow: "Recovery" },
         { id: "recovery-amount", key: "recovery_amount", label: "Recovery amount", type: "Currency", flow: "Recovery" },
@@ -233,6 +237,17 @@ async function saveFixture(api) {
             sourceModuleId: "scheme-workflow-claim",
             currentMatchFieldKey: "recovery_cgpan",
           },
+        ],
+      }],
+      inputChannels: [{ type: "bulkExcel", enabled: true, validationMode: "warn" }],
+      mlis: [{ id: "local-init-test-mli" }],
+      dataTables: [{
+        name: "local_init_newcg_legacy",
+        workflow: "New CG",
+        columns: [
+          { name: "APP_REF_NO", mysqlType: "varchar(100)", primaryKey: false, autoIncrement: false },
+          { name: "CGPAN", mysqlType: "varchar(191)", primaryKey: false, autoIncrement: false },
+          { name: "JANSAMARTH_ID", mysqlType: "varchar(100)", primaryKey: false, autoIncrement: false },
         ],
       }],
     }],
@@ -266,6 +281,144 @@ async function saveFixture(api) {
   });
   const body = await response.json();
   assert.equal(response.status, 200, `saving initializer fixtures failed: ${JSON.stringify(body)}`);
+  const validation = await fetch(`${api.baseUrl}/submissions/batches/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      records: [
+        {
+          id: "local-init-batch-row-1",
+          schemeCode: "LOCAL-INIT-TEST",
+          moduleId: "scheme-workflow-new-cg",
+          mliId: "local-init-test-mli",
+          channelType: "bulkExcel",
+          sourceName: "local-init-test.xlsx",
+          rowNumber: 2,
+          values: { app_ref_no: "APP-100", jansamarth_id: "JS-100" },
+          validationMessages: [],
+          status: "submitted",
+          submittedAt: new Date().toISOString(),
+        },
+        {
+          id: "local-init-batch-row-2",
+          schemeCode: "LOCAL-INIT-TEST",
+          moduleId: "scheme-workflow-new-cg",
+          mliId: "local-init-test-mli",
+          channelType: "bulkExcel",
+          sourceName: "local-init-test.xlsx",
+          rowNumber: 3,
+          values: { app_ref_no: "APP-101" },
+          validationMessages: [],
+          status: "submitted",
+          submittedAt: new Date().toISOString(),
+        },
+      ],
+    }),
+  });
+  const staged = await validation.json();
+  assert.equal(validation.status, 200, `staging New CG fixture failed: ${JSON.stringify(staged)}`);
+  assert.equal(staged.status, "validated");
+  assert.equal(staged.validRowCount, 1);
+  assert.equal(staged.invalidRowCount, 1);
+  const committedResponse = await fetch(`${api.baseUrl}/submissions/batches/${staged.batchId}/commit`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mliId: "local-init-test-mli" }),
+  });
+  const committed = await committedResponse.json();
+  assert.equal(committedResponse.status, 201, `committing New CG fixture failed: ${JSON.stringify(committed)}`);
+  assert.equal(committed.saved.length, 1);
+  assert.match(committed.saved[0].cgpan, /^CGPAN-LOCAL-INIT-TEST-\d{4}-\d{6}$/);
+  assert.equal(committed.skippedRowCount, 1);
+  const [storedResponse] = await db.execute(
+    "SELECT id, cgpan FROM scheme_responses WHERE id = ?",
+    ["local-init-batch-row-1"],
+  );
+  assert.equal(storedResponse.length, 1, "a committed batch row must be written to the cross-module response index");
+  assert.equal(storedResponse[0].cgpan, committed.saved[0].cgpan);
+  const [moduleRows] = await db.execute(
+    "SELECT response_id FROM newcg_response WHERE response_id = ?",
+    ["local-init-batch-row-1"],
+  );
+  assert.equal(moduleRows.length, 1, "a committed batch row must be written to the shared New CG table");
+  const [legacyTables] = await db.execute(
+    `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'local_init_newcg_legacy_local_init_test_%'`,
+  );
+  assert.equal(legacyTables.length, 1, "the configured legacy New CG table must be created");
+  const legacyTableName = String(legacyTables[0].TABLE_NAME);
+  const [legacyRows] = await db.execute(
+    `SELECT APP_REF_NO, CGPAN, JANSAMARTH_ID FROM \`${legacyTableName}\` WHERE APP_REF_NO = ?`,
+    ["APP-100"],
+  );
+  assert.equal(legacyRows.length, 1, "only the committed batch row must be written to its configured legacy table");
+  assert.equal(legacyRows[0].CGPAN, committed.saved[0].cgpan);
+  const [batchStatus] = await db.execute(
+    "SELECT status FROM scheme_submission_batches WHERE batch_id = ?",
+    [staged.batchId],
+  );
+  assert.equal(batchStatus[0].status, "committed");
+  const [rowStatus] = await db.execute(
+    "SELECT validation_status, response_id FROM scheme_submission_batch_rows WHERE batch_id = ? AND row_id = ?",
+    [staged.batchId, "local-init-batch-row-1"],
+  );
+  assert.equal(rowStatus[0].validation_status, "committed");
+  assert.equal(rowStatus[0].response_id, "local-init-batch-row-1");
+  const [invalidStatus] = await db.execute(
+    "SELECT validation_status FROM scheme_submission_batch_rows WHERE batch_id = ? AND row_id = ?",
+    [staged.batchId, "local-init-batch-row-2"],
+  );
+  assert.equal(invalidStatus[0].validation_status, "invalid");
+  const [invalidResponses] = await db.execute(
+    "SELECT id FROM scheme_responses WHERE id = ?",
+    ["local-init-batch-row-2"],
+  );
+  assert.equal(invalidResponses.length, 0, "an invalid staged row must never be saved as an accepted response");
+
+  const rollbackValidation = await fetch(`${api.baseUrl}/submissions/batches/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      records: [{
+        id: "local-init-batch-row-rollback",
+        schemeCode: "LOCAL-INIT-TEST",
+        moduleId: "scheme-workflow-new-cg",
+        mliId: "local-init-test-mli",
+        channelType: "bulkExcel",
+        sourceName: "rollback-test.xlsx",
+        rowNumber: 2,
+        values: { app_ref_no: "APP-ROLLBACK", jansamarth_id: "JS-ROLLBACK" },
+        validationMessages: [],
+        status: "submitted",
+        submittedAt: new Date().toISOString(),
+      }],
+    }),
+  });
+  const rollbackBatch = await rollbackValidation.json();
+  assert.equal(rollbackValidation.status, 200);
+  const legacyTableForRollback = legacyTableName;
+  await db.query(`DROP TABLE \`${legacyTableForRollback}\``);
+  const rollbackCommit = await fetch(`${api.baseUrl}/submissions/batches/${rollbackBatch.batchId}/commit`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mliId: "local-init-test-mli" }),
+  });
+  assert.equal(rollbackCommit.status, 400, "a legacy-table write failure must abort the whole batch commit");
+  const [rolledBackResponse] = await db.execute(
+    "SELECT id FROM scheme_responses WHERE id = ?",
+    ["local-init-batch-row-rollback"],
+  );
+  const [rolledBackModuleRow] = await db.execute(
+    "SELECT response_id FROM newcg_response WHERE response_id = ?",
+    ["local-init-batch-row-rollback"],
+  );
+  assert.equal(rolledBackResponse.length, 0, "failed batch commit must roll back the shared response index");
+  assert.equal(rolledBackModuleRow.length, 0, "failed batch commit must roll back the shared New CG response table");
+  const [uncommittedBatch] = await db.execute(
+    "SELECT status FROM scheme_submission_batches WHERE batch_id = ?",
+    [rollbackBatch.batchId],
+  );
+  assert.equal(uncommittedBatch[0].status, "validated", "failed commits must leave the staged batch available for retry");
 }
 
 async function removeDynamicStructures(db) {
@@ -324,6 +477,7 @@ async function assertInitializedStructures(db, api) {
   );
   const procedureNames = registeredProcedures.map((row) => String(row["procedure_name"]));
   assert.ok(procedureNames.includes("sp_validate_newcg"), "the New CG procedure must be installed");
+  assert.ok(procedureNames.includes("sp_validate_newcg_batch"), "the New CG batch procedure must be installed");
   assert.ok(procedureNames.some((name) => name.startsWith("sp_validate_claim_")), "the Claim procedure must be installed");
   const recoveryProcedure = procedureNames.find((name) => name.startsWith("sp_validate_recovery_"));
   assert.ok(recoveryProcedure, "the Recovery procedure with its configured module rule must be installed");
@@ -389,7 +543,7 @@ async function main() {
     api = await startApi(database, emptyEnvFile);
     await assertCoreSchema(testDb);
 
-    await saveFixture(api);
+    await saveFixture(api, testDb);
     await stopApi(api);
     api = undefined;
 
@@ -398,6 +552,11 @@ async function main() {
     await removeDynamicStructures(testDb);
     api = await startApi(database, emptyEnvFile);
     await assertInitializedStructures(testDb, api);
+    const [backfilledRows] = await testDb.execute(
+      "SELECT response_id, cgpan FROM newcg_response WHERE response_id = ?",
+      ["local-init-batch-row-1"],
+    );
+    assert.equal(backfilledRows.length, 1, "a saved New CG batch response must be backfilled after the shared module table is recreated");
     console.info(
       "MySQL local-initializer integration test passed: an empty database received all shared tables, and a subsequent startup recreated module/master tables, relational MLI users, and executable validation procedures.",
     );

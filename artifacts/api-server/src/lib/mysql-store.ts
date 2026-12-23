@@ -1,5 +1,6 @@
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import type { PoolConnection } from "mysql2/promise";
+import { randomUUID } from "node:crypto";
 import type { SchemeSubmissionRecord } from "./memory-store";
 import {
   customValidationIssues,
@@ -32,6 +33,12 @@ import {
   collectMysqlPhysicalMasters,
   createMysqlPhysicalMasterSql,
 } from "./mysql-master-tables";
+import {
+  generateNewCgBatchProcedure,
+  validateNewCgBatch,
+  type NewCgBatchInputRow,
+  type NewCgBatchReferences,
+} from "./newcg-batch-validation";
 
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
@@ -72,6 +79,15 @@ function getPool(): Pool {
     timezone: "Z",
   });
   return pool;
+}
+
+function validationProceduresForSchemes(
+  schemes: Array<Record<string, unknown>>,
+  querySchema?: ValidationQuerySchema,
+): Array<{ name: string; sql: string }> {
+  const procedures = generateValidationProcedures(schemes, querySchema);
+  const batchProcedure = generateNewCgBatchProcedure(schemes);
+  return batchProcedure ? [...procedures, batchProcedure] : procedures;
 }
 
 async function readValidationQuerySchema(db: Pool | PoolConnection): Promise<ValidationQuerySchema> {
@@ -231,6 +247,41 @@ export async function initializeMysqlStore(): Promise<void> {
       created_at DATETIME(3) NOT NULL,
       KEY idx_response_scheme_module (scheme_code, module_id, submitted_at),
       KEY idx_response_mli_module (mli_id, module_id, submitted_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_submission_batches (
+      batch_id VARCHAR(64) PRIMARY KEY,
+      scheme_code VARCHAR(100) NOT NULL,
+      scheme_version INT NOT NULL,
+      module_id VARCHAR(191) NOT NULL,
+      mli_id VARCHAR(191) NOT NULL,
+      source_name VARCHAR(255) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      file_messages JSON NOT NULL,
+      warning_messages JSON NOT NULL,
+      reference_totals JSON NOT NULL,
+      created_at DATETIME(3) NOT NULL,
+      validated_at DATETIME(3) NULL,
+      committed_at DATETIME(3) NULL,
+      cancelled_at DATETIME(3) NULL,
+      KEY idx_submission_batch_owner (mli_id, created_at),
+      KEY idx_submission_batch_scheme (scheme_code, module_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_submission_batch_rows (
+      batch_id VARCHAR(64) NOT NULL,
+      row_id VARCHAR(191) NOT NULL,
+      source_row_number INT NULL,
+      payload JSON NOT NULL,
+      validation_messages JSON NOT NULL,
+      validation_status VARCHAR(16) NOT NULL,
+      response_id VARCHAR(191) NULL,
+      PRIMARY KEY (batch_id, row_id),
+      KEY idx_submission_batch_row_status (batch_id, validation_status, source_row_number),
+      CONSTRAINT fk_submission_batch_rows_batch
+        FOREIGN KEY (batch_id) REFERENCES scheme_submission_batches (batch_id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -401,7 +452,7 @@ export async function initializeMysqlStore(): Promise<void> {
   await writeMysqlPhysicalMasters(db, schemes, sharedMasters);
   await migrateMliUsersFromLegacyJson(db);
   await backfillSharedModuleResponseTables(db, allSchemeVersions);
-  await replaceValidationProcedures(generateValidationProcedures(schemes, await readValidationQuerySchema(db)));
+  await replaceValidationProcedures(validationProceduresForSchemes(schemes, await readValidationQuerySchema(db)));
 }
 
 function parseJson<T>(value: unknown): T {
@@ -798,7 +849,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
   }
   await ensureSharedModuleResponseTables(db, snapshot.schemes);
   await ensureMysqlPhysicalMasterTables(db, snapshot.schemes, sharedMasters);
-  const plannedProcedures = generateValidationProcedures(snapshot.schemes, await readValidationQuerySchema(db));
+  const plannedProcedures = validationProceduresForSchemes(snapshot.schemes, await readValidationQuerySchema(db));
   const connection = await db.getConnection();
   let schemesChanged = false;
   try {
@@ -1234,7 +1285,361 @@ function validateCgfelSharedMasters(
   return issues;
 }
 
-async function saveSubmissionOnConnection(connection: PoolConnection, record: SchemeSubmissionRecord): Promise<SchemeSubmissionRecord> {
+export interface MysqlSubmissionBatchValidationResult {
+  batchId: string;
+  schemeCode: string;
+  moduleId: string;
+  status: "validated" | "blocked";
+  fileIssues: string[];
+  warnings: string[];
+  validRowCount: number;
+  invalidRowCount: number;
+  rows: Array<{ rowId: string; rowNumber: number | null; status: "valid" | "invalid"; issues: string[] }>;
+}
+
+export interface MysqlSubmissionBatchCommitResult {
+  batchId: string;
+  saved: SchemeSubmissionRecord[];
+  skippedRowCount: number;
+}
+
+function normalizedSourceName(value: unknown): string {
+  return String(value ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function sourceFieldKey(scheme: Record<string, unknown>, source: string): string {
+  const target = normalizedSourceName(source);
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  const found = fields.find((field) =>
+    normalizedSourceName(field["sourceColumn"]) === target ||
+    normalizedSourceName(field["key"]) === target ||
+    normalizedSourceName(field["label"]) === target,
+  );
+  return String(found?.["key"] || source);
+}
+
+function sourceValue(scheme: Record<string, unknown>, values: Record<string, unknown>, source: string): unknown {
+  const key = sourceFieldKey(scheme, source);
+  if (Object.hasOwn(values, key)) return values[key];
+  const match = Object.entries(values).find(([candidate]) => normalizedSourceName(candidate) === normalizedSourceName(source));
+  return match?.[1];
+}
+
+function quoteMysqlIdentifier(value: string): string {
+  return `\`${value.replaceAll("`", "``")}\``;
+}
+
+async function mysqlTableColumns(
+  connection: PoolConnection,
+  expectedTableName: string,
+): Promise<Map<string, string> | null> {
+  const [rows] = await connection.execute<RowDataPacket[]>(
+    `SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = LOWER(?)`,
+    [expectedTableName],
+  );
+  if (!rows.length) return null;
+  return new Map(rows.map((row) => [String(row["COLUMN_NAME"]).toLowerCase(), String(row["COLUMN_NAME"])]));
+}
+
+function optionalColumn(columns: Map<string, string>, name: string, alias: string): string {
+  const column = columns.get(name.toLowerCase());
+  return column ? `${quoteMysqlIdentifier(column)} AS ${quoteMysqlIdentifier(alias)}` : `NULL AS ${quoteMysqlIdentifier(alias)}`;
+}
+
+function mysqlNumberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || String(value).trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function validMasterMap(
+  scheme: Record<string, unknown>,
+  sharedMasters: Array<Record<string, unknown>>,
+): Map<string, Array<Record<string, unknown>>> {
+  const merged = new Map<string, Array<Record<string, unknown>>>();
+  const schemeMasters = Array.isArray(scheme["masters"]) ? scheme["masters"] as Array<Record<string, unknown>> : [];
+  for (const master of [...schemeMasters, ...sharedMasters]) {
+    const key = String(master["key"] || "").trim().toLowerCase();
+    const values = Array.isArray(master["values"]) ? master["values"] as Array<Record<string, unknown>> : [];
+    if (key && values.length) merged.set(key, values);
+  }
+  return merged;
+}
+
+async function loadNewCgBatchReferences(
+  connection: PoolConnection,
+  scheme: Record<string, unknown>,
+  rows: SchemeSubmissionRecord[],
+  sharedMasters: Array<Record<string, unknown>>,
+): Promise<NewCgBatchReferences> {
+  const references: NewCgBatchReferences = { masters: new Map() };
+  for (const [key, values] of validMasterMap(scheme, sharedMasters)) {
+    references.masters?.set(key, values.map((value) => ({
+      code: String(value["code"] || ""),
+      label: String(value["label"] || ""),
+      active: Boolean(value["active"]),
+      ...(value["parentCode"] ? { parentCode: String(value["parentCode"]) } : {}),
+      ...(value["stateCode"] ? { stateCode: String(value["stateCode"]) } : {}),
+    })));
+  }
+  const stateColumns = await mysqlTableColumns(connection, "state_master_eclgs5");
+  const stateByCode = new Map<string, string>();
+  for (const state of references.masters?.get("state") || []) {
+    stateByCode.set(String(state.code).toUpperCase(), String(state.label));
+  }
+  if (stateColumns?.has("ste_name")) {
+    const codeColumn = stateColumns.get("ste_code");
+    const nameColumn = stateColumns.get("ste_name")!;
+    const [stateRows] = await connection.query<RowDataPacket[]>(
+      `SELECT ${codeColumn ? `${quoteMysqlIdentifier(codeColumn)} AS state_code,` : "NULL AS state_code,"}
+              ${quoteMysqlIdentifier(nameColumn)} AS state_name
+         FROM ${quoteMysqlIdentifier("state_master_eclgs5")}
+        WHERE ${quoteMysqlIdentifier(nameColumn)} IS NOT NULL`,
+    );
+    const values = stateRows.map((row) => {
+      const code = String(row["state_code"] || row["state_name"]);
+      const label = String(row["state_name"]);
+      stateByCode.set(code.toUpperCase(), label);
+      return { code, label, active: true };
+    });
+    if (values.length) references.masters?.set("state", values);
+  }
+  const districtColumns = await mysqlTableColumns(connection, "district_master_eclgs5");
+  if (districtColumns?.has("dst_name") && districtColumns.has("ste_code")) {
+    const districtCode = districtColumns.get("dst_code");
+    const districtName = districtColumns.get("dst_name")!;
+    const stateCode = districtColumns.get("ste_code")!;
+    const [districtRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT ${districtCode ? `${quoteMysqlIdentifier(districtCode)} AS district_code,` : "NULL AS district_code,"}
+              ${quoteMysqlIdentifier(districtName)} AS district_name,
+              ${quoteMysqlIdentifier(stateCode)} AS state_code
+         FROM ${quoteMysqlIdentifier("district_master_eclgs5")}
+        WHERE ${quoteMysqlIdentifier(districtName)} IS NOT NULL`,
+    );
+    const values = districtRows.map((row) => {
+      const state = String(row["state_code"] || "");
+      return {
+        code: String(row["district_code"] || row["district_name"]),
+        label: String(row["district_name"]),
+        active: true,
+        parentCode: state,
+        stateCode: stateByCode.get(state.toUpperCase()) || state,
+      };
+    });
+    if (values.length) references.masters?.set("district", values);
+  }
+  const industryColumns = await mysqlTableColumns(connection, "industry_nature_ECLGS5");
+  const sectorColumns = await mysqlTableColumns(connection, "industry_sector_ECLGS5");
+  if (industryColumns?.has("ind_code") && industryColumns.has("ind_name")) {
+    const [industryRows] = await connection.query<RowDataPacket[]>(
+      `SELECT ${quoteMysqlIdentifier(industryColumns.get("ind_code")!)} AS industry_code,
+              ${quoteMysqlIdentifier(industryColumns.get("ind_name")!)} AS industry_name
+         FROM ${quoteMysqlIdentifier("industry_nature_ECLGS5")}
+        WHERE ${quoteMysqlIdentifier(industryColumns.get("ind_name")!)} IS NOT NULL`,
+    );
+    const values = industryRows.map((row) => ({
+      code: String(row["industry_code"] || row["industry_name"]),
+      label: String(row["industry_name"]),
+      active: true,
+    }));
+    if (values.length) references.masters?.set("industry", values);
+  }
+  if (sectorColumns?.has("isc_name")) {
+    const industryCode = sectorColumns.get("ind_code");
+    const sectorCode = sectorColumns.get("isc_code");
+    const sectorName = sectorColumns.get("isc_name")!;
+    const [sectorRows] = await connection.query<RowDataPacket[]>(
+      `SELECT ${industryCode ? `${quoteMysqlIdentifier(industryCode)} AS industry_code,` : "NULL AS industry_code,"}
+              ${sectorCode ? `${quoteMysqlIdentifier(sectorCode)} AS sector_code,` : "NULL AS sector_code,"}
+              ${quoteMysqlIdentifier(sectorName)} AS sector_name
+         FROM ${quoteMysqlIdentifier("industry_sector_ECLGS5")}
+        WHERE ${quoteMysqlIdentifier(sectorName)} IS NOT NULL`,
+    );
+    const values = sectorRows.map((row) => ({
+      code: String(row["sector_code"] || row["sector_name"]),
+      label: String(row["sector_name"]),
+      active: true,
+      ...(row["industry_code"] ? { parentCode: String(row["industry_code"]) } : {}),
+      ...(row["industry_code"] ? { stateCode: String(row["industry_code"]) } : {}),
+    }));
+    if (values.length) references.masters?.set("sector", values);
+  }
+  const appIds = Array.from(new Set(rows.map((row) => String(sourceValue(scheme, row.values, "JANSAMARTH_ID") || "").trim()).filter(Boolean)));
+  const bankIds = Array.from(new Set(rows.map((row) => String(sourceValue(scheme, row.values, "MEM_BNK_ID") || "").trim()).filter(Boolean)));
+  const itpans = Array.from(new Set(rows.map((row) => String(sourceValue(scheme, row.values, "UNIT_ITPAN") || "").trim().toUpperCase()).filter(Boolean)));
+
+  if (normalizedSourceName(scheme["code"]) === "ECLGS50" && appIds.length) {
+    references.existingApplications = new Map();
+    const cgpanKey = sourceFieldKey(scheme, "JANSAMARTH_ID");
+    const jsonPayloadPath = `$.${JSON.stringify(cgpanKey)}`;
+    for (let offset = 0; offset < appIds.length; offset += 400) {
+      const slice = appIds.slice(offset, offset + 400);
+      const [responseRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT id, status
+           FROM scheme_responses
+          WHERE scheme_code = ?
+            AND REPLACE(REPLACE(LOWER(module_id), '-', ''), '_', '') LIKE '%newcg%'
+            AND JSON_UNQUOTE(JSON_EXTRACT(payload, ?)) IN (${slice.map(() => "?").join(", ")})`,
+        [String(scheme["code"]).toUpperCase(), jsonPayloadPath, ...slice],
+      );
+      for (const row of responseRows) {
+        const id = String(row["id"] || "").trim();
+        if (id) references.existingApplications.set(id, {
+          status: String(row["status"] || "submitted"),
+          checkerUserId: null,
+          unitItpan: null,
+          sanctionAmount: null,
+          airlineFlag: null,
+          entityType: null,
+        });
+      }
+    }
+  }
+
+  const externalColumns = await mysqlTableColumns(connection, "tbleximnewcgapi_staging");
+  const externalRequired = ["applicationcode", "status", "sanctionamount", "sanctiondate", "createddate", "id"];
+  if (externalColumns && externalRequired.every((column) => externalColumns.has(column))) {
+    const applicationCode = externalColumns.get("applicationcode")!;
+    const statusColumn = externalColumns.get("status")!;
+    const amountColumn = externalColumns.get("sanctionamount")!;
+    const dateColumn = externalColumns.get("sanctiondate")!;
+    const createdDate = externalColumns.get("createddate")!;
+    const idColumn = externalColumns.get("id")!;
+    references.externalApplications = new Map();
+    for (let offset = 0; offset < appIds.length; offset += 400) {
+      const slice = appIds.slice(offset, offset + 400);
+      if (!slice.length) continue;
+      const order = [createdDate, idColumn].filter(Boolean).map((column) => `${quoteMysqlIdentifier(column!)} DESC`).join(", ");
+      const [externalRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT ${quoteMysqlIdentifier(applicationCode)} AS application_code,
+                ${quoteMysqlIdentifier(statusColumn)} AS application_status,
+                ${quoteMysqlIdentifier(amountColumn)} AS sanction_amount,
+                ${quoteMysqlIdentifier(dateColumn)} AS sanction_date
+           FROM ${quoteMysqlIdentifier("tbleximnewcgapi_staging")}
+          WHERE ${quoteMysqlIdentifier(applicationCode)} IN (${slice.map(() => "?").join(", ")})
+          ${order ? `ORDER BY ${order}` : ""}`,
+        slice,
+      );
+      for (const row of externalRows) {
+        const code = String(row["application_code"] || "").trim();
+        if (code && !references.externalApplications.has(code)) {
+          references.externalApplications.set(code, {
+            status: String(row["application_status"] || ""),
+            sanctionAmount: mysqlNumberOrNull(row["sanction_amount"]),
+            sanctionDate: String(row["sanction_date"] || ""),
+          });
+        }
+      }
+    }
+  }
+
+  const existingColumns = await mysqlTableColumns(connection, "egs_application_sanction_detail_5");
+  if (existingColumns?.has("jansamarth_id") && existingColumns.has("status")) {
+    const idColumn = existingColumns.get("jansamarth_id")!;
+    const statusColumn = existingColumns.get("status")!;
+    const checkerColumn = existingColumns.get("checker_usr_id") || existingColumns.get("checker_user_id");
+    const itpanColumn = existingColumns.get("unit_itpan");
+    const amountColumn = existingColumns.get("sanction_amount");
+    const airlineColumn = existingColumns.get("airline_flag");
+    const entityColumn = existingColumns.get("type_of_entity");
+    const modifiedAmountColumn = existingColumns.get("modified_sanction_amt") || amountColumn;
+    references.existingApplications ||= new Map();
+    for (let offset = 0; offset < appIds.length; offset += 400) {
+      const slice = appIds.slice(offset, offset + 400);
+      if (!slice.length) continue;
+      const [existingRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT ${quoteMysqlIdentifier(idColumn)} AS application_id,
+                ${quoteMysqlIdentifier(statusColumn)} AS application_status,
+                ${checkerColumn ? `${quoteMysqlIdentifier(checkerColumn)} AS ${quoteMysqlIdentifier("checker_user_id")}` : `NULL AS ${quoteMysqlIdentifier("checker_user_id")}`},
+                ${optionalColumn(existingColumns, "unit_itpan", "unit_itpan")},
+                ${optionalColumn(existingColumns, "sanction_amount", "sanction_amount")},
+                ${optionalColumn(existingColumns, "airline_flag", "airline_flag")},
+                ${optionalColumn(existingColumns, "type_of_entity", "entity_type")}
+           FROM ${quoteMysqlIdentifier("egs_application_sanction_detail_5")}
+          WHERE ${quoteMysqlIdentifier(idColumn)} IN (${slice.map(() => "?").join(", ")})`,
+        slice,
+      );
+      for (const row of existingRows) {
+        const id = String(row["application_id"] || "").trim();
+        const current = references.existingApplications.get(id);
+        if (id && (!current || row["checker_user_id"] != null)) {
+          references.existingApplications.set(id, {
+            status: String(row["application_status"] || ""),
+            checkerUserId: row["checker_user_id"] == null ? null : String(row["checker_user_id"]),
+            unitItpan: row["unit_itpan"] == null ? null : String(row["unit_itpan"]),
+            sanctionAmount: mysqlNumberOrNull(row["sanction_amount"]),
+            airlineFlag: row["airline_flag"] == null ? null : String(row["airline_flag"]),
+            entityType: row["entity_type"] == null ? null : String(row["entity_type"]),
+          });
+        }
+      }
+    }
+
+    if (itpanColumn && amountColumn) {
+      references.approvedAmountsByItpan = new Map();
+      for (let offset = 0; offset < itpans.length; offset += 400) {
+        const slice = itpans.slice(offset, offset + 400);
+        if (!slice.length) continue;
+        const [amountRows] = await connection.execute<RowDataPacket[]>(
+          `SELECT ${quoteMysqlIdentifier(itpanColumn)} AS itpan,
+                  SUM(COALESCE(${quoteMysqlIdentifier(amountColumn)}, 0)) AS approved_amount
+             FROM ${quoteMysqlIdentifier("egs_application_sanction_detail_5")}
+            WHERE UPPER(${quoteMysqlIdentifier(statusColumn)}) = 'APPROVE'
+              AND ${quoteMysqlIdentifier(itpanColumn)} IN (${slice.map(() => "?").join(", ")})
+            GROUP BY ${quoteMysqlIdentifier(itpanColumn)}`,
+          slice,
+        );
+        for (const row of amountRows) references.approvedAmountsByItpan.set(
+          String(row["itpan"] || "").toUpperCase(),
+          Number(row["approved_amount"]) || 0,
+        );
+      }
+    }
+    if (modifiedAmountColumn && airlineColumn && entityColumn) {
+      const [totalsRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN UPPER(COALESCE(${quoteMysqlIdentifier(airlineColumn)}, '')) <> 'Y' THEN ${quoteMysqlIdentifier(modifiedAmountColumn)} ELSE 0 END), 0) AS non_air,
+           COALESCE(SUM(CASE WHEN UPPER(COALESCE(${quoteMysqlIdentifier(airlineColumn)}, '')) = 'Y' THEN ${quoteMysqlIdentifier(modifiedAmountColumn)} ELSE 0 END), 0) AS airline,
+           COALESCE(SUM(CASE WHEN UPPER(COALESCE(${quoteMysqlIdentifier(airlineColumn)}, '')) <> 'Y' AND UPPER(${quoteMysqlIdentifier(entityColumn)}) = 'OTHER BUSINESS ENTERPRISES' THEN ${quoteMysqlIdentifier(modifiedAmountColumn)} ELSE 0 END), 0) AS non_msme
+         FROM ${quoteMysqlIdentifier("egs_application_sanction_detail_5")}
+         WHERE UPPER(${quoteMysqlIdentifier(statusColumn)}) = 'APPROVE'`,
+      );
+      references.approvedTotals = {
+        nonAir: Number(totalsRows[0]?.["non_air"]) || 0,
+        airline: Number(totalsRows[0]?.["airline"]) || 0,
+        nonMsme: Number(totalsRows[0]?.["non_msme"]) || 0,
+      };
+    }
+  }
+
+  const memberColumns = await mysqlTableColumns(connection, "member_info");
+  if (memberColumns?.has("mem_bnk_id") && memberColumns.has("mli_type") && memberColumns.has("mem_zne_id")) {
+    references.mliTypes = new Map();
+    if (bankIds.length) {
+      const bankColumn = memberColumns.get("mem_bnk_id")!;
+      const typeColumn = memberColumns.get("mli_type")!;
+      const zoneColumn = memberColumns.get("mem_zne_id")!;
+      const [memberRows] = await connection.execute<RowDataPacket[]>(
+        `SELECT ${quoteMysqlIdentifier(bankColumn)} AS bank_id,
+                MIN(${quoteMysqlIdentifier(typeColumn)}) AS member_type
+           FROM ${quoteMysqlIdentifier("member_info")}
+          WHERE ${quoteMysqlIdentifier(bankColumn)} IN (${bankIds.map(() => "?").join(", ")})
+          ${zoneColumn ? `AND ${quoteMysqlIdentifier(zoneColumn)} = '0000'` : ""}
+          GROUP BY ${quoteMysqlIdentifier(bankColumn)}`,
+        bankIds,
+      );
+      for (const row of memberRows) references.mliTypes.set(String(row["bank_id"]), String(row["member_type"] || ""));
+    }
+  }
+  return references;
+}
+
+async function saveSubmissionOnConnection(
+  connection: PoolConnection,
+  record: SchemeSubmissionRecord,
+  runModuleProcedure = true,
+): Promise<SchemeSubmissionRecord> {
   const [rows] = await connection.execute<RowDataPacket[]>(
     "SELECT data, current_version, status FROM scheme_master WHERE scheme_code = ?",
     [record.schemeCode.toUpperCase()],
@@ -1346,7 +1751,7 @@ async function saveSubmissionOnConnection(connection: PoolConnection, record: Sc
     ...validateCgfelSharedMasters(schemeForValidation, record.moduleId, values),
   ];
   if (validationMessages.length) throw new Error(validationMessages.join(" "));
-  if (procedure && validationProcedureHasBranch(record.moduleId, scheme)) {
+  if (runModuleProcedure && procedure && validationProcedureHasBranch(record.moduleId, scheme)) {
     const [procedureRows] = await connection.execute<RowDataPacket[]>(
       `SELECT 1 FROM INFORMATION_SCHEMA.ROUTINES
        WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE' AND ROUTINE_NAME = ? LIMIT 1`,
@@ -1546,6 +1951,330 @@ export async function saveMysqlSubmissions(records: SchemeSubmissionRecord[]): P
     for (const record of records) saved.push(await saveSubmissionOnConnection(connection, record));
     await connection.commit();
     return saved;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function validateMysqlSubmissionBatch(
+  records: SchemeSubmissionRecord[],
+): Promise<MysqlSubmissionBatchValidationResult> {
+  if (!records.length) throw new Error("The upload does not contain any data rows.");
+  if (records.length > 5000) throw new Error("A New CG batch can contain at most 5,000 rows.");
+  const first = records[0]!;
+  const moduleKey = normalizedSourceName(first.moduleId);
+  if (!moduleKey.includes("NEWCG") && !moduleKey.includes("NEWGUARANTEE")) {
+    throw new Error("Server-side batch validation is only available for New CG modules.");
+  }
+  const mliId = String(first.mliId || "").trim();
+  const sourceName = String(first.sourceName || "").trim().slice(0, 255);
+  if (!mliId) throw new Error("The signed-in MLI is required to stage a New CG upload.");
+  if (!sourceName) throw new Error("The uploaded workbook name is required.");
+  if (records.some((record) =>
+    record.schemeCode.toUpperCase() !== first.schemeCode.toUpperCase() ||
+    record.moduleId !== first.moduleId ||
+    String(record.mliId || "").trim() !== mliId ||
+    String(record.sourceName || "").trim() !== String(first.sourceName || "").trim() ||
+    record.channelType !== "bulkExcel",
+  )) {
+    throw new Error("Every staged row must belong to the same scheme, New CG module, MLI, workbook, and upload channel.");
+  }
+
+  const connection = await getPool().getConnection();
+  const batchId = randomUUID();
+  try {
+    await connection.beginTransaction();
+    const [schemeRows] = await connection.execute<RowDataPacket[]>(
+      "SELECT data, current_version, status FROM scheme_master WHERE scheme_code = ? LIMIT 1",
+      [first.schemeCode.toUpperCase()],
+    );
+    const schemeRow = schemeRows[0];
+    if (!schemeRow) throw new Error(`Scheme ${first.schemeCode} does not exist in the scheme master.`);
+    if (schemeRow["status"] !== "published") throw new Error("Responses can only be submitted to a published scheme.");
+    const scheme = parseJson<Record<string, unknown>>(schemeRow["data"]);
+    const [accessRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT m.status FROM scheme_mli_access access
+       INNER JOIN mli_master m ON m.mli_id = access.mli_id
+       WHERE access.scheme_code = ? AND access.mli_id = ? LIMIT 1`,
+      [first.schemeCode.toUpperCase(), mliId],
+    );
+    if (!accessRows.length || accessRows[0]?.["status"] !== "active") {
+      throw new Error("This MLI is not active or assigned to the selected scheme.");
+    }
+    const [sharedMasterRows] = await connection.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
+    const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+    const [activeMliRows] = await connection.execute<RowDataPacket[]>(
+      "SELECT mli_id, mli_code, bank_name FROM mli_master WHERE status = 'active' ORDER BY bank_name",
+    );
+    const mliBankCodeMaster = {
+      key: "mli-bank-codes",
+      label: "Active MLI bank codes",
+      values: activeMliRows.map((row) => ({ code: String(row["mli_code"]), label: String(row["bank_name"]), active: true })),
+    };
+    const mastersByKey = new Map<string, Record<string, unknown>>();
+    const existingMasters = Array.isArray(scheme["masters"]) ? scheme["masters"] as Array<Record<string, unknown>> : [];
+    existingMasters.forEach((master) => mastersByKey.set(String(master["key"] || ""), master));
+    sharedMasters.forEach((master) => mastersByKey.set(String(master["key"] || ""), master));
+    mastersByKey.set("mli-bank-codes", mliBankCodeMaster);
+    const schemeForValidation = { ...scheme, masters: Array.from(mastersByKey.values()) };
+    const uploadChannels = Array.isArray(scheme["inputChannels"]) ? scheme["inputChannels"] as Array<Record<string, unknown>> : [];
+    const bulkChannel = uploadChannels.find((channel) => channel["type"] === "bulkExcel");
+    if (!bulkChannel?.["enabled"]) {
+      throw new Error("Bulk Excel submissions are disabled for this scheme.");
+    }
+    const configuredRowLimit = Number(bulkChannel["maxRows"]);
+    if (Number.isFinite(configuredRowLimit) && configuredRowLimit > 0 && records.length > configuredRowLimit) {
+      throw new Error(`This scheme accepts at most ${configuredRowLimit} rows per workbook.`);
+    }
+    const stagedRows: SchemeSubmissionRecord[] = records.map((record) => ({
+      ...record,
+      id: String(record.id || randomUUID()).slice(0, 191),
+      schemeCode: first.schemeCode.toUpperCase(),
+      moduleId: first.moduleId,
+      mliId,
+      channelType: "bulkExcel",
+      sourceName,
+      values: applyCalculatedResponseValues(schemeForValidation, first.moduleId, record.values),
+      validationMessages: [],
+      status: "staged",
+    }));
+    const references = await loadNewCgBatchReferences(connection, scheme, stagedRows, sharedMasters);
+    const domainValidation = validateNewCgBatch(
+      scheme,
+      stagedRows.map((row): NewCgBatchInputRow => ({ id: row.id, rowNumber: row.rowNumber, values: row.values })),
+      references,
+    );
+    const validationMessages = new Map<string, string[]>();
+    for (const row of stagedRows) {
+      const messages = [
+        ...validateResponse(schemeForValidation, row.moduleId, row.values),
+        ...validateCgfelSharedMasters(schemeForValidation, row.moduleId, row.values),
+        ...(domainValidation.rowIssues.get(row.id) || []),
+      ];
+      validationMessages.set(row.id, Array.from(new Set(messages)));
+    }
+    const fileMessages = [...domainValidation.fileIssues];
+    const strictUpload = String(bulkChannel?.["validationMode"] || "strict") === "strict";
+    const invalidCount = Array.from(validationMessages.values()).filter((messages) => messages.length).length;
+    if (strictUpload && invalidCount) {
+      fileMessages.push("Strict upload policy blocks this workbook because one or more rows failed validation.");
+    }
+    const referenceTotals = references.approvedTotals || { nonAir: 0, airline: 0, nonMsme: 0 };
+    await connection.execute(
+      `INSERT INTO scheme_submission_batches
+        (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
+         file_messages, warning_messages, reference_totals, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))`,
+      [
+        batchId,
+        first.schemeCode.toUpperCase(),
+        Number(schemeRow["current_version"]),
+        first.moduleId,
+        mliId,
+        sourceName,
+        "validating",
+        JSON.stringify(fileMessages),
+        JSON.stringify(domainValidation.warnings),
+        JSON.stringify(referenceTotals),
+      ],
+    );
+    for (const row of stagedRows) {
+      const messages = validationMessages.get(row.id) || [];
+      await connection.execute(
+        `INSERT INTO scheme_submission_batch_rows
+          (batch_id, row_id, source_row_number, payload, validation_messages, validation_status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          batchId,
+          row.id,
+          row.rowNumber,
+          JSON.stringify(row.values),
+          JSON.stringify(messages),
+          messages.length ? "invalid" : "valid",
+        ],
+      );
+    }
+    const [procedureRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT 1 FROM INFORMATION_SCHEMA.ROUTINES
+       WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'
+         AND ROUTINE_NAME = 'sp_validate_newcg_batch' LIMIT 1`,
+    );
+    if (!procedureRows.length) {
+      throw new Error("The New CG batch validation procedure is missing. Save or publish the scheme again, then retry.");
+    }
+    await connection.query("CALL `sp_validate_newcg_batch`(?, ?, ?)", [
+      batchId,
+      first.schemeCode.toUpperCase(),
+      first.moduleId,
+    ]);
+    const [batchRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT status, file_messages, warning_messages
+         FROM scheme_submission_batches WHERE batch_id = ? LIMIT 1`,
+      [batchId],
+    );
+    const [stagedRowsResult] = await connection.execute<RowDataPacket[]>(
+      `SELECT row_id, source_row_number, validation_status, validation_messages
+         FROM scheme_submission_batch_rows
+        WHERE batch_id = ? ORDER BY source_row_number, row_id`,
+      [batchId],
+    );
+    await connection.commit();
+    const fileIssues = Array.from(new Set(parseJson<string[]>(batchRows[0]?.["file_messages"] || [])));
+    const warnings = Array.from(new Set(parseJson<string[]>(batchRows[0]?.["warning_messages"] || [])));
+    const resultRows = stagedRowsResult.map((row) => ({
+      rowId: String(row["row_id"]),
+      rowNumber: row["source_row_number"] == null ? null : Number(row["source_row_number"]),
+      status: String(row["validation_status"]) === "valid" ? "valid" as const : "invalid" as const,
+      issues: Array.from(new Set(parseJson<string[]>(row["validation_messages"] || []))),
+    }));
+    const validRowCount = resultRows.filter((row) => row.status === "valid").length;
+    return {
+      batchId,
+      schemeCode: first.schemeCode.toUpperCase(),
+      moduleId: first.moduleId,
+      status: String(batchRows[0]?.["status"]) === "blocked" ? "blocked" : "validated",
+      fileIssues,
+      warnings,
+      validRowCount,
+      invalidRowCount: resultRows.length - validRowCount,
+      rows: resultRows,
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function commitMysqlSubmissionBatch(
+  batchId: string,
+  mliId: string,
+): Promise<MysqlSubmissionBatchCommitResult> {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [batchRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status, file_messages
+         FROM scheme_submission_batches WHERE batch_id = ? FOR UPDATE`,
+      [batchId],
+    );
+    const batch = batchRows[0];
+    if (!batch) throw new Error("The staged upload was not found; validate the workbook again.");
+    if (String(batch["mli_id"]) !== mliId) throw new Error("This staged upload belongs to a different MLI.");
+    if (String(batch["status"]) !== "validated") {
+      const fileIssues = parseJson<string[]>(batch["file_messages"] || []);
+      throw new Error(fileIssues.length
+        ? `The upload is blocked: ${Array.from(new Set(fileIssues)).join(" ")}`
+        : "This upload is not ready to commit. Validate the workbook again.");
+    }
+    const [schemeRows] = await connection.execute<RowDataPacket[]>(
+      "SELECT data, current_version, status FROM scheme_master WHERE scheme_code = ? LIMIT 1",
+      [String(batch["scheme_code"])],
+    );
+    const schemeRow = schemeRows[0];
+    if (!schemeRow || schemeRow["status"] !== "published") throw new Error("The scheme is no longer published; validate the workbook again.");
+    if (Number(schemeRow["current_version"]) !== Number(batch["scheme_version"])) {
+      throw new Error("The scheme changed after validation. Re-upload the workbook to validate against the current version.");
+    }
+    const scheme = parseJson<Record<string, unknown>>(schemeRow["data"]);
+    const [stagedRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT row_id, source_row_number, payload, validation_messages
+         FROM scheme_submission_batch_rows
+        WHERE batch_id = ? AND validation_status = 'valid'
+        ORDER BY source_row_number, row_id FOR UPDATE`,
+      [batchId],
+    );
+    if (!stagedRows.length) throw new Error("No valid rows are available to submit.");
+    const stagedRecords: SchemeSubmissionRecord[] = stagedRows.map((row) => ({
+      id: String(row["row_id"]),
+      cgpan: null,
+      schemeCode: String(batch["scheme_code"]),
+      moduleId: String(batch["module_id"]),
+      mliId,
+      channelType: "bulkExcel",
+      sourceName: String(batch["source_name"]),
+      rowNumber: row["source_row_number"] == null ? null : Number(row["source_row_number"]),
+      values: parseJson<Record<string, unknown>>(row["payload"]),
+      validationMessages: parseJson<string[]>(row["validation_messages"] || []),
+      status: "submitted",
+      submittedAt: new Date(),
+      createdAt: new Date(),
+    }));
+    const [sharedMasterRows] = await connection.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
+    const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+    const references = await loadNewCgBatchReferences(connection, scheme, stagedRecords, sharedMasters);
+    const recheck = validateNewCgBatch(
+      scheme,
+      stagedRecords.map((row): NewCgBatchInputRow => ({ id: row.id, rowNumber: row.rowNumber, values: row.values })),
+      references,
+    );
+    if (recheck.fileIssues.length) throw new Error(`The upload no longer passes file-level checks: ${recheck.fileIssues.join(" ")}`);
+    const invalidated = stagedRecords.find((row) => recheck.rowIssues.get(row.id)?.length);
+    if (invalidated) {
+      throw new Error(`Row ${invalidated.rowNumber ?? "?"} no longer passes New CG validation. Validate the workbook again.`);
+    }
+    const saved: SchemeSubmissionRecord[] = [];
+    for (const record of stagedRecords) saved.push(await saveSubmissionOnConnection(connection, record, false));
+    for (const record of saved) {
+      await connection.execute(
+        `UPDATE scheme_submission_batch_rows
+            SET validation_status = 'committed', response_id = ?, payload = JSON_OBJECT()
+         WHERE batch_id = ? AND row_id = ?`,
+        [record.id, batchId, record.id],
+      );
+    }
+    await connection.execute(
+      "UPDATE scheme_submission_batch_rows SET payload = JSON_OBJECT() WHERE batch_id = ? AND validation_status = 'invalid'",
+      [batchId],
+    );
+    await connection.execute(
+      `UPDATE scheme_submission_batches SET status = 'committed', committed_at = UTC_TIMESTAMP(3)
+       WHERE batch_id = ?`,
+      [batchId],
+    );
+    const [skippedRows] = await connection.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS skipped FROM scheme_submission_batch_rows
+       WHERE batch_id = ? AND validation_status = 'invalid'`,
+      [batchId],
+    );
+    const skippedRowCount = Number(skippedRows[0]?.["skipped"] || 0);
+    await connection.commit();
+    return {
+      batchId,
+      saved,
+      skippedRowCount,
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function cancelMysqlSubmissionBatch(batchId: string, mliId: string): Promise<boolean> {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    const [result] = await connection.execute<ResultSetHeader>(
+      `UPDATE scheme_submission_batches SET status = 'cancelled', cancelled_at = UTC_TIMESTAMP(3)
+       WHERE batch_id = ? AND mli_id = ? AND status IN ('validated', 'blocked')`,
+      [batchId, mliId],
+    );
+    if (!result.affectedRows) {
+      await connection.commit();
+      return false;
+    }
+    await connection.execute(
+      "UPDATE scheme_submission_batch_rows SET payload = JSON_OBJECT() WHERE batch_id = ?",
+      [batchId],
+    );
+    await connection.commit();
+    return true;
   } catch (error) {
     await connection.rollback();
     throw error;

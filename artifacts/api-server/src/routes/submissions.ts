@@ -4,6 +4,9 @@ import {
   listMysqlSubmissions,
   saveMysqlSubmission,
   saveMysqlSubmissions,
+  validateMysqlSubmissionBatch,
+  commitMysqlSubmissionBatch,
+  cancelMysqlSubmissionBatch,
   updateMysqlSubmissionDecision,
 } from "../lib/mysql-store";
 
@@ -168,6 +171,84 @@ router.post("/submissions", async (req, res): Promise<void> => {
   res.status(201).json(serialize(record));
 });
 
+router.post("/submissions/batches/validate", async (req, res): Promise<void> => {
+  if (!req.body || !Array.isArray(req.body.records) || req.body.records.length === 0) {
+    res.status(400).json({ error: "records must be a non-empty array" });
+    return;
+  }
+  if (req.body.records.length > 5000) {
+    res.status(400).json({ error: "A New CG upload can contain at most 5,000 rows." });
+    return;
+  }
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(503).json({ error: "Server-side New CG batch validation requires the configured MySQL database." });
+    return;
+  }
+  const parsedRecords: Array<{ value?: SubmissionInput; error?: string }> = req.body.records.map(
+    (record: unknown) => parseSubmission(record),
+  );
+  const invalid = parsedRecords.find((item) => item.error);
+  if (invalid?.error || parsedRecords.some((item) => !item.value)) {
+    res.status(400).json({ error: invalid?.error || "Invalid submission" });
+    return;
+  }
+  try {
+    const result = await validateMysqlSubmissionBatch(parsedRecords.map((item) => ({
+      ...item.value!,
+      createdAt: new Date(),
+    })));
+    res.status(200).json(result);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Validating the New CG upload failed." });
+  }
+});
+
+router.post("/submissions/batches/:batchId/commit", async (req, res): Promise<void> => {
+  const batchId = Array.isArray(req.params.batchId) ? req.params.batchId[0] : req.params.batchId;
+  const mliId = typeof req.body?.mliId === "string" ? req.body.mliId.trim() : "";
+  if (!batchId || !mliId) {
+    res.status(400).json({ error: "batchId and mliId are required." });
+    return;
+  }
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(503).json({ error: "Submitting a validated New CG batch requires the configured MySQL database." });
+    return;
+  }
+  try {
+    const result = await commitMysqlSubmissionBatch(batchId, mliId);
+    res.status(201).json({
+      batchId: result.batchId,
+      saved: result.saved.map(serialize),
+      skippedRowCount: result.skippedRowCount,
+    });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Committing the New CG upload failed." });
+  }
+});
+
+router.post("/submissions/batches/:batchId/cancel", async (req, res): Promise<void> => {
+  const batchId = Array.isArray(req.params.batchId) ? req.params.batchId[0] : req.params.batchId;
+  const mliId = typeof req.body?.mliId === "string" ? req.body.mliId.trim() : "";
+  if (!batchId || !mliId) {
+    res.status(400).json({ error: "batchId and mliId are required." });
+    return;
+  }
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(503).json({ error: "Cancelling a staged New CG batch requires the configured MySQL database." });
+    return;
+  }
+  try {
+    const cancelled = await cancelMysqlSubmissionBatch(batchId, mliId);
+    if (!cancelled) {
+      res.status(404).json({ error: "The staged upload was not found or can no longer be cancelled." });
+      return;
+    }
+    res.json({ batchId, status: "cancelled" });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Cancelling the staged upload failed." });
+  }
+});
+
 router.post("/submissions/bulk", async (req, res): Promise<void> => {
   if (!req.body || !Array.isArray(req.body.records) || req.body.records.length === 0) {
     res.status(400).json({ error: "records must be a non-empty array" });
@@ -183,6 +264,13 @@ router.post("/submissions/bulk", async (req, res): Promise<void> => {
   }
   const records = parsedRecords.map((item) => ({ ...item.value!, createdAt: new Date() }));
   if (process.env["DATA_STORE"] === "mysql") {
+    if (records.some((record) => {
+      const module = record.moduleId.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return module.includes("newcg") || module.includes("newguarantee");
+    })) {
+      res.status(400).json({ error: "New CG workbook uploads must use the staged batch validation endpoint." });
+      return;
+    }
     try {
       res.status(201).json((await saveMysqlSubmissions(records)).map(serialize));
     } catch (error) {

@@ -23,9 +23,16 @@ import {
 } from '@/lib/scheme-validation';
 import { getMliSession } from '@/lib/mli-auth';
 import { resolveSharedMasters } from '@/data/shared-masters';
-import { saveSchemeSubmission, saveSchemeSubmissions } from '@/data/api-collection';
+import {
+  cancelSchemeSubmissionBatch,
+  commitSchemeSubmissionBatch,
+  saveSchemeSubmission,
+  saveSchemeSubmissions,
+  validateSchemeSubmissionBatch,
+} from '@/data/api-collection';
 
 interface UploadReviewRow {
+  id: string;
   rowNumber: number;
   values: Record<string, unknown>;
   issues: SchemeValidationIssue[];
@@ -174,6 +181,9 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
   const [uploadReview, setUploadReview] = useState<UploadReviewRow[]>([]);
+  const [batchFileIssues, setBatchFileIssues] = useState<string[]>([]);
+  const [batchWarnings, setBatchWarnings] = useState<string[]>([]);
+  const [serverBatchId, setServerBatchId] = useState<string | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -185,6 +195,26 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     return applyCalculatedFieldValues(formScheme, seeded);
   }, [values, fields, currentMli, formScheme]);
   const invalidUploadRows = uploadReview.filter((row) => row.issues.length > 0);
+  const normalizedUploadModule = (moduleId || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const usesNewCgBatchValidation = normalizedUploadModule.includes('newcg') || normalizedUploadModule.includes('newguarantee');
+
+  async function clearStagedBatch() {
+    const previousBatchId = serverBatchId;
+    setServerBatchId(null);
+    setBatchFileIssues([]);
+    setBatchWarnings([]);
+    if (previousBatchId && currentMli?.id) {
+      try {
+        await cancelSchemeSubmissionBatch(previousBatchId, currentMli.id);
+      } catch (error) {
+        toast({
+          title: 'Could not cancel the previous staged upload',
+          description: error instanceof Error ? error.message : 'The staged data may remain until it is cleaned up.',
+          variant: 'destructive',
+        });
+      }
+    }
+  }
 
   function updateFieldValue(field: SchemeFieldDefinition, value: unknown) {
     setValues((previous) => {
@@ -201,13 +231,16 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     });
   }
 
-  function closeDialog(nextOpen: boolean) {
+  function closeDialog(nextOpen: boolean, cancelBatch = true) {
     if (!nextOpen) {
+      if (cancelBatch) void clearStagedBatch();
       setValues({});
       setFormIssues([]);
       setSelectedFile(null);
       setUploadErrors([]);
       setUploadReview([]);
+      setBatchFileIssues([]);
+      setBatchWarnings([]);
     }
     onOpenChange(nextOpen);
   }
@@ -268,17 +301,61 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     setIsReading(true);
     setUploadErrors([]);
     setUploadReview([]);
-    const parsed = await parseSchemeWorkbook(selectedFile, formScheme, channel);
-    const review = parsed.rows.map((row) => {
-      const uploadValues = { ...row.values };
-      const bankCodeField = fields.find((field) => field.masterKey === 'mli-bank-codes');
-      if (bankCodeField && !uploadValues[bankCodeField.key] && currentMli) uploadValues[bankCodeField.key] = currentMli.mliCode;
-      const result = validateSchemeRecord(formScheme, uploadValues);
-      return { ...row, values: result.values, issues: result.issues };
-    });
-    setUploadErrors(parsed.errors);
-    setUploadReview(review);
-    setIsReading(false);
+    setBatchFileIssues([]);
+    setBatchWarnings([]);
+    try {
+      await clearStagedBatch();
+      const parsed = await parseSchemeWorkbook(selectedFile, formScheme, channel);
+      const review = parsed.rows.map((row) => {
+        const uploadValues = { ...row.values };
+        const bankCodeField = fields.find((field) => field.masterKey === 'mli-bank-codes');
+        if (bankCodeField && !uploadValues[bankCodeField.key] && currentMli) uploadValues[bankCodeField.key] = currentMli.mliCode;
+        const result = validateSchemeRecord(formScheme, uploadValues);
+        return { ...row, id: submissionId(), values: result.values, issues: result.issues };
+      });
+      setUploadErrors(parsed.errors);
+      if (usesNewCgBatchValidation && !parsed.errors.length && review.length) {
+        if (!currentMli) throw new Error('Sign in as an active MLI before validating a New CG workbook.');
+        const submittedAt = new Date().toISOString();
+        const staged = review.map((row) => ({
+          id: row.id,
+          schemeCode: scheme.code,
+          moduleId: moduleId || 'scheme-record',
+          mliId: currentMli.id,
+          channelType: 'bulkExcel' as const,
+          sourceName: selectedFile.name,
+          rowNumber: row.rowNumber,
+          values: row.values,
+          validationMessages: row.issues.map((issue) => issue.message),
+          status: row.issues.length ? 'needs_review' as const : 'submitted' as const,
+          submittedAt,
+        }));
+        const result = await validateSchemeSubmissionBatch(staged);
+        setServerBatchId(result.batchId);
+        const validationById = new Map(result.rows.map((row) => [row.rowId, row]));
+        const missingServerRows = review.some((row) => !validationById.has(row.id));
+        setBatchFileIssues([
+          ...result.fileIssues,
+          ...(missingServerRows ? ['The server did not return a validation result for every workbook row. Cancel this batch and validate the workbook again.'] : []),
+        ]);
+        setBatchWarnings(result.warnings);
+        setUploadReview(review.map((row) => {
+          const serverRow = validationById.get(row.id);
+          const serverIssues = serverRow?.issues.map((message) => ({ fieldKey: '', message })) || [];
+          return {
+            ...row,
+            issues: serverRow ? serverIssues : [{ fieldKey: '', message: 'The server did not return validation for this row.' }],
+          };
+        }));
+      } else {
+        setUploadReview(review);
+      }
+    } catch (error) {
+      setUploadErrors([error instanceof Error ? error.message : 'Could not validate the workbook.']);
+      setUploadReview([]);
+    } finally {
+      setIsReading(false);
+    }
   }
 
   async function submitUpload() {
@@ -287,10 +364,10 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
       closeDialog(false);
       return;
     }
-    if (!uploadReview.length || uploadErrors.length || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)) return;
+    if (!uploadReview.length || uploadErrors.length || batchFileIssues.length || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)) return;
     const now = new Date().toISOString();
     const nextSubmissions = uploadReview.map((row) => ({
-      id: submissionId(),
+      id: row.id,
       schemeCode: scheme.code,
       moduleId: moduleId || 'scheme-record',
       mliId: getMliSession()?.mliId,
@@ -305,6 +382,26 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
     setIsSaving(true);
     let cgpanCount = 0;
     try {
+      if (usesNewCgBatchValidation) {
+        if (!serverBatchId || !currentMli) throw new Error('Validate this workbook again before submitting it.');
+        const committed = await commitSchemeSubmissionBatch(serverBatchId, currentMli.id);
+        addSubmissions(committed.saved.map((record) => ({
+          ...record,
+          status: record.status === 'needs_review' ? 'needs_review' : 'submitted',
+          submittedAt: record.submittedAt,
+        } as SchemeSubmission)));
+        cgpanCount = committed.saved.filter((record) => Boolean(record.cgpan)).length;
+        setServerBatchId(null);
+        toast({
+          title: `${committed.saved.length} valid row${committed.saved.length === 1 ? '' : 's'} submitted`,
+          description: committed.skippedRowCount
+            ? `${committed.skippedRowCount} invalid row${committed.skippedRowCount === 1 ? '' : 's'} were not saved.`
+            : 'Every validated row was saved.',
+        });
+        closeDialog(false, false);
+        setIsSaving(false);
+        return;
+      }
       const saved = await saveSchemeSubmissions(nextSubmissions);
       addSubmissions(saved.map((record, index) => ({ ...nextSubmissions[index], cgpan: record.cgpan || undefined })));
       cgpanCount = saved.filter((record) => Boolean(record.cgpan)).length;
@@ -360,19 +457,22 @@ function SubmissionDialog({ scheme, channel, moduleId, open, onOpenChange }: { s
             </div>
             <div className="rounded-lg border border-slate-200 p-4">
               <label htmlFor="scheme-excel-upload" className="text-sm font-semibold text-slate-900">Excel workbook</label>
-              <Input id="scheme-excel-upload" type="file" accept=".xlsx,.xls" className="mt-2 bg-white" onChange={(event) => { setSelectedFile(event.target.files?.[0] || null); setUploadErrors([]); setUploadReview([]); }} />
+               <Input id="scheme-excel-upload" type="file" accept=".xlsx,.xls" className="mt-2 bg-white" onChange={(event) => { void clearStagedBatch(); setSelectedFile(event.target.files?.[0] || null); setUploadErrors([]); setUploadReview([]); setBatchFileIssues([]); setBatchWarnings([]); }} />
               {selectedFile && <p className="mt-2 text-xs text-slate-500">{selectedFile.name}</p>}
-              <Button type="button" variant="outline" className="mt-3 gap-2" onClick={prepareUpload} disabled={!selectedFile || isReading}><Upload className="h-4 w-4" />{isReading ? 'Reading workbook…' : 'Validate workbook'}</Button>
+               <Button type="button" variant="outline" className="mt-3 gap-2" onClick={prepareUpload} disabled={!selectedFile || isReading}><Upload className="h-4 w-4" />{isReading ? usesNewCgBatchValidation ? 'Validating on server…' : 'Reading workbook…' : 'Validate workbook'}</Button>
             </div>
             {uploadErrors.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><p className="font-semibold">Upload cannot be submitted</p><ul className="mt-2 list-disc space-y-1 pl-5">{uploadErrors.map((error) => <li key={error}>{error}</li>)}</ul></div>}
+             {batchFileIssues.length > 0 && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><p className="font-semibold">This workbook is blocked</p><ul className="mt-2 list-disc space-y-1 pl-5">{batchFileIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul></div>}
+             {batchWarnings.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p className="font-semibold">Some reference checks were unavailable</p><ul className="mt-2 list-disc space-y-1 pl-5">{batchWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}
             {uploadReview.length > 0 && (
               <div className="rounded-lg border border-slate-200 p-4">
-                <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold text-slate-900">{uploadReview.length} row{uploadReview.length === 1 ? '' : 's'} ready for review</p><span className={`text-xs font-semibold ${invalidUploadRows.length ? 'text-amber-700' : 'text-emerald-700'}`}>{invalidUploadRows.length ? `${invalidUploadRows.length} with warnings` : 'All rows valid'}</span></div>
+                 <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold text-slate-900">{uploadReview.length} row{uploadReview.length === 1 ? '' : 's'} reviewed by the server</p><span className={`text-xs font-semibold ${invalidUploadRows.length ? 'text-amber-700' : 'text-emerald-700'}`}>{invalidUploadRows.length ? `${uploadReview.length - invalidUploadRows.length} valid · ${invalidUploadRows.length} invalid` : 'All rows valid'}</span></div>
                 <div className="mt-3 max-h-48 space-y-2 overflow-y-auto">{uploadReview.map((row) => <div key={row.rowNumber} className="flex items-start justify-between gap-3 rounded-md bg-slate-50 px-3 py-2 text-xs"><span>Row {row.rowNumber}</span><span className={row.issues.length ? 'text-amber-700' : 'text-emerald-700'}>{row.issues.length ? row.issues.map((issue) => issue.message).join(' ') : 'Ready to submit'}</span></div>)}</div>
                 {channel.validationMode === 'strict' && invalidUploadRows.length > 0 && <p className="mt-3 text-xs font-medium text-rose-700">Strict mode blocks this upload until every row passes.</p>}
+                 {usesNewCgBatchValidation && channel.validationMode === 'warn' && invalidUploadRows.length > 0 && <p className="mt-3 text-xs text-slate-600">Only valid rows will be submitted. Rows with validation errors stay out of the accepted response tables.</p>}
               </div>
             )}
-              <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={isSaving || !uploadReview.length || uploadErrors.length > 0 || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>{isSaving ? 'Saving…' : 'Submit upload'}</Button></div>
+               <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={() => closeDialog(false)} disabled={isSaving}>Cancel</Button><Button type="button" onClick={submitUpload} disabled={isSaving || !uploadReview.length || uploadErrors.length > 0 || batchFileIssues.length > 0 || (usesNewCgBatchValidation && !serverBatchId) || (channel.validationMode === 'strict' && invalidUploadRows.length > 0)}>{isSaving ? 'Saving…' : usesNewCgBatchValidation ? 'Submit valid rows' : 'Submit upload'}</Button></div>
           </div>
         )}
         </div>

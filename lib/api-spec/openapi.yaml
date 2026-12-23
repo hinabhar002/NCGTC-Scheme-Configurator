@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: submissions
+    description: Scheme submissions and upload-batch validation
 paths:
   /healthz:
     get:
@@ -24,6 +26,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /submissions/batches/validate:
+    post:
+      operationId: validateNewCgSubmissionBatch
+      tags: [submissions]
+      summary: Stage and validate a New CG workbook batch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmissionBatchInput"
+      responses:
+        "200":
+          description: Batch validation result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionBatchValidationResult"
+        "400":
+          description: Invalid batch input or blocked validation request
+  /submissions/batches/{batchId}/commit:
+    post:
+      operationId: commitNewCgSubmissionBatch
+      tags: [submissions]
+      summary: Commit only the valid rows from a staged New CG batch
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmissionBatchOwnerInput"
+      responses:
+        "201":
+          description: Validated rows saved as responses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionBatchCommitResult"
+        "400":
+          description: Batch is blocked or no longer valid
+  /submissions/batches/{batchId}/cancel:
+    post:
+      operationId: cancelNewCgSubmissionBatch
+      tags: [submissions]
+      summary: Cancel a staged New CG upload
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmissionBatchOwnerInput"
+      responses:
+        "200":
+          description: Staged upload cancelled
+        "404":
+          description: Staged upload was not found or can no longer be cancelled
 components:
   schemas:
     HealthStatus:
@@ -33,4 +103,160 @@ components:
           type: string
       required:
         - status
+    SubmissionBatchOwnerInput:
+      type: object
+      properties:
+        mliId:
+          type: string
+      required:
+        - mliId
+    SubmissionBatchInput:
+      type: object
+      properties:
+        records:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items:
+            $ref: "#/components/schemas/SubmissionInput"
+      required:
+        - records
+    SubmissionInput:
+      type: object
+      properties:
+        id:
+          type: string
+        schemeCode:
+          type: string
+        moduleId:
+          type: string
+        mliId:
+          type: string
+          nullable: true
+        channelType:
+          type: string
+          enum: [bulkExcel]
+        sourceName:
+          type: string
+          nullable: true
+        rowNumber:
+          type: integer
+          nullable: true
+        values:
+          type: object
+          additionalProperties: true
+        validationMessages:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - schemeCode
+        - moduleId
+        - channelType
+        - values
+        - validationMessages
+        - status
+        - submittedAt
+    SubmissionBatchRowResult:
+      type: object
+      properties:
+        rowId:
+          type: string
+        rowNumber:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [valid, invalid]
+        issues:
+          type: array
+          items:
+            type: string
+      required: [rowId, status, issues]
+    SubmissionBatchValidationResult:
+      type: object
+      properties:
+        batchId:
+          type: string
+        schemeCode:
+          type: string
+        moduleId:
+          type: string
+        status:
+          type: string
+          enum: [validated, blocked]
+        fileIssues:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        validRowCount:
+          type: integer
+        invalidRowCount:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubmissionBatchRowResult"
+      required: [batchId, schemeCode, moduleId, status, fileIssues, warnings, validRowCount, invalidRowCount, rows]
+    SubmissionRecord:
+      type: object
+      properties:
+        id:
+          type: string
+        cgpan:
+          type: string
+          nullable: true
+        schemeCode:
+          type: string
+        moduleId:
+          type: string
+        mliId:
+          type: string
+          nullable: true
+        channelType:
+          type: string
+        sourceName:
+          type: string
+          nullable: true
+        rowNumber:
+          type: integer
+          nullable: true
+        values:
+          type: object
+          additionalProperties: true
+        validationMessages:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, schemeCode, moduleId, channelType, values, validationMessages, status, submittedAt, createdAt]
+    SubmissionBatchCommitResult:
+      type: object
+      properties:
+        batchId:
+          type: string
+        saved:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubmissionRecord"
+        skippedRowCount:
+          type: integer
+      required: [batchId, saved, skippedRowCount]
 

@@ -124,6 +124,23 @@ export interface StoredSchemeSubmission {
   createdAt?: string;
 }
 
+export interface SchemeSubmissionBatchValidation {
+  batchId: string;
+  schemeCode: string;
+  moduleId: string;
+  status: "validated" | "blocked";
+  fileIssues: string[];
+  warnings: string[];
+  validRowCount: number;
+  invalidRowCount: number;
+  rows: Array<{
+    rowId: string;
+    rowNumber: number | null;
+    status: "valid" | "invalid";
+    issues: string[];
+  }>;
+}
+
 export interface OpenApiDocument {
   openapi: string;
   info: {
@@ -226,6 +243,49 @@ export async function saveSchemeSubmissions(
     throw new Error(body?.error || `Saving bulk submissions failed: ${response.status}`);
   }
   return (await response.json()) as StoredSchemeSubmission[];
+}
+
+export async function validateSchemeSubmissionBatch(
+  submissions: Array<Omit<StoredSchemeSubmission, "createdAt">>,
+): Promise<SchemeSubmissionBatchValidation> {
+  const response = await fetch(`${API_BASE_PATH}/submissions/batches/validate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ records: submissions }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Validating the New CG upload failed: ${response.status}`);
+  }
+  return (await response.json()) as SchemeSubmissionBatchValidation;
+}
+
+export async function commitSchemeSubmissionBatch(
+  batchId: string,
+  mliId: string,
+): Promise<{ batchId: string; saved: StoredSchemeSubmission[]; skippedRowCount: number }> {
+  const response = await fetch(`${API_BASE_PATH}/submissions/batches/${encodeURIComponent(batchId)}/commit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mliId }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Submitting the validated batch failed: ${response.status}`);
+  }
+  return (await response.json()) as { batchId: string; saved: StoredSchemeSubmission[]; skippedRowCount: number };
+}
+
+export async function cancelSchemeSubmissionBatch(batchId: string, mliId: string): Promise<void> {
+  const response = await fetch(`${API_BASE_PATH}/submissions/batches/${encodeURIComponent(batchId)}/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mliId }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Cancelling the staged batch failed: ${response.status}`);
+  }
 }
 
 export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }): Promise<StoredSchemeSubmission[]> {
