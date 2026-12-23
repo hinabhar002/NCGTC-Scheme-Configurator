@@ -17,6 +17,7 @@ import {
   executeReadOnlyModuleValidationTestQuery,
   moduleValidationTestUnavailableReason,
   moduleValidationUnsavedSchemeWarning,
+  validateSavedModuleValidationTestCase,
 } from "../artifacts/api-server/src/lib/module-validation-test-runner.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -238,6 +239,99 @@ assert.match(
   "unsaved scheme tests must warn that scheme_master does not contain the draft",
 );
 assert.equal(moduleValidationUnsavedSchemeWarning(true), undefined, "saved schemes should not show the unsaved-scheme warning");
+assert.deepEqual(
+  validateSavedModuleValidationTestCase(
+    "Synthetic case",
+    { recovery_cgpan: "TEST-CGPAN-001", recovery_amount: 2500 },
+    [
+      { key: "recovery_cgpan", label: "Recovery CGPAN" },
+      { key: "recovery_amount", label: "Recovery amount" },
+    ],
+  ),
+  { name: "Synthetic case", samplePayload: { recovery_cgpan: "TEST-CGPAN-001", recovery_amount: 2500 } },
+  "reusable test cases should accept explicitly synthetic CGPAN values",
+);
+assert.deepEqual(
+  validateSavedModuleValidationTestCase(
+    "Scheme type code",
+    { schemeType: "ECLGS5.0" },
+    [{ key: "schemeType", label: "Scheme type" }],
+  ).samplePayload,
+  { schemeType: "ECLGS5.0" },
+  "short code-shaped scheme type values should remain reusable",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Real CGPAN",
+    { recovery_cgpan: "CGPAN-ECLGS-2026-000001" },
+    [{ key: "recovery_cgpan", label: "Recovery CGPAN" }],
+  ),
+  /synthetic TEST-CGPAN/,
+  "reusable test cases must reject real-looking CGPAN values",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Customer details",
+    { customer_email: "example@example.com" },
+    [{ key: "customer_email", label: "Customer email" }],
+  ),
+  /customer information/,
+  "reusable test cases must reject fields that can store customer information",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Phone number",
+    { reference: "+1 212 555 0199" },
+    [{ key: "reference", label: "Reference" }],
+  ),
+  /phone numbers/,
+  "reusable test cases must reject customer contact values",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Field metadata bypass",
+    { applicant_name: "TEST-APPLICANT-001" },
+    [{ key: "applicant_name", label: "Synthetic reference" }],
+  ),
+  /customer information/,
+  "client-provided labels must not override sensitive field keys",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Free text bypass",
+    { reference: "Jane Doe" },
+    [{ key: "reference", label: "Safe reference" }],
+  ),
+  /Free-text sample values must be synthetic/,
+  "free-text fields with innocuous metadata must reject apparent personal names",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Synthetic prefix bypass",
+    { reference: "TEST-JANE-DOE" },
+    [{ key: "reference", label: "Safe reference" }],
+  ),
+  /Free-text sample values must be synthetic/,
+  "a synthetic prefix must not make a likely customer name safe",
+);
+assert.deepEqual(
+  validateSavedModuleValidationTestCase(
+    "Safe synthetic",
+    { reference: "TEST-REF-001" },
+    [{ key: "reference", label: "Safe reference" }],
+  ).samplePayload,
+  { reference: "TEST-REF-001" },
+  "clearly synthetic token values should remain reusable",
+);
+assert.throws(
+  () => validateSavedModuleValidationTestCase(
+    "Large numeric identifier",
+    { reference: 9876543210 },
+    [{ key: "reference", label: "Safe reference" }],
+  ),
+  /Large numeric identifiers/,
+  "large numeric identifiers must not be stored as reusable test values",
+);
 console.info("Module-validation compiler regression passed: module procedures, legacy-rule compatibility, SQL branch generation, and query-safety checks.");
 
 if (process.env["MYSQL_MODULE_VALIDATION_TEST_ALLOW_CREATE_DROP"] !== "1") {

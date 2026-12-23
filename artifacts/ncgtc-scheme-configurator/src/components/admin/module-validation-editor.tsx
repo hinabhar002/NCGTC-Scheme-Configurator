@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
-import { useTestSchemeModuleValidation, type SchemeModuleValidationTestInput, type SchemeModuleValidationTestResult } from '@workspace/api-client-react';
+import {
+  getListSchemeModuleValidationTestCasesQueryKey,
+  useCreateSchemeModuleValidationTestCase,
+  useDeleteSchemeModuleValidationTestCase,
+  useListSchemeModuleValidationTestCases,
+  useTestSchemeModuleValidation,
+  useUpdateSchemeModuleValidationTestCase,
+  type SchemeModuleValidationTestCase,
+  type SchemeModuleValidationTestCaseInput,
+  type SchemeModuleValidationTestInput,
+  type SchemeModuleValidationTestResult,
+} from '@workspace/api-client-react';
 import { fetchModuleValidationTables, previewModuleValidation, type ModuleValidationTable } from '@/data/scheme-registry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -133,9 +145,30 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
   const [isLoadingTableCatalog, setIsLoadingTableCatalog] = useState(false);
   const [sampleValues, setSampleValues] = useState<Record<string, string>>({});
   const [sampleFieldSearch, setSampleFieldSearch] = useState('');
+  const [selectedTestCaseId, setSelectedTestCaseId] = useState('');
+  const [testCaseName, setTestCaseName] = useState('');
+  const [testCaseError, setTestCaseError] = useState('');
   const moduleValidationTest = useTestSchemeModuleValidation();
+  const createTestCase = useCreateSchemeModuleValidationTestCase();
+  const updateTestCase = useUpdateSchemeModuleValidationTestCase();
+  const deleteTestCase = useDeleteSchemeModuleValidationTestCase();
+  const queryClient = useQueryClient();
   const [moduleTestResult, setModuleTestResult] = useState<{ signature: string; result: SchemeModuleValidationTestResult | { outcome: 'error'; message: string } } | null>(null);
   const targetModule = modules.find((module) => module.id === editing?.moduleId);
+  const testCaseScope = {
+    schemeCode: scheme.code,
+    moduleId: editing?.moduleId || '',
+    ruleId: editing?.id || '',
+  };
+  const testCasesQuery = useListSchemeModuleValidationTestCases(testCaseScope, {
+    query: {
+      enabled: Boolean(editing && targetModule),
+      queryKey: getListSchemeModuleValidationTestCasesQueryKey(testCaseScope),
+    },
+  });
+  const savedTestCases = testCasesQuery.data?.cases || [];
+  const isLoadingTestCases = testCasesQuery.isLoading;
+  const isSavingTestCase = createTestCase.isPending || updateTestCase.isPending || deleteTestCase.isPending;
   const conditions = editing?.conditions || [];
   const queryMode = editing?.queryText !== undefined;
   const queryEditingId = queryMode ? editing?.id : undefined;
@@ -161,7 +194,85 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
     setSampleValues({});
     setSampleFieldSearch('');
     setModuleTestResult(null);
-  }, [editing?.id, editing?.moduleId]);
+    setSelectedTestCaseId('');
+    setTestCaseName('');
+    setTestCaseError('');
+  }, [editing?.id, editing?.moduleId, scheme.code, targetModule?.id]);
+
+  function samplePayloadForStorage() {
+    if (!targetModule) return {};
+    return Object.fromEntries(Object.entries(sampleValues).map(([key, rawValue]) => {
+      const field = targetModule.fields.find((item) => item.key === key);
+      if (field?.type === 'Boolean') {
+        return [key, rawValue === 'true' ? true : rawValue === 'false' ? false : rawValue];
+      }
+      if (field && ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type) && rawValue.trim()) {
+        const numericValue = Number(rawValue);
+        if (Number.isFinite(numericValue)) return [key, numericValue];
+      }
+      return [key, rawValue];
+    }));
+  }
+
+  function selectSavedTestCase(testCase: SchemeModuleValidationTestCase) {
+    setSelectedTestCaseId(testCase.id);
+    setTestCaseName(testCase.name);
+    setSampleValues(Object.fromEntries(
+      Object.entries(testCase.samplePayload).map(([key, value]) => [key, value === null ? '' : String(value)]),
+    ));
+    setModuleTestResult(null);
+    setTestCaseError('');
+  }
+
+  async function saveCurrentTestCase(asNew = false) {
+    if (!editing || !targetModule) return;
+    setTestCaseError('');
+    if (!testCaseName.trim()) {
+      setTestCaseError('Enter a name for this reusable test case.');
+      return;
+    }
+    try {
+      const data: SchemeModuleValidationTestCaseInput = {
+        schemeCode: scheme.code,
+        moduleId: editing.moduleId,
+        ruleId: editing.id,
+        name: testCaseName.trim(),
+        samplePayload: samplePayloadForStorage(),
+        fieldMetadata: targetModule.fields.map((field) => ({
+          key: field.key,
+          label: field.label,
+          sourceColumn: field.sourceColumn,
+        })),
+      };
+      const result = asNew || !selectedTestCaseId
+        ? await createTestCase.mutateAsync({ data })
+        : await updateTestCase.mutateAsync({ caseId: selectedTestCaseId, data });
+      await queryClient.invalidateQueries({ queryKey: getListSchemeModuleValidationTestCasesQueryKey(testCaseScope) });
+      selectSavedTestCase(result.case);
+    } catch (error) {
+      setTestCaseError(error instanceof Error ? error.message : 'Saving this test case failed.');
+    }
+  }
+
+  async function removeSelectedTestCase() {
+    if (!editing || !selectedTestCaseId) return;
+    setTestCaseError('');
+    try {
+      await deleteTestCase.mutateAsync({
+        params: {
+          caseId: selectedTestCaseId,
+          schemeCode: scheme.code,
+          moduleId: editing.moduleId,
+          ruleId: editing.id,
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: getListSchemeModuleValidationTestCasesQueryKey(testCaseScope) });
+      setSelectedTestCaseId('');
+      setTestCaseName('');
+    } catch (error) {
+      setTestCaseError(error instanceof Error ? error.message : 'Deleting this test case failed.');
+    }
+  }
 
   function updateCondition(id: string, patch: Partial<SchemeModuleValidationCondition>) {
     if (!editing) return;
@@ -298,17 +409,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
   async function runModuleRuleTest() {
     if (!editing || !targetModule) return;
     setModuleTestResult(null);
-    const payload = Object.fromEntries(Object.entries(sampleValues).map(([key, rawValue]) => {
-      const field = targetModule.fields.find((item) => item.key === key);
-      if (field?.type === 'Boolean') {
-        return [key, rawValue === 'true' ? true : rawValue === 'false' ? false : rawValue];
-      }
-      if (field && ['Number', 'Decimal', 'Currency', 'Percentage'].includes(field.type) && rawValue.trim()) {
-        const numericValue = Number(rawValue);
-        if (Number.isFinite(numericValue)) return [key, numericValue];
-      }
-      return [key, rawValue];
-    }));
+    const payload = samplePayloadForStorage();
     const draftScheme = {
       ...scheme,
       fields,
@@ -601,6 +702,64 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                   <p className="mt-1 text-xs leading-5 text-amber-900/80">
                     Enter example values used by this rule. The test reads current database records for cross-module checks, but does not submit or save this example or change the stored procedure.
                   </p>
+                </div>
+                <div className="space-y-3 rounded-md border border-amber-200 bg-white p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary">TEST DATA ONLY</Badge>
+                    <span className="text-xs text-slate-600">Saved examples are separate from submissions and must use synthetic values only.</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                    <div>
+                      <Label>Reuse a saved test case</Label>
+                      <Select
+                        value={selectedTestCaseId || emptyValue}
+                        onValueChange={(id) => {
+                          if (id === emptyValue) {
+                            setSelectedTestCaseId('');
+                            return;
+                          }
+                          const saved = savedTestCases.find((testCase) => testCase.id === id);
+                          if (saved) selectSavedTestCase(saved);
+                        }}
+                      >
+                        <SelectTrigger className="mt-1.5 bg-white"><SelectValue placeholder={isLoadingTestCases ? 'Loading saved cases…' : 'Choose a test case'} /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={emptyValue}>No saved case selected</SelectItem>
+                          {savedTestCases.map((testCase) => <SelectItem key={testCase.id} value={testCase.id}>{testCase.name} · TEST DATA</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor="module-validation-test-case-name">Test case name</Label>
+                      <Input
+                        id="module-validation-test-case-name"
+                        maxLength={120}
+                        value={testCaseName}
+                        onChange={(event) => setTestCaseName(event.target.value)}
+                        placeholder="e.g. Synthetic passing example"
+                        className="mt-1.5 bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => saveCurrentTestCase(true)} disabled={!targetModule || isSavingTestCase || isLoadingTestCases}>
+                      {isSavingTestCase ? 'Saving…' : 'Save as new test case'}
+                    </Button>
+                    {selectedTestCaseId && (
+                      <>
+                        <Button type="button" size="sm" variant="outline" onClick={() => saveCurrentTestCase()} disabled={isSavingTestCase || isLoadingTestCases}>Update selected case</Button>
+                        <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={removeSelectedTestCase} disabled={isSavingTestCase}>Delete selected</Button>
+                      </>
+                    )}
+                  </div>
+                  <p className="text-xs leading-5 text-amber-900/80">
+                    CGPAN fields may only use values such as <code>TEST-CGPAN-001</code>. Customer identifiers, contact details, and real CGPAN values are rejected.
+                  </p>
+                  {(testCaseError || (testCasesQuery.isError && testCasesQuery.error instanceof Error ? testCasesQuery.error.message : '')) && (
+                    <p role="alert" className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                      {testCaseError || (testCasesQuery.error instanceof Error ? testCasesQuery.error.message : 'Unable to load saved test cases.')}
+                    </p>
+                  )}
                 </div>
                 <details open className="rounded-md border border-amber-200/80 bg-white/80 p-3">
                   <summary className="cursor-pointer text-xs font-semibold text-slate-800" data-testid="summary-module-validation-sample-values">

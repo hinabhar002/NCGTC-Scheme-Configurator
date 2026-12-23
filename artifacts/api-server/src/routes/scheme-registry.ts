@@ -1,11 +1,26 @@
 import { Router, type IRouter } from "express";
-import { TestSchemeModuleValidationBody, TestSchemeModuleValidationResponse } from "@workspace/api-zod";
+import {
+  CreateSchemeModuleValidationTestCaseBody,
+  CreateSchemeModuleValidationTestCaseResponse,
+  DeleteSchemeModuleValidationTestCaseQueryParams,
+  DeleteSchemeModuleValidationTestCaseResponse,
+  ListSchemeModuleValidationTestCasesQueryParams,
+  ListSchemeModuleValidationTestCasesResponse,
+  TestSchemeModuleValidationBody,
+  TestSchemeModuleValidationResponse,
+  UpdateSchemeModuleValidationTestCaseBody,
+  UpdateSchemeModuleValidationTestCaseParams,
+  UpdateSchemeModuleValidationTestCaseResponse,
+} from "@workspace/api-zod";
 import {
   readSchemeRegistry,
   readSchemeAuditHistory,
   readMysqlModuleValidationTables,
+  readMysqlModuleValidationTestCases,
   previewMysqlModuleValidation,
   testMysqlModuleValidation,
+  saveMysqlModuleValidationTestCase,
+  deleteMysqlModuleValidationTestCase,
   writeSchemeRegistry,
   type SchemeRegistrySnapshot,
 } from "../lib/mysql-store";
@@ -107,6 +122,105 @@ router.post("/scheme-registry/module-validation-test", async (req, res): Promise
     res.json(TestSchemeModuleValidationResponse.parse(result));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Testing the module validation failed." });
+  }
+});
+
+router.get("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  if (unavailableReason) {
+    res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
+    return;
+  }
+  const parsedQuery = ListSchemeModuleValidationTestCasesQueryParams.safeParse(req.query);
+  if (!parsedQuery.success) {
+    res.status(400).json({ error: parsedQuery.error.message });
+    return;
+  }
+  try {
+    const result = ListSchemeModuleValidationTestCasesResponse.parse({
+      cases: await readMysqlModuleValidationTestCases(
+        parsedQuery.data.schemeCode.trim().toUpperCase(),
+        parsedQuery.data.moduleId.trim(),
+        parsedQuery.data.ruleId.trim(),
+      ),
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "Loading saved test cases failed." });
+  }
+});
+
+router.post("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  if (unavailableReason) {
+    res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
+    return;
+  }
+  const parsedBody = CreateSchemeModuleValidationTestCaseBody.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ error: parsedBody.error.message });
+    return;
+  }
+  try {
+    const response = CreateSchemeModuleValidationTestCaseResponse.parse({
+      case: await saveMysqlModuleValidationTestCase(parsedBody.data),
+    });
+    res.status(201).json(response);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Saving the test case failed." });
+  }
+});
+
+router.put("/scheme-registry/module-validation-test-cases/:caseId", async (req, res): Promise<void> => {
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  if (unavailableReason) {
+    res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
+    return;
+  }
+  const parsedParams = UpdateSchemeModuleValidationTestCaseParams.safeParse(req.params);
+  if (!parsedParams.success) {
+    res.status(400).json({ error: parsedParams.error.message });
+    return;
+  }
+  const parsedBody = UpdateSchemeModuleValidationTestCaseBody.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ error: parsedBody.error.message });
+    return;
+  }
+  try {
+    const response = UpdateSchemeModuleValidationTestCaseResponse.parse({
+      case: await saveMysqlModuleValidationTestCase({
+        id: parsedParams.data.caseId,
+        ...parsedBody.data,
+      }),
+    });
+    res.json(response);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Updating the test case failed." });
+  }
+});
+
+router.delete("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
+  const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], req.get("origin"));
+  if (unavailableReason) {
+    res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
+    return;
+  }
+  const parsedQuery = DeleteSchemeModuleValidationTestCaseQueryParams.safeParse(req.query);
+  if (!parsedQuery.success) {
+    res.status(400).json({ error: parsedQuery.error.message });
+    return;
+  }
+  try {
+    const { caseId, schemeCode, moduleId, ruleId } = parsedQuery.data;
+    const deleted = await deleteMysqlModuleValidationTestCase(caseId, schemeCode, moduleId, ruleId);
+    if (!deleted) {
+      res.status(404).json({ error: "This saved test case no longer exists for the selected rule." });
+      return;
+    }
+    res.json(DeleteSchemeModuleValidationTestCaseResponse.parse({ deleted: true }));
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "Deleting the test case failed." });
   }
 });
 

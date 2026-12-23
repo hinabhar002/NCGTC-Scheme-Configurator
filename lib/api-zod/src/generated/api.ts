@@ -29,6 +29,132 @@ export const TestSchemeModuleValidationResponse = zod.object({
 
 
 /**
+ * @summary List saved synthetic test cases for a validation rule
+ */
+
+
+
+
+
+export const ListSchemeModuleValidationTestCasesQueryParams = zod.object({
+  "schemeCode": zod.coerce.string().min(1),
+  "moduleId": zod.coerce.string().min(1),
+  "ruleId": zod.coerce.string().min(1)
+})
+
+export const ListSchemeModuleValidationTestCasesResponse = zod.object({
+  "cases": zod.array(zod.object({
+  "id": zod.string(),
+  "schemeCode": zod.string(),
+  "moduleId": zod.string(),
+  "ruleId": zod.string(),
+  "name": zod.string(),
+  "samplePayload": zod.record(zod.string(), zod.unknown()),
+  "isTestData": zod.literal(true),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Save a synthetic test case for a module validation
+ */
+
+
+
+export const createSchemeModuleValidationTestCaseBodyNameMax = 120;
+
+
+
+export const CreateSchemeModuleValidationTestCaseBody = zod.object({
+  "schemeCode": zod.string().min(1),
+  "moduleId": zod.string().min(1),
+  "ruleId": zod.string().min(1),
+  "name": zod.string().min(1).max(createSchemeModuleValidationTestCaseBodyNameMax),
+  "samplePayload": zod.record(zod.string(), zod.unknown()),
+  "fieldMetadata": zod.array(zod.object({
+  "key": zod.string(),
+  "label": zod.string(),
+  "sourceColumn": zod.string().optional()
+}))
+})
+
+export const CreateSchemeModuleValidationTestCaseResponse = zod.object({
+  "case": zod.object({
+  "id": zod.string(),
+  "schemeCode": zod.string(),
+  "moduleId": zod.string(),
+  "ruleId": zod.string(),
+  "name": zod.string(),
+  "samplePayload": zod.record(zod.string(), zod.unknown()),
+  "isTestData": zod.literal(true),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+})
+
+
+/**
+ * @summary Delete a saved module validation test case
+ */
+
+
+
+
+
+export const DeleteSchemeModuleValidationTestCaseQueryParams = zod.object({
+  "caseId": zod.coerce.string(),
+  "schemeCode": zod.coerce.string().min(1),
+  "moduleId": zod.coerce.string().min(1),
+  "ruleId": zod.coerce.string().min(1)
+})
+
+export const DeleteSchemeModuleValidationTestCaseResponse = zod.object({
+  "deleted": zod.boolean()
+})
+
+
+export const UpdateSchemeModuleValidationTestCaseParams = zod.object({
+  "caseId": zod.coerce.string()
+})
+
+
+
+
+export const updateSchemeModuleValidationTestCaseBodyNameMax = 120;
+
+
+
+export const UpdateSchemeModuleValidationTestCaseBody = zod.object({
+  "schemeCode": zod.string().min(1),
+  "moduleId": zod.string().min(1),
+  "ruleId": zod.string().min(1),
+  "name": zod.string().min(1).max(updateSchemeModuleValidationTestCaseBodyNameMax),
+  "samplePayload": zod.record(zod.string(), zod.unknown()),
+  "fieldMetadata": zod.array(zod.object({
+  "key": zod.string(),
+  "label": zod.string(),
+  "sourceColumn": zod.string().optional()
+}))
+})
+
+export const UpdateSchemeModuleValidationTestCaseResponse = zod.object({
+  "case": zod.object({
+  "id": zod.string(),
+  "schemeCode": zod.string(),
+  "moduleId": zod.string(),
+  "ruleId": zod.string(),
+  "name": zod.string(),
+  "samplePayload": zod.record(zod.string(), zod.unknown()),
+  "isTestData": zod.literal(true),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */

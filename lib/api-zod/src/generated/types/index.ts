@@ -6,7 +6,17 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './deleteSchemeModuleValidationTestCaseParams';
 export * from './healthStatus';
+export * from './listSchemeModuleValidationTestCasesParams';
+export * from './schemeModuleValidationTestCase';
+export * from './schemeModuleValidationTestCaseDeleteResult';
+export * from './schemeModuleValidationTestCaseInput';
+export * from './schemeModuleValidationTestCaseInputFieldMetadataItem';
+export * from './schemeModuleValidationTestCaseInputSamplePayload';
+export * from './schemeModuleValidationTestCaseList';
+export * from './schemeModuleValidationTestCaseResult';
+export * from './schemeModuleValidationTestCaseSamplePayload';
 export * from './schemeModuleValidationTestInput';
 export * from './schemeModuleValidationTestInputRule';
 export * from './schemeModuleValidationTestInputSamplePayload';

@@ -35,6 +35,7 @@ import {
 import {
   executeReadOnlyModuleValidationTestQuery,
   moduleValidationUnsavedSchemeWarning,
+  validateSavedModuleValidationTestCase,
 } from "./module-validation-test-runner.ts";
 import {
   collectMysqlPhysicalMasters,
@@ -216,6 +217,118 @@ export async function testMysqlModuleValidation(
   }
 }
 
+export interface SavedModuleValidationTestCase {
+  id: string;
+  schemeCode: string;
+  moduleId: string;
+  ruleId: string;
+  name: string;
+  samplePayload: Record<string, unknown>;
+  isTestData: true;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function readMysqlModuleValidationTestCases(
+  schemeCode: string,
+  moduleId: string,
+  ruleId: string,
+): Promise<SavedModuleValidationTestCase[]> {
+  const [rows] = await getPool().execute<RowDataPacket[]>(
+    `SELECT case_id, scheme_code, module_id, rule_id, case_name, sample_payload, created_at, updated_at
+     FROM scheme_module_validation_test_cases
+     WHERE scheme_code = ? AND module_id = ? AND rule_id = ? AND is_test_data = TRUE
+     ORDER BY case_name, created_at`,
+    [schemeCode, moduleId, ruleId],
+  );
+  return rows.map((row) => ({
+    id: String(row["case_id"]),
+    schemeCode: String(row["scheme_code"]),
+    moduleId: String(row["module_id"]),
+    ruleId: String(row["rule_id"]),
+    name: String(row["case_name"]),
+    samplePayload: parseJson<Record<string, unknown>>(row["sample_payload"]),
+    isTestData: true,
+    createdAt: new Date(row["created_at"] as string | number | Date).toISOString(),
+    updatedAt: new Date(row["updated_at"] as string | number | Date).toISOString(),
+  }));
+}
+
+export async function saveMysqlModuleValidationTestCase(input: {
+  id?: string;
+  schemeCode: string;
+  moduleId: string;
+  ruleId: string;
+  name: unknown;
+  samplePayload: unknown;
+  fieldMetadata: unknown;
+}): Promise<SavedModuleValidationTestCase> {
+  const schemeCode = input.schemeCode.trim().toUpperCase();
+  const moduleId = input.moduleId.trim();
+  const ruleId = input.ruleId.trim();
+  if (!schemeCode || schemeCode.length > 100 || !moduleId || moduleId.length > 191 || !ruleId || ruleId.length > 191) {
+    throw new Error("A valid scheme, module, and validation rule are required.");
+  }
+  const validated = validateSavedModuleValidationTestCase(input.name, input.samplePayload, input.fieldMetadata);
+  const caseId = input.id || randomUUID();
+  if (input.id) {
+    const [result] = await getPool().execute<ResultSetHeader>(
+      `UPDATE scheme_module_validation_test_cases
+       SET case_name = ?, sample_payload = ?
+       WHERE case_id = ? AND scheme_code = ? AND module_id = ? AND rule_id = ? AND is_test_data = TRUE`,
+      [validated.name, JSON.stringify(validated.samplePayload), caseId, schemeCode, moduleId, ruleId],
+    );
+    if (!result.affectedRows) {
+      const [existing] = await getPool().execute<RowDataPacket[]>(
+        `SELECT case_id FROM scheme_module_validation_test_cases
+         WHERE case_id = ? AND scheme_code = ? AND module_id = ? AND rule_id = ? AND is_test_data = TRUE LIMIT 1`,
+        [caseId, schemeCode, moduleId, ruleId],
+      );
+      if (!existing.length) throw new Error("This saved test case no longer exists for the selected rule.");
+    }
+  } else {
+    await getPool().execute(
+      `INSERT INTO scheme_module_validation_test_cases
+       (case_id, scheme_code, module_id, rule_id, case_name, sample_payload, is_test_data)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      [caseId, schemeCode, moduleId, ruleId, validated.name, JSON.stringify(validated.samplePayload)],
+    );
+  }
+  const [rows] = await getPool().execute<RowDataPacket[]>(
+    `SELECT case_id, scheme_code, module_id, rule_id, case_name, sample_payload, created_at, updated_at
+     FROM scheme_module_validation_test_cases
+     WHERE case_id = ? AND scheme_code = ? AND module_id = ? AND rule_id = ? AND is_test_data = TRUE`,
+    [caseId, schemeCode, moduleId, ruleId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error("The saved test case could not be read back.");
+  return {
+    id: String(row["case_id"]),
+    schemeCode: String(row["scheme_code"]),
+    moduleId: String(row["module_id"]),
+    ruleId: String(row["rule_id"]),
+    name: String(row["case_name"]),
+    samplePayload: parseJson<Record<string, unknown>>(row["sample_payload"]),
+    isTestData: true,
+    createdAt: new Date(row["created_at"] as string | number | Date).toISOString(),
+    updatedAt: new Date(row["updated_at"] as string | number | Date).toISOString(),
+  };
+}
+
+export async function deleteMysqlModuleValidationTestCase(
+  id: string,
+  schemeCode: string,
+  moduleId: string,
+  ruleId: string,
+): Promise<boolean> {
+  const [result] = await getPool().execute<ResultSetHeader>(
+    `DELETE FROM scheme_module_validation_test_cases
+     WHERE case_id = ? AND scheme_code = ? AND module_id = ? AND rule_id = ? AND is_test_data = TRUE`,
+    [id, schemeCode.trim().toUpperCase(), moduleId, ruleId],
+  );
+  return result.affectedRows > 0;
+}
+
 export async function readMysqlModuleValidationTables(): Promise<Array<{ name: string; columns: string[] }>> {
   const schema = await readValidationQuerySchema(getPool());
   return Object.entries(schema)
@@ -388,6 +501,20 @@ export async function initializeMysqlStore(): Promise<void> {
       display_order INT NOT NULL,
       PRIMARY KEY (scheme_code, rule_id),
       KEY idx_module_validation_target (scheme_code, module_id, display_order)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS scheme_module_validation_test_cases (
+      case_id VARCHAR(36) PRIMARY KEY,
+      scheme_code VARCHAR(100) NOT NULL,
+      module_id VARCHAR(191) NOT NULL,
+      rule_id VARCHAR(191) NOT NULL,
+      case_name VARCHAR(120) NOT NULL,
+      sample_payload JSON NOT NULL,
+      is_test_data BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+      KEY idx_validation_test_case_scope (scheme_code, module_id, rule_id, case_name)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`

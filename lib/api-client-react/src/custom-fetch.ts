@@ -16,6 +16,7 @@ const DEFAULT_JSON_ACCEPT = "application/json, application/problem+json";
 // ---------------------------------------------------------------------------
 
 let _baseUrl: string | null = null;
+let _apiBasePath: string | null = null;
 let _authTokenGetter: AuthTokenGetter | null = null;
 
 /**
@@ -27,6 +28,15 @@ let _authTokenGetter: AuthTokenGetter | null = null;
  */
 export function setBaseUrl(url: string | null): void {
   _baseUrl = url ? url.replace(/\/+$/, "") : null;
+}
+
+/**
+ * Set the configured API path that corresponds to the OpenAPI server's `/api`
+ * prefix. This preserves full API base paths such as `/custom/api` when
+ * generated operations use their spec-defined `/api/...` URLs.
+ */
+export function setApiBasePath(path: string | null): void {
+  _apiBasePath = path ? path.replace(/\/+$/, "") : null;
 }
 
 /**
@@ -61,6 +71,13 @@ function isUrl(input: RequestInfo | URL): input is URL {
 }
 
 function applyBaseUrl(input: RequestInfo | URL): RequestInfo | URL {
+  const originalUrl = resolveUrl(input);
+  if (_apiBasePath && (originalUrl === "/api" || originalUrl.startsWith("/api/"))) {
+    const mappedUrl = `${_apiBasePath}${originalUrl.slice(4)}`;
+    if (typeof input === "string") return mappedUrl;
+    if (isUrl(input)) return new URL(mappedUrl, input);
+    return new Request(new URL(mappedUrl, originalUrl), input as Request);
+  }
   if (!_baseUrl) return input;
   const url = resolveUrl(input);
   // Only prepend to relative paths (starting with /)

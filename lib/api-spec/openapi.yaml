@@ -39,6 +39,118 @@ paths:
           description: Request did not originate from the local configurator
         "404":
           description: Local MySQL mode is not enabled
+  /scheme-registry/module-validation-test-cases:
+    get:
+      operationId: listSchemeModuleValidationTestCases
+      tags: [scheme-registry]
+      summary: List saved synthetic test cases for a validation rule
+      parameters:
+        - name: schemeCode
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: moduleId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: ruleId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Saved test cases marked as test data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationTestCaseList"
+        "403":
+          description: Request did not originate from the local configurator
+        "404":
+          description: Local MySQL mode is not enabled
+    post:
+      operationId: createSchemeModuleValidationTestCase
+      tags: [scheme-registry]
+      summary: Save a synthetic test case for a module validation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemeModuleValidationTestCaseInput"
+      responses:
+        "201":
+          description: Saved synthetic test case
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationTestCaseResult"
+        "400":
+          description: Invalid or unsafe sample case
+        "403":
+          description: Request did not originate from the local configurator
+        "404":
+          description: Local MySQL mode is not enabled
+    delete:
+      operationId: deleteSchemeModuleValidationTestCase
+      tags: [scheme-registry]
+      summary: Delete a saved module validation test case
+      parameters:
+        - name: caseId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: schemeCode
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: moduleId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: ruleId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Test case deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationTestCaseDeleteResult"
+        "403":
+          description: Request did not originate from the local configurator
+        "404":
+          description: Case or local MySQL mode was not found
+  /scheme-registry/module-validation-test-cases/{caseId}:
+    put:
+      operationId: updateSchemeModuleValidationTestCase
+      tags: [scheme-registry]
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemeModuleValidationTestCaseInput"
+      responses:
+        "200":
+          description: Updated synthetic test case
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeModuleValidationTestCaseResult"
+        "400":
+          description: Invalid or unsafe sample case
+        "403":
+          description: Request did not originate from the local configurator
+        "404":
+          description: Case or local MySQL mode was not found
   /healthz:
     get:
       operationId: healthCheck
@@ -156,6 +268,60 @@ components:
         warning:
           type: string
       required: [outcome, message]
+    SchemeModuleValidationTestCase:
+      type: object
+      properties:
+        id: { type: string }
+        schemeCode: { type: string }
+        moduleId: { type: string }
+        ruleId: { type: string }
+        name: { type: string }
+        samplePayload:
+          type: object
+          additionalProperties: true
+        isTestData: { type: boolean, enum: [true] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required: [id, schemeCode, moduleId, ruleId, name, samplePayload, isTestData, createdAt, updatedAt]
+    SchemeModuleValidationTestCaseInput:
+      type: object
+      properties:
+        schemeCode: { type: string, minLength: 1 }
+        moduleId: { type: string, minLength: 1 }
+        ruleId: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        samplePayload:
+          type: object
+          additionalProperties: true
+        fieldMetadata:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+              sourceColumn: { type: string }
+            required: [key, label]
+      required: [schemeCode, moduleId, ruleId, name, samplePayload, fieldMetadata]
+    SchemeModuleValidationTestCaseList:
+      type: object
+      properties:
+        cases:
+          type: array
+          items:
+            $ref: "#/components/schemas/SchemeModuleValidationTestCase"
+      required: [cases]
+    SchemeModuleValidationTestCaseResult:
+      type: object
+      properties:
+        case:
+          $ref: "#/components/schemas/SchemeModuleValidationTestCase"
+      required: [case]
+    SchemeModuleValidationTestCaseDeleteResult:
+      type: object
+      properties:
+        deleted: { type: boolean }
+      required: [deleted]
     SubmissionBatchOwnerInput:
       type: object
       properties:

@@ -20,7 +20,13 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  DeleteSchemeModuleValidationTestCaseParams,
   HealthStatus,
+  ListSchemeModuleValidationTestCasesParams,
+  SchemeModuleValidationTestCaseDeleteResult,
+  SchemeModuleValidationTestCaseInput,
+  SchemeModuleValidationTestCaseList,
+  SchemeModuleValidationTestCaseResult,
   SchemeModuleValidationTestInput,
   SchemeModuleValidationTestResult,
   SubmissionBatchCommitResult,
@@ -142,6 +148,342 @@ export const useTestSchemeModuleValidation = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getTestSchemeModuleValidationMutationOptions(options));
+    }
+
+export const getListSchemeModuleValidationTestCasesUrl = (params: ListSchemeModuleValidationTestCasesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/scheme-registry/module-validation-test-cases?${stringifiedParams}` : `/api/scheme-registry/module-validation-test-cases`
+}
+
+/**
+ * @summary List saved synthetic test cases for a validation rule
+ */
+export const listSchemeModuleValidationTestCases = async (params: ListSchemeModuleValidationTestCasesParams, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationTestCaseList> => {
+
+  return customFetch<SchemeModuleValidationTestCaseList>(getListSchemeModuleValidationTestCasesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSchemeModuleValidationTestCasesQueryKey = (params?: ListSchemeModuleValidationTestCasesParams,) => {
+    return [
+    `/api/scheme-registry/module-validation-test-cases`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListSchemeModuleValidationTestCasesQueryOptions = <TData = Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>, TError = ErrorType<void>>(params: ListSchemeModuleValidationTestCasesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSchemeModuleValidationTestCasesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>> = ({ signal }) => listSchemeModuleValidationTestCases(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListSchemeModuleValidationTestCasesQueryResult = NonNullable<Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>>
+export type ListSchemeModuleValidationTestCasesQueryError = ErrorType<void>
+
+
+/**
+ * @summary List saved synthetic test cases for a validation rule
+ */
+
+export function useListSchemeModuleValidationTestCases<TData = Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>, TError = ErrorType<void>>(
+ params: ListSchemeModuleValidationTestCasesParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listSchemeModuleValidationTestCases>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListSchemeModuleValidationTestCasesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateSchemeModuleValidationTestCaseUrl = () => {
+
+
+
+
+  return `/api/scheme-registry/module-validation-test-cases`
+}
+
+/**
+ * @summary Save a synthetic test case for a module validation
+ */
+export const createSchemeModuleValidationTestCase = async (schemeModuleValidationTestCaseInput: SchemeModuleValidationTestCaseInput, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationTestCaseResult> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SchemeModuleValidationTestCaseResult>(getCreateSchemeModuleValidationTestCaseUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(schemeModuleValidationTestCaseInput)
+  }
+);}
+
+
+
+
+
+export const getCreateSchemeModuleValidationTestCaseMutationKey = () => ['createSchemeModuleValidationTestCase'] as const;
+
+export const getCreateSchemeModuleValidationTestCaseMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>, TError,CreateSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>, TError,CreateSchemeModuleValidationTestCaseMutationVariables, TContext> => {
+
+const mutationKey = getCreateSchemeModuleValidationTestCaseMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>, CreateSchemeModuleValidationTestCaseMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createSchemeModuleValidationTestCase(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateSchemeModuleValidationTestCaseMutationResult = NonNullable<Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>>
+    export type CreateSchemeModuleValidationTestCaseMutationBody = BodyType<SchemeModuleValidationTestCaseInput>
+    export type CreateSchemeModuleValidationTestCaseMutationError = ErrorType<void>
+    export type CreateSchemeModuleValidationTestCaseMutationVariables = {data: BodyType<SchemeModuleValidationTestCaseInput>}
+
+    /**
+ * @summary Save a synthetic test case for a module validation
+ */
+export const useCreateSchemeModuleValidationTestCase = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>, TError,CreateSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createSchemeModuleValidationTestCase>>,
+        TError,
+        CreateSchemeModuleValidationTestCaseMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateSchemeModuleValidationTestCaseMutationOptions(options));
+    }
+
+export const getDeleteSchemeModuleValidationTestCaseUrl = (params: DeleteSchemeModuleValidationTestCaseParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/scheme-registry/module-validation-test-cases?${stringifiedParams}` : `/api/scheme-registry/module-validation-test-cases`
+}
+
+/**
+ * @summary Delete a saved module validation test case
+ */
+export const deleteSchemeModuleValidationTestCase = async (params: DeleteSchemeModuleValidationTestCaseParams, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationTestCaseDeleteResult> => {
+
+  return customFetch<SchemeModuleValidationTestCaseDeleteResult>(getDeleteSchemeModuleValidationTestCaseUrl(params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteSchemeModuleValidationTestCaseMutationKey = () => ['deleteSchemeModuleValidationTestCase'] as const;
+
+export const getDeleteSchemeModuleValidationTestCaseMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>, TError,DeleteSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>, TError,DeleteSchemeModuleValidationTestCaseMutationVariables, TContext> => {
+
+const mutationKey = getDeleteSchemeModuleValidationTestCaseMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>, DeleteSchemeModuleValidationTestCaseMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  deleteSchemeModuleValidationTestCase(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteSchemeModuleValidationTestCaseMutationResult = NonNullable<Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>>
+
+    export type DeleteSchemeModuleValidationTestCaseMutationError = ErrorType<void>
+    export type DeleteSchemeModuleValidationTestCaseMutationVariables = {params: DeleteSchemeModuleValidationTestCaseParams}
+
+    /**
+ * @summary Delete a saved module validation test case
+ */
+export const useDeleteSchemeModuleValidationTestCase = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>, TError,DeleteSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteSchemeModuleValidationTestCase>>,
+        TError,
+        DeleteSchemeModuleValidationTestCaseMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteSchemeModuleValidationTestCaseMutationOptions(options));
+    }
+
+export const getUpdateSchemeModuleValidationTestCaseUrl = (caseId: string,) => {
+
+
+
+
+  return `/api/scheme-registry/module-validation-test-cases/${caseId}`
+}
+
+export const updateSchemeModuleValidationTestCase = async (caseId: string,
+    schemeModuleValidationTestCaseInput: SchemeModuleValidationTestCaseInput, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationTestCaseResult> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<SchemeModuleValidationTestCaseResult>(getUpdateSchemeModuleValidationTestCaseUrl(caseId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(schemeModuleValidationTestCaseInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateSchemeModuleValidationTestCaseMutationKey = () => ['updateSchemeModuleValidationTestCase'] as const;
+
+export const getUpdateSchemeModuleValidationTestCaseMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>, TError,UpdateSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>, TError,UpdateSchemeModuleValidationTestCaseMutationVariables, TContext> => {
+
+const mutationKey = getUpdateSchemeModuleValidationTestCaseMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>, UpdateSchemeModuleValidationTestCaseMutationVariables> = (props) => {
+          const {caseId,data} = props ?? {};
+
+          return  updateSchemeModuleValidationTestCase(caseId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateSchemeModuleValidationTestCaseMutationResult = NonNullable<Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>>
+    export type UpdateSchemeModuleValidationTestCaseMutationBody = BodyType<SchemeModuleValidationTestCaseInput>
+    export type UpdateSchemeModuleValidationTestCaseMutationError = ErrorType<void>
+    export type UpdateSchemeModuleValidationTestCaseMutationVariables = {caseId: string;data: BodyType<SchemeModuleValidationTestCaseInput>}
+
+    export const useUpdateSchemeModuleValidationTestCase = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>, TError,UpdateSchemeModuleValidationTestCaseMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateSchemeModuleValidationTestCase>>,
+        TError,
+        UpdateSchemeModuleValidationTestCaseMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateSchemeModuleValidationTestCaseMutationOptions(options));
     }
 
 export const getHealthCheckUrl = () => {

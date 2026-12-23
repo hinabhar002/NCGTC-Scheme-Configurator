@@ -37,6 +37,56 @@ export interface SchemeModuleValidationTestResult {
   warning?: string;
 }
 
+export type SchemeModuleValidationTestCaseSamplePayload = { [key: string]: unknown };
+
+export interface SchemeModuleValidationTestCase {
+  id: string;
+  schemeCode: string;
+  moduleId: string;
+  ruleId: string;
+  name: string;
+  samplePayload: SchemeModuleValidationTestCaseSamplePayload;
+  isTestData: true;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SchemeModuleValidationTestCaseInputSamplePayload = { [key: string]: unknown };
+
+export type SchemeModuleValidationTestCaseInputFieldMetadataItem = {
+  key: string;
+  label: string;
+  sourceColumn?: string;
+};
+
+export interface SchemeModuleValidationTestCaseInput {
+  /** @minLength 1 */
+  schemeCode: string;
+  /** @minLength 1 */
+  moduleId: string;
+  /** @minLength 1 */
+  ruleId: string;
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name: string;
+  samplePayload: SchemeModuleValidationTestCaseInputSamplePayload;
+  fieldMetadata: SchemeModuleValidationTestCaseInputFieldMetadataItem[];
+}
+
+export interface SchemeModuleValidationTestCaseList {
+  cases: SchemeModuleValidationTestCase[];
+}
+
+export interface SchemeModuleValidationTestCaseResult {
+  case: SchemeModuleValidationTestCase;
+}
+
+export interface SchemeModuleValidationTestCaseDeleteResult {
+  deleted: boolean;
+}
+
 export interface SubmissionBatchOwnerInput {
   mliId: string;
 }
@@ -130,4 +180,35 @@ export interface SubmissionBatchCommitResult {
   saved: SubmissionRecord[];
   skippedRowCount: number;
 }
+
+export type ListSchemeModuleValidationTestCasesParams = {
+/**
+ * @minLength 1
+ */
+schemeCode: string;
+/**
+ * @minLength 1
+ */
+moduleId: string;
+/**
+ * @minLength 1
+ */
+ruleId: string;
+};
+
+export type DeleteSchemeModuleValidationTestCaseParams = {
+caseId: string;
+/**
+ * @minLength 1
+ */
+schemeCode: string;
+/**
+ * @minLength 1
+ */
+moduleId: string;
+/**
+ * @minLength 1
+ */
+ruleId: string;
+};
 
