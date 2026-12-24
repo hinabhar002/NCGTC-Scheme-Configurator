@@ -291,7 +291,7 @@ export function rewriteLegacyPayloadQuery(
 ): string {
   const flow = String(targetFields[0]?.["flow"] || "General Submission");
   const currentTable = responseValueTableName(schemeCode, moduleKeyForFlow(flow));
-  const expression = /JSON_(?:UNQUOTE\s*\(\s*)?JSON_EXTRACT\s*\(\s*p_payload\s*,\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)\s*\)?/gi;
+  const expression = /JSON_(?:UNQUOTE\s*\(\s*)?JSON_EXTRACT\s*\(\s*`?p_payload`?\s*,\s*(['"])((?:\\.|(?!\1).)*)\1\s*\)\s*\)?/gi;
   let changed = false;
   let rewritten = query.replace(expression, (_match, _quote: string, path: string) => {
     const normalizedPath = String(path).replaceAll("\\'", "'").replaceAll('\\"', '"');

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   generateValidationProcedures,
   moduleValidationTestStatement,
+  rewriteLegacyPayloadQuery,
 } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
 import {
   previewModuleValidationBranch,
@@ -148,6 +149,69 @@ assert.ok(queryProcedure?.sql.includes("IF EXISTS (SELECT 1 FROM `scheme_respons
 assert.ok(queryProcedure?.sql.includes("`p_scheme_code`"), "procedure parameters should remain available to custom validation queries");
 assert.ok(queryProcedure?.sql.includes(`\`current_response\`.\`${recoveryCgpanColumn}\``), "current response values should come from individual typed columns");
 assert.ok(!queryProcedure?.sql.includes("p_payload"), "compiled MySQL validation procedures must not receive a payload parameter");
+const legacyQuotedPayloadRules = [
+  {
+    id: "sanction-amount",
+    moduleId: "scheme-workflow-new-cg-application",
+    name: "Sanction amt",
+    failureMessage: "Sanction amount must be greater than zero.",
+    conditions: [],
+    queryText: "SELECT 1 FROM `scheme_master` AS `sm` WHERE `sm`.`scheme_code` = `p_scheme_code` AND CAST(JSON_UNQUOTE(JSON_EXTRACT(`p_payload`, '$.egs_application_detail__trm_amount_sanctioned')) AS DECIMAL(30, 8)) <= 0",
+  },
+  {
+    id: "sanction-date",
+    moduleId: "scheme-workflow-new-cg-application",
+    name: "Sanction Date",
+    failureMessage: "Sanction date is outside the allowed range.",
+    conditions: [],
+    queryText: "SELECT 1 FROM `scheme_master` AS `sm` WHERE `sm`.`scheme_code` = `p_scheme_code` AND (CAST(JSON_UNQUOTE(JSON_EXTRACT(`p_payload`, '$.egs_application_detail__trm_amount_sanctioned_dt')) AS DATE) <= '2020-01-01' OR CAST(JSON_UNQUOTE(JSON_EXTRACT(`p_payload`, '$.egs_application_detail__trm_amount_sanctioned_dt')) AS DATE) > CURRENT_DATE)",
+  },
+];
+const legacyQuotedPayloadScheme = {
+  code: "ECLGS 6.0",
+  fields: [
+    { key: "egs_application_detail__trm_amount_sanctioned", label: "Sanction amount", type: "Currency", flow: "New CG Application" },
+    { key: "egs_application_detail__trm_amount_sanctioned_dt", label: "Sanction date", type: "Date", flow: "New CG Application" },
+  ],
+  moduleValidations: legacyQuotedPayloadRules,
+};
+const legacyQuotedPayloadTable = responseValueTableName("ECLGS 6.0", "newcg");
+const sanctionAmountColumn = responseValueColumnName(
+  "ECLGS 6.0",
+  "newcg",
+  "egs_application_detail__trm_amount_sanctioned",
+  "Currency",
+);
+const sanctionDateColumn = responseValueColumnName(
+  "ECLGS 6.0",
+  "newcg",
+  "egs_application_detail__trm_amount_sanctioned_dt",
+  "Date",
+);
+const legacyQuotedPayloadProcedures = generateValidationProcedures([legacyQuotedPayloadScheme], {
+  scheme_master: ["scheme_code"],
+  [legacyQuotedPayloadTable]: ["id", sanctionAmountColumn, sanctionDateColumn],
+});
+assert.equal(legacyQuotedPayloadProcedures.length, 1, "legacy quoted-payload rules should compile into the selected module procedure");
+assert.ok(
+  legacyQuotedPayloadProcedures[0].sql.includes(`INNER JOIN \`${legacyQuotedPayloadTable}\` AS \`current_response\` ON \`current_response\`.\`id\` = \`p_stage_id\``),
+  "legacy quoted-payload rules should join the new typed-value row by its stage ID",
+);
+assert.ok(
+  legacyQuotedPayloadProcedures[0].sql.includes(`\`current_response\`.\`${sanctionAmountColumn}\``) &&
+    legacyQuotedPayloadProcedures[0].sql.includes(`\`current_response\`.\`${sanctionDateColumn}\``),
+  "legacy quoted-payload field paths should resolve to their typed columns",
+);
+assert.ok(!legacyQuotedPayloadProcedures[0].sql.includes("p_payload"), "compiled legacy rules must no longer depend on payload variables");
+assert.equal(
+  rewriteLegacyPayloadQuery(
+    legacyQuotedPayloadRules[0].queryText,
+    legacyQuotedPayloadScheme.fields,
+    "ECLGS 6.0",
+  ).includes("p_payload"),
+  false,
+  "backtick-quoted p_payload references should be recognized by the compatibility rewrite",
+);
 assert.match(
   validateModuleValidationQuery("SELECT 1 FROM scheme_responses r WHERE r.scheme_code = p_scheme_code", querySchema),
   /^SELECT 1 FROM `scheme_responses` AS `r` WHERE `r`\.`scheme_code` = `p_scheme_code`$/,
