@@ -3011,8 +3011,10 @@ export async function validateMysqlSubmissionBatch(
 
   const connection = await getPool().getConnection();
   const batchId = randomUUID();
+  let validationStep = "starting the database transaction";
   try {
     await connection.beginTransaction();
+    validationStep = "loading the selected scheme";
     const [schemeRows] = await connection.execute<RowDataPacket[]>(
       "SELECT data, current_version, status FROM scheme_master WHERE scheme_code = ? LIMIT 1",
       [first.schemeCode.toUpperCase()],
@@ -3021,6 +3023,7 @@ export async function validateMysqlSubmissionBatch(
     if (!schemeRow) throw new Error(`Scheme ${first.schemeCode} does not exist in the scheme master.`);
     if (schemeRow["status"] !== "published") throw new Error("Responses can only be submitted to a published scheme.");
     const scheme = parseJson<Record<string, unknown>>(schemeRow["data"]);
+    validationStep = "checking the MLI assignment";
     const [accessRows] = await connection.execute<RowDataPacket[]>(
       `SELECT m.status FROM scheme_mli_access access
        INNER JOIN mli_master m ON BINARY m.mli_id = BINARY access.mli_id
@@ -3030,6 +3033,7 @@ export async function validateMysqlSubmissionBatch(
     if (!accessRows.length || accessRows[0]?.["status"] !== "active") {
       throw new Error("This MLI is not active or assigned to the selected scheme.");
     }
+    validationStep = "loading scheme and MLI reference data";
     const [sharedMasterRows] = await connection.query<RowDataPacket[]>("SELECT data FROM shared_master_data ORDER BY master_key");
     const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
     const [activeMliRows] = await connection.execute<RowDataPacket[]>(
