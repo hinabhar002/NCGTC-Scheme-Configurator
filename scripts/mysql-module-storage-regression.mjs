@@ -1,4 +1,13 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import net from "node:net";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import {
   buildMysqlModuleResponseInsert,
   collectMysqlModuleResponseFields,
@@ -18,6 +27,11 @@ import {
   mysqlResponseValuesFieldTableSql,
   responseValueTableName,
 } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const apiServerDir = path.join(rootDir, "artifacts", "api-server");
+const require = createRequire(import.meta.url);
+const mysql = require(require.resolve("mysql2/promise", { paths: [apiServerDir] }));
 
 const schemes = [
   {
@@ -141,4 +155,365 @@ assert.ok(masters.every((master) => master.tableName.startsWith("master_")));
 const masterSql = createMysqlPhysicalMasterSql(masters[0].tableName);
 assert.match(masterSql, /PRIMARY KEY \(`master_code`\)/);
 assert.match(masterSql, /`state_code` VARCHAR\(191\) NULL/);
-console.info("MySQL storage regression passed: shared staging metadata, per-scheme/module typed value columns, and additive schema provisioning.");
+console.info("MySQL storage regressions passed: shared staging metadata, per-scheme/module typed value columns, additive module-response columns, and separate master tables.");
+
+function quoteIdentifier(value) {
+  if (!/^[A-Za-z0-9_]+$/.test(value)) {
+    throw new Error("Refusing to use an unexpected disposable database name.");
+  }
+  return `\`${value}\``;
+}
+
+function testConfig() {
+  if (process.env["MYSQL_MODULE_STORAGE_TEST_ALLOW_CREATE_DROP"] !== "1") {
+    console.info(
+      "MySQL startup/backfill integration test skipped. Set MYSQL_MODULE_STORAGE_TEST_ALLOW_CREATE_DROP=1 and dedicated MYSQL_TEST_* credentials to run the disposable-database cases.",
+    );
+    return null;
+  }
+  const required = ["MYSQL_TEST_HOST", "MYSQL_TEST_USER", "MYSQL_TEST_PASSWORD"];
+  const missing = required.filter((name) => !process.env[name]);
+  if (missing.length) throw new Error(`Set dedicated test-server values: ${missing.join(", ")}.`);
+  const port = Number(process.env["MYSQL_TEST_PORT"] || "3306");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("MYSQL_TEST_PORT must be a valid TCP port.");
+  }
+  return {
+    host: process.env["MYSQL_TEST_HOST"],
+    port,
+    user: process.env["MYSQL_TEST_USER"],
+    password: process.env["MYSQL_TEST_PASSWORD"],
+  };
+}
+
+async function configuredApplicationDatabase() {
+  const envPath = process.env["DOTENV_CONFIG_PATH"]
+    ? path.resolve(process.env["DOTENV_CONFIG_PATH"])
+    : path.join(rootDir, ".env");
+  let fileValues = {};
+  try {
+    const dotenv = require(require.resolve("dotenv", { paths: [apiServerDir] }));
+    fileValues = dotenv.parse(await readFile(envPath));
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return process.env["MYSQL_DATABASE"] || fileValues["MYSQL_DATABASE"] || "";
+}
+
+async function reservePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Could not select a local API port.");
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return address.port;
+}
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function startApi(database, envFile) {
+  const port = await reservePort();
+  const output = [];
+  const server = spawn(process.execPath, ["dev.mjs"], {
+    cwd: apiServerDir,
+    detached: process.platform !== "win32",
+    env: {
+      ...process.env,
+      NODE_ENV: "development",
+      DATA_STORE: "mysql",
+      DOTENV_CONFIG_PATH: envFile,
+      MYSQL_HOST: process.env["MYSQL_TEST_HOST"],
+      MYSQL_PORT: process.env["MYSQL_TEST_PORT"] || "3306",
+      MYSQL_DATABASE: database,
+      MYSQL_USER: process.env["MYSQL_TEST_USER"],
+      MYSQL_PASSWORD: process.env["MYSQL_TEST_PASSWORD"],
+      PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  server.stdout.on("data", (chunk) => output.push(chunk));
+  server.stderr.on("data", (chunk) => output.push(chunk));
+  const closed = new Promise((resolve) => server.once("close", resolve));
+  const api = { server, closed, baseUrl: `http://127.0.0.1:${port}/api`, output };
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error(`The local API exited during startup:\n${Buffer.concat(output).toString("utf8")}`);
+    }
+    try {
+      const response = await fetch(`${api.baseUrl}/scheme-registry`, { signal: AbortSignal.timeout(1_000) });
+      if (response.ok) return api;
+    } catch {
+      // The local API may still be building or initializing its database.
+    }
+    await wait(250);
+  }
+  await stopApi(api);
+  throw new Error(`The local API did not become ready:\n${Buffer.concat(output).toString("utf8")}`);
+}
+
+async function stopApi(api) {
+  if (!api || api.server.exitCode !== null) return;
+  try {
+    if (process.platform === "win32") api.server.kill("SIGTERM");
+    else process.kill(-api.server.pid, "SIGTERM");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
+  const exited = await Promise.race([api.closed.then(() => true), wait(2_000).then(() => false)]);
+  if (!exited) {
+    try {
+      if (process.platform === "win32") api.server.kill("SIGKILL");
+      else process.kill(-api.server.pid, "SIGKILL");
+    } catch (error) {
+      if (error?.code !== "ESRCH") throw error;
+    }
+    await api.closed;
+  }
+}
+
+async function putRegistry(api, scheme) {
+  const response = await fetch(`${api.baseUrl}/scheme-registry`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      schemes: [scheme],
+      mlis: [],
+      actor: "mysql-module-storage-regression",
+    }),
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200, `saving the scheme fixture failed: ${JSON.stringify(body)}`);
+}
+
+async function submit(api, id, values) {
+  const response = await fetch(`${api.baseUrl}/submissions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id,
+      schemeCode: "STORAGE-REGRESSION",
+      moduleId: "scheme-workflow-claim",
+      mliId: null,
+      channelType: "form",
+      sourceName: null,
+      rowNumber: null,
+      values,
+      validationMessages: [],
+      status: "submitted",
+      submittedAt: new Date("2026-12-22T10:00:00.000Z").toISOString(),
+    }),
+  });
+  const body = await response.json();
+  assert.equal(response.status, 201, `saving the response fixture failed: ${JSON.stringify(body)}`);
+  return body;
+}
+
+async function runMysqlStartupBackfillIntegration() {
+  const config = testConfig();
+  if (!config) return;
+
+  const database = `ncgtc_module_storage_it_${process.pid}_${randomBytes(5).toString("hex")}`;
+  const quotedDatabase = quoteIdentifier(database);
+  const applicationDatabase = await configuredApplicationDatabase();
+  assert.notEqual(
+    database.toLowerCase(),
+    applicationDatabase.toLowerCase(),
+    "refusing to use the configured application database",
+  );
+  const admin = await mysql.createConnection({ ...config, multipleStatements: true });
+  let databaseCreated = false;
+  let testDb;
+  let api;
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "mysql-module-storage-"));
+  const emptyEnvFile = path.join(tempDir, "empty.env");
+  await writeFile(emptyEnvFile, "", { mode: 0o600 });
+
+  const originalScheme = {
+    id: "storage-regression-scheme",
+    code: "STORAGE-REGRESSION",
+    name: "Storage Regression",
+    status: "published",
+    fields: [
+      { id: "amount", key: "amount", label: "Amount", type: "Currency", flow: "Claim" },
+      { id: "category", key: "category", label: "Category", type: "Text", flow: "Claim" },
+    ],
+    masters: [{
+      key: "storage_categories",
+      label: "Storage categories",
+      source: "integration fixture",
+      versionDate: "2026-12-22",
+      values: [{ code: "LEGACY", label: "Legacy category", active: true }],
+    }],
+  };
+  const changedScheme = {
+    ...originalScheme,
+    fields: [
+      { ...originalScheme.fields[0], type: "Long Text" },
+      originalScheme.fields[1],
+      { id: "effective-date", key: "effectiveDate", label: "Effective date", type: "Date", flow: "Claim" },
+    ],
+  };
+  const moduleTable = moduleResponseTableName("scheme-workflow-claim");
+  const masterTable = collectMysqlPhysicalMasters([originalScheme], [])[0].tableName;
+  const legacyAmountColumn = moduleFieldColumnName("STORAGE-REGRESSION", "amount", "Currency");
+  const currentAmountColumn = moduleFieldColumnName("STORAGE-REGRESSION", "amount", "Long Text");
+  const effectiveDateColumn = moduleFieldColumnName("STORAGE-REGRESSION", "effectiveDate", "Date");
+  const responseValueTable = responseValueTableName("STORAGE-REGRESSION", "claim");
+  const responseValueFields = collectMysqlResponseValueFields([
+    { ...originalScheme, versionNumber: 1 },
+    { ...changedScheme, versionNumber: 2 },
+  ]);
+  const oldTypedValueColumn = responseValueFields.find((field) =>
+    field.schemeVersion === 1 && field.fieldKey === "amount",
+  )?.columnName;
+  const newTypedValueColumn = responseValueFields.find((field) =>
+    field.schemeVersion === 2 && field.fieldKey === "amount",
+  )?.columnName;
+  const addedValueColumn = responseValueFields.find((field) =>
+    field.schemeVersion === 2 && field.fieldKey === "effectiveDate",
+  )?.columnName;
+  assert.ok(oldTypedValueColumn && newTypedValueColumn && addedValueColumn);
+  const oldResponseId = "storage-regression-before-edit";
+  const newResponseId = "storage-regression-after-edit";
+
+  try {
+    const [existing] = await admin.execute(
+      "SELECT schema_name FROM information_schema.schemata WHERE schema_name = ?",
+      [database],
+    );
+    assert.equal(existing.length, 0, "refusing to use an existing database");
+    await admin.query(`CREATE DATABASE ${quotedDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+    databaseCreated = true;
+    testDb = await mysql.createConnection({ ...config, database, multipleStatements: true });
+
+    api = await startApi(database, emptyEnvFile);
+    await putRegistry(api, originalScheme);
+    await submit(api, oldResponseId, { amount: 250000, category: "LEGACY" });
+
+    const [initialTypedRows] = await testDb.execute(
+      `SELECT \`${legacyAmountColumn}\` AS amount FROM \`${moduleTable}\` WHERE response_id = ?`,
+      [oldResponseId],
+    );
+    assert.equal(initialTypedRows.length, 1, "the first response must be written to the currency column");
+    assert.equal(Number(initialTypedRows[0].amount), 250000);
+    const [initialValueRows] = await testDb.execute(
+      `SELECT \`${oldTypedValueColumn}\` AS amount FROM \`${responseValueTable}\` WHERE id = ?`,
+      [oldResponseId],
+    );
+    assert.equal(initialValueRows.length, 1, "the first response must also be written to its versioned value column");
+    assert.equal(Number(initialValueRows[0].amount), 250000);
+    const [initialMasterRows] = await testDb.execute(
+      `SELECT master_code, label FROM \`${masterTable}\` WHERE master_code = ?`,
+      ["LEGACY"],
+    );
+    assert.deepEqual(initialMasterRows.map((row) => [row.master_code, row.label]), [["LEGACY", "Legacy category"]]);
+    const [initialResponseCounts] = await testDb.execute(
+      "SELECT COUNT(*) AS total FROM scheme_responses WHERE id = ?",
+      [oldResponseId],
+    );
+    assert.equal(Number(initialResponseCounts[0].total), 1);
+
+    await putRegistry(api, changedScheme);
+    await stopApi(api);
+    api = undefined;
+
+    // A fresh API process reruns initialization and backfills from each response's saved scheme version.
+    api = await startApi(database, emptyEnvFile);
+    const [oldTypedAfterRestart] = await testDb.execute(
+      `SELECT \`${legacyAmountColumn}\` AS amount, \`${currentAmountColumn}\` AS updated_amount
+       FROM \`${moduleTable}\` WHERE response_id = ?`,
+      [oldResponseId],
+    );
+    assert.equal(oldTypedAfterRestart.length, 1);
+    assert.equal(Number(oldTypedAfterRestart[0].amount), 250000, "the original numeric value must remain in its original typed column");
+    assert.equal(oldTypedAfterRestart[0].updated_amount, null, "the old response must not be remapped to the new text column");
+    const [oldValueAfterRestart] = await testDb.execute(
+      `SELECT \`${oldTypedValueColumn}\` AS old_amount, \`${newTypedValueColumn}\` AS updated_amount
+       FROM \`${responseValueTable}\` WHERE id = ?`,
+      [oldResponseId],
+    );
+    assert.equal(Number(oldValueAfterRestart[0]?.old_amount), 250000);
+    assert.equal(oldValueAfterRestart[0]?.updated_amount, null);
+    const oldResponses = await fetch(`${api.baseUrl}/submissions?schemeCode=STORAGE-REGRESSION`);
+    assert.equal(oldResponses.status, 200);
+    const oldResponseList = await oldResponses.json();
+    assert.equal(oldResponseList.length, 1);
+    assert.equal(oldResponseList[0].id, oldResponseId);
+    assert.equal(oldResponseList[0].values.amount, 250000, "the old response payload must remain readable after the restart");
+
+    await submit(api, newResponseId, {
+      amount: "250000 revised",
+      category: "LEGACY",
+      effectiveDate: "2026-12-22",
+    });
+    const [idRows] = await testDb.execute(
+      `SELECT response_id, \`${legacyAmountColumn}\` AS original_amount,
+              \`${currentAmountColumn}\` AS updated_amount,
+              DATE_FORMAT(\`${effectiveDateColumn}\`, '%Y-%m-%d') AS effective_date
+       FROM \`${moduleTable}\` WHERE response_id IN (?, ?)`,
+      [oldResponseId, newResponseId],
+    );
+    const responseRows = new Map(idRows.map((row) => [String(row.response_id), row]));
+    assert.equal(responseRows.size, 2, "both response versions must remain in the shared module table");
+    assert.equal(Number(responseRows.get(oldResponseId).original_amount), 250000);
+    assert.equal(responseRows.get(oldResponseId).updated_amount, null);
+    assert.equal(responseRows.get(newResponseId).original_amount, null);
+    assert.equal(responseRows.get(newResponseId).updated_amount, "250000 revised");
+    assert.equal(responseRows.get(newResponseId).effective_date, "2026-12-22");
+    const [versionedValueRows] = await testDb.execute(
+      `SELECT id, \`${oldTypedValueColumn}\` AS old_amount,
+              \`${newTypedValueColumn}\` AS updated_amount,
+              DATE_FORMAT(\`${addedValueColumn}\`, '%Y-%m-%d') AS effective_date
+       FROM \`${responseValueTable}\` WHERE id IN (?, ?)`,
+      [oldResponseId, newResponseId],
+    );
+    const versionedValues = new Map(versionedValueRows.map((row) => [String(row.id), row]));
+    assert.equal(Number(versionedValues.get(oldResponseId)?.old_amount), 250000);
+    assert.equal(versionedValues.get(oldResponseId)?.updated_amount, null);
+    assert.equal(versionedValues.get(newResponseId)?.old_amount, null);
+    assert.equal(versionedValues.get(newResponseId)?.updated_amount, "250000 revised");
+    assert.equal(versionedValues.get(newResponseId)?.effective_date, "2026-12-22");
+    const [stagedMetadataRows] = await testDb.execute(
+      "SELECT id, response_id, scheme_version FROM scheme_response_values WHERE response_id IN (?, ?)",
+      [oldResponseId, newResponseId],
+    );
+    assert.equal(stagedMetadataRows.length, 2, "response metadata rows from both scheme versions must remain");
+
+    const [responseCounts] = await testDb.execute(
+      "SELECT COUNT(*) AS total FROM scheme_responses WHERE id IN (?, ?)",
+      [oldResponseId, newResponseId],
+    );
+    assert.equal(Number(responseCounts[0].total), 2, "the old source response row must not be deleted");
+    const [masterRowsAfterRestart] = await testDb.execute(
+      `SELECT master_code, label FROM \`${masterTable}\` WHERE master_code = ?`,
+      ["LEGACY"],
+    );
+    assert.deepEqual(
+      masterRowsAfterRestart.map((row) => [row.master_code, row.label]),
+      [["LEGACY", "Legacy category"]],
+      "scheme edits and startup must not delete existing physical master rows",
+    );
+    const [oldSchemeVersionRows] = await testDb.execute(
+      "SELECT version_number FROM scheme_versions WHERE scheme_code = ? ORDER BY version_number",
+      ["STORAGE-REGRESSION"],
+    );
+    assert.deepEqual(oldSchemeVersionRows.map((row) => Number(row.version_number)), [1, 2]);
+
+    console.info(
+      "MySQL startup/backfill regression passed: an API restart preserved old values in both typed response stores, new values used the updated mappings, and existing response/master rows remained.",
+    );
+  } finally {
+    if (api) await stopApi(api);
+    if (testDb) await testDb.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE ${quotedDatabase}`);
+    await admin.end();
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+await runMysqlStartupBackfillIntegration();
