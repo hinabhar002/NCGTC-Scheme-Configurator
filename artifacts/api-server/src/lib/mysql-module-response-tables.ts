@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalizeMysqlTemporalFieldValue } from "./mysql-temporal-values.ts";
+import { toMysqlIndiaDateTime } from "./mysql-system-timestamps.ts";
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -189,10 +190,10 @@ export function buildMysqlModuleResponseInsert(
     JSON.stringify(record.validationMessages),
     record.status,
     record.approvalDecision || null,
-    record.approvalDecidedAt || null,
+    record.approvalDecidedAt ? toMysqlIndiaDateTime(record.approvalDecidedAt instanceof Date ? record.approvalDecidedAt : new Date(record.approvalDecidedAt)) : null,
     record.approvalDecidedBy || null,
-    record.submittedAt,
-    record.createdAt,
+    toMysqlIndiaDateTime(record.submittedAt instanceof Date ? record.submittedAt : new Date(record.submittedAt)),
+    toMysqlIndiaDateTime(record.createdAt),
   ];
   for (const field of moduleFields) {
     const value = normalizeMysqlTemporalFieldValue(record.values[field.fieldKey], field.mysqlType);

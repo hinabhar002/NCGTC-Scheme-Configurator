@@ -599,7 +599,7 @@ export function generateNewCgBatchProcedure(
       UPDATE scheme_response_values
          SET status = IF(JSON_LENGTH(v_row_messages) = 0, 'passed', 'failed'),
              validation_remarks = NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v_row_messages, '$')), '[]'),
-             updated_at = UTC_TIMESTAMP(3)
+             updated_at = CURRENT_TIMESTAMP(3)
        WHERE id = v_row_id;
     END LOOP;
     CLOSE batch_rows;
@@ -612,7 +612,7 @@ export function generateNewCgBatchProcedure(
     UPDATE scheme_submission_batches
        SET file_messages = v_file_messages,
            status = IF(JSON_LENGTH(v_file_messages) > 0, 'blocked', 'validated'),
-           validated_at = UTC_TIMESTAMP(3)
+           validated_at = CURRENT_TIMESTAMP(3)
      WHERE batch_id = p_batch_id;
   END`;
   return { name: "sp_validate_newcg_batch", sql: body };

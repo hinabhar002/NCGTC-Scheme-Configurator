@@ -1,6 +1,7 @@
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import type { PoolConnection } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
+import { logger } from "./logger";
 import type { SchemeSubmissionRecord } from "./memory-store";
 import {
   customValidationIssues,
@@ -42,6 +43,11 @@ import {
   responseValueColumnName,
   responseValueTableName,
 } from "./mysql-response-values";
+import {
+  fromMysqlIndiaDateTime,
+  migrateMysqlSystemTimestamps,
+  toMysqlIndiaDateTime,
+} from "./mysql-system-timestamps";
 import {
   executeReadOnlyModuleValidationTestQuery,
   moduleValidationUnsavedSchemeWarning,
@@ -95,6 +101,18 @@ function getPool(): Pool {
     connectionLimit: 10,
     charset: "utf8mb4",
     timezone: "Z",
+  });
+  pool.on("connection", (connection) => {
+    const rawConnection = connection as unknown as {
+      query: (sql: string, callback: (error: Error | null) => void) => unknown;
+      destroy: () => void;
+    };
+    rawConnection.query("SET SESSION time_zone = '+05:30'", (error) => {
+      if (error) {
+        logger.error({ error }, "Could not set the MySQL session time zone to India Standard Time");
+        rawConnection.destroy();
+      }
+    });
   });
   return pool;
 }
@@ -309,8 +327,8 @@ export async function readMysqlModuleValidationTestCases(
       name: String(row["case_name"]),
       samplePayload,
       isTestData: true,
-      createdAt: new Date(row["created_at"] as string | number | Date).toISOString(),
-      updatedAt: new Date(row["updated_at"] as string | number | Date).toISOString(),
+      createdAt: fromMysqlIndiaDateTime(row["created_at"]).toISOString(),
+      updatedAt: fromMysqlIndiaDateTime(row["updated_at"]).toISOString(),
     });
   }
   return output;
@@ -405,8 +423,8 @@ export async function saveMysqlModuleValidationTestCase(input: {
     name: String(row["case_name"]),
     samplePayload,
     isTestData: true,
-    createdAt: new Date(row["created_at"] as string | number | Date).toISOString(),
-    updatedAt: new Date(row["updated_at"] as string | number | Date).toISOString(),
+    createdAt: fromMysqlIndiaDateTime(row["created_at"]).toISOString(),
+    updatedAt: fromMysqlIndiaDateTime(row["updated_at"]).toISOString(),
   };
 }
 
@@ -454,7 +472,7 @@ export async function initializeMysqlStore(): Promise<void> {
       status VARCHAR(32) NOT NULL,
       current_version INT NOT NULL DEFAULT 1,
       data JSON NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -462,7 +480,7 @@ export async function initializeMysqlStore(): Promise<void> {
       scheme_code VARCHAR(100) NOT NULL,
       version_number INT NOT NULL,
       data JSON NOT NULL,
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (scheme_code, version_number)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
@@ -474,7 +492,7 @@ export async function initializeMysqlStore(): Promise<void> {
       action VARCHAR(64) NOT NULL,
       actor VARCHAR(120) NOT NULL,
       details TEXT NOT NULL,
-      created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
       KEY idx_scheme_audit_history_created (created_at),
       KEY idx_scheme_audit_history_code (scheme_code, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -483,7 +501,7 @@ export async function initializeMysqlStore(): Promise<void> {
     CREATE TABLE IF NOT EXISTS shared_master_data (
       master_key VARCHAR(100) PRIMARY KEY,
       data JSON NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -514,7 +532,7 @@ export async function initializeMysqlStore(): Promise<void> {
       bank_sector VARCHAR(100) NOT NULL,
       status VARCHAR(32) NOT NULL,
       users JSON NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       KEY idx_mli_code (mli_code)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
@@ -618,8 +636,8 @@ export async function initializeMysqlStore(): Promise<void> {
       rule_id VARCHAR(191) NOT NULL,
       case_name VARCHAR(120) NOT NULL,
       is_test_data BOOLEAN NOT NULL DEFAULT TRUE,
-      created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
       KEY idx_validation_test_case_scope (scheme_code, module_id, rule_id, case_name)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
@@ -643,7 +661,7 @@ export async function initializeMysqlStore(): Promise<void> {
       column_name VARCHAR(64) NOT NULL,
       mysql_type VARCHAR(64) NOT NULL,
       active BOOLEAN NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (scheme_code, module_key, field_key, field_type, scheme_version),
       KEY idx_response_value_column (column_name),
       KEY idx_response_value_field (scheme_code, module_key, field_key, scheme_version)
@@ -677,7 +695,7 @@ export async function initializeMysqlStore(): Promise<void> {
       role VARCHAR(64) NOT NULL,
       status VARCHAR(32) NOT NULL,
       created_at DATETIME(3) NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       KEY idx_mli_user_owner_status (mli_id(128), status),
       KEY idx_mli_user_email (email(191)),
       CONSTRAINT fk_mli_user_master FOREIGN KEY (mli_id) REFERENCES mli_master (mli_id) ON DELETE CASCADE
@@ -688,7 +706,7 @@ export async function initializeMysqlStore(): Promise<void> {
       module_key VARCHAR(100) PRIMARY KEY,
       display_name VARCHAR(191) NOT NULL,
       table_name VARCHAR(64) NOT NULL UNIQUE,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(`
@@ -699,7 +717,7 @@ export async function initializeMysqlStore(): Promise<void> {
       field_type VARCHAR(64) NOT NULL,
       table_name VARCHAR(64) NOT NULL,
       column_name VARCHAR(64) NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (scheme_code, module_key, field_key, field_type),
       KEY idx_module_field_columns_table (table_name, column_name)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -714,7 +732,7 @@ export async function initializeMysqlStore(): Promise<void> {
       label VARCHAR(255) NOT NULL,
       source TEXT NOT NULL,
       version_date VARCHAR(32) NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       KEY idx_master_table_scope (scope_type, scheme_code)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
@@ -786,13 +804,37 @@ export async function initializeMysqlStore(): Promise<void> {
   }));
   const allSchemeVersions = [...schemes, ...schemeVersions];
   await ensureResponseValueFieldColumns(db, allSchemeVersions);
+  const [sharedMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
+  const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
+  await ensureLegacyTablesForSchemes(db, schemes);
+  await ensureSharedModuleResponseTables(db, allSchemeVersions, false);
+  await ensureMysqlPhysicalMasterTables(db, schemes, sharedMasters);
+  const [moduleRegistryRows] = await db.query<RowDataPacket[]>(
+    "SELECT table_name FROM module_response_table_registry",
+  );
+  const moduleTableNames = Array.from(new Set([
+    ...collectMysqlModuleResponseFields(allSchemeVersions).map((field) => field.tableName),
+    ...moduleRegistryRows.map((row) => String(row["table_name"] || "")),
+  ].filter(Boolean)));
+  const [masterRegistryRows] = await db.query<RowDataPacket[]>(
+    "SELECT table_name FROM master_table_registry",
+  );
+  const physicalMasterTableNames = Array.from(new Set([
+    ...collectMysqlPhysicalMasters(schemes, sharedMasters).map((master) => master.tableName),
+    ...masterRegistryRows.map((row) => String(row["table_name"] || "")),
+  ].filter(Boolean)));
+  const timestampConnection = await db.getConnection();
+  try {
+    await migrateMysqlSystemTimestamps(timestampConnection, moduleTableNames, physicalMasterTableNames);
+  } finally {
+    timestampConnection.release();
+  }
   for (const scheme of allSchemeVersions) {
     await registerResponseValueFields(db, scheme, Number(scheme["versionNumber"] || 1));
   }
+  await ensureSharedModuleResponseTables(db, allSchemeVersions);
   await migrateLegacyWideResponseValueColumns(db, allSchemeVersions);
   await backfillPayloadValues(db, allSchemeVersions);
-  const [sharedMasterRows] = await db.query<RowDataPacket[]>("SELECT data FROM shared_master_data");
-  const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
   for (const scheme of schemes) {
     const schemeCode = String(scheme["code"] || "").toUpperCase();
     const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
@@ -823,9 +865,6 @@ export async function initializeMysqlStore(): Promise<void> {
       }
     }
   }
-  await ensureLegacyTablesForSchemes(db, schemes);
-  await ensureSharedModuleResponseTables(db, allSchemeVersions);
-  await ensureMysqlPhysicalMasterTables(db, schemes, sharedMasters);
   await writeMysqlPhysicalMasters(db, schemes, sharedMasters);
   await migrateMliUsersFromLegacyJson(db);
   const [moduleRows] = await db.query<RowDataPacket[]>(
@@ -1025,7 +1064,7 @@ async function updateResponseValues(
     "response_id = ?", "batch_id = ?", "test_case_id = ?", "scheme_code = ?",
     "scheme_version = ?", "module_id = ?", "mli_id = ?", "channel_type = ?",
     "source_name = ?", "`row_number` = ?", "status = ?", "validation_remarks = ?",
-    "updated_at = UTC_TIMESTAMP(3)",
+    "updated_at = CURRENT_TIMESTAMP(3)",
   ];
   const parameters: unknown[] = [
     input.responseId || null,
@@ -1289,6 +1328,7 @@ async function dropLegacyPayloadColumns(db: Pool | PoolConnection): Promise<void
 async function ensureSharedModuleResponseTables(
   db: Pool | PoolConnection,
   schemes: Array<Record<string, unknown>>,
+  registerTables = true,
 ): Promise<MysqlModuleResponseField[]> {
   const fields = collectMysqlModuleResponseFields(schemes);
   const byTable = new Map<string, MysqlModuleResponseField[]>();
@@ -1315,6 +1355,7 @@ async function ensureSharedModuleResponseTables(
       added.add(column);
     }
   }
+  if (!registerTables) return fields;
   const modules = new Map<string, string>();
   for (const field of fields) {
     if (!modules.has(field.moduleKey)) modules.set(field.moduleKey, field.flow);
@@ -1410,7 +1451,7 @@ async function migrateMliUsersFromLegacyJson(db: Pool | PoolConnection): Promise
           String(user["email"] || ""),
           String(user["role"] || "Maker"),
           String(user["status"] || "active"),
-          createdAt,
+          toMysqlIndiaDateTime(createdAt),
         ],
       );
     }
@@ -1481,10 +1522,12 @@ async function backfillSharedModuleResponseTables(
         validationMessages: Array.isArray(rawMessages) ? rawMessages.map(String) : [],
         status: String(row["status"]),
         approvalDecision: row["approval_decision"] == null ? null : String(row["approval_decision"]),
-        approvalDecidedAt: row["approval_decided_at"] == null ? null : row["approval_decided_at"] as Date | string,
+        approvalDecidedAt: row["approval_decided_at"] == null
+          ? null
+          : fromMysqlIndiaDateTime(row["approval_decided_at"]),
         approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
-        submittedAt: row["submitted_at"] as Date | string,
-        createdAt: row["created_at"] as Date,
+        submittedAt: fromMysqlIndiaDateTime(row["submitted_at"]),
+        createdAt: fromMysqlIndiaDateTime(row["created_at"]),
       }, collectMysqlModuleResponseFields([scheme]), true);
       await db.execute(insert.sql, insert.parameters);
     }
@@ -1536,9 +1579,7 @@ export async function readSchemeRegistry(): Promise<SchemeRegistrySnapshot | nul
       email: String(row["email"]),
       role: String(row["role"]),
       status: String(row["status"]),
-      createdAt: row["created_at"] instanceof Date
-        ? row["created_at"].toISOString()
-        : new Date(String(row["created_at"])).toISOString(),
+      createdAt: fromMysqlIndiaDateTime(row["created_at"]).toISOString(),
     }]);
   }
   const mlis = mliRows.map((row) => ({
@@ -1662,9 +1703,7 @@ export async function readSchemeAuditHistory(): Promise<SchemeAuditEvent[]> {
     action: String(row["action"]),
     actor: String(row["actor"]),
     details: String(row["details"]),
-    timestamp: row["created_at"] instanceof Date
-      ? row["created_at"].toISOString()
-      : new Date(String(row["created_at"])).toISOString(),
+    timestamp: fromMysqlIndiaDateTime(row["created_at"]).toISOString(),
   }));
 }
 
@@ -1813,7 +1852,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [
             userId, mliId, String(user["name"] || ""), String(user["email"] || ""),
-            String(user["role"] || "Maker"), String(user["status"] || "active"), createdAt,
+            String(user["role"] || "Maker"), String(user["status"] || "active"), toMysqlIndiaDateTime(createdAt),
           ],
         );
       }
@@ -2703,7 +2742,8 @@ async function saveSubmissionOnConnection(
     [
       record.id, cgpan, record.schemeCode.toUpperCase(), schemeVersion, record.moduleId,
       record.mliId, record.channelType, record.sourceName, record.rowNumber,
-      JSON.stringify(record.validationMessages), record.status, record.submittedAt, createdAt,
+      JSON.stringify(record.validationMessages), record.status,
+      toMysqlIndiaDateTime(record.submittedAt), toMysqlIndiaDateTime(createdAt),
     ],
   );
   await updateResponseValues(connection, {
@@ -2784,10 +2824,10 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
     validationMessages: parseJson<string[]>(row["validation_messages"]),
     status: String(row["status"]),
     approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
-    approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
+    approvalDecidedAt: row["approval_decided_at"] == null ? null : fromMysqlIndiaDateTime(row["approval_decided_at"]),
     approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
-    submittedAt: new Date(row["submitted_at"]),
-    createdAt: new Date(row["created_at"]),
+    submittedAt: fromMysqlIndiaDateTime(row["submitted_at"]),
+    createdAt: fromMysqlIndiaDateTime(row["created_at"]),
   }));
 }
 
@@ -2903,7 +2943,7 @@ export async function updateMysqlSubmissionDecision(
     await connection.beginTransaction();
     const [result] = await connection.execute<ResultSetHeader>(
       `UPDATE scheme_responses
-       SET approval_decision = ?, approval_decided_at = UTC_TIMESTAMP(3), approval_decided_by = ?
+       SET approval_decision = ?, approval_decided_at = CURRENT_TIMESTAMP(3), approval_decided_by = ?
        WHERE id = ? AND LOWER(module_id) LIKE '%claim%'`,
       [decision, actor, id],
     );
@@ -2934,7 +2974,14 @@ export async function updateMysqlSubmissionDecision(
       `UPDATE \`${tableName}\`
        SET approval_decision = ?, approval_decided_at = ?, approval_decided_by = ?
        WHERE response_id = ?`,
-      [row["approval_decision"], row["approval_decided_at"], row["approval_decided_by"], id],
+      [
+        row["approval_decision"],
+        row["approval_decided_at"] == null
+          ? null
+          : toMysqlIndiaDateTime(fromMysqlIndiaDateTime(row["approval_decided_at"])),
+        row["approval_decided_by"],
+        id,
+      ],
     );
     const valuesByResponse = await responseValuesForRows(connection, [{
       id,
@@ -2956,10 +3003,10 @@ export async function updateMysqlSubmissionDecision(
       validationMessages: parseJson<string[]>(row["validation_messages"]),
       status: String(row["status"]),
       approvalDecision: row["approval_decision"] == null ? null : row["approval_decision"] as "approved" | "rejected",
-      approvalDecidedAt: row["approval_decided_at"] == null ? null : new Date(row["approval_decided_at"]),
+      approvalDecidedAt: row["approval_decided_at"] == null ? null : fromMysqlIndiaDateTime(row["approval_decided_at"]),
       approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
-      submittedAt: new Date(row["submitted_at"]),
-      createdAt: new Date(row["created_at"]),
+      submittedAt: fromMysqlIndiaDateTime(row["submitted_at"]),
+      createdAt: fromMysqlIndiaDateTime(row["created_at"]),
     };
   } catch (error) {
     await connection.rollback();
@@ -3076,7 +3123,7 @@ export async function validateMysqlSubmissionBatch(
       `INSERT INTO scheme_submission_batches
         (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
          file_messages, warning_messages, reference_totals, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'validating', JSON_ARRAY(), JSON_ARRAY(), JSON_OBJECT(), UTC_TIMESTAMP(3))`,
+       VALUES (?, ?, ?, ?, ?, ?, 'validating', JSON_ARRAY(), JSON_ARRAY(), JSON_OBJECT(), CURRENT_TIMESTAMP(3))`,
       [
         batchId,
         first.schemeCode.toUpperCase(),
@@ -3165,7 +3212,7 @@ export async function validateMysqlSubmissionBatch(
       );
       await connection.execute(
         `UPDATE scheme_response_values
-            SET status = ?, validation_remarks = ?, updated_at = UTC_TIMESTAMP(3)
+            SET status = ?, validation_remarks = ?, updated_at = CURRENT_TIMESTAMP(3)
           WHERE id = ? AND batch_id = ?`,
         [messages.length ? "failed" : "validating", messages.join("\n") || null, row.id, batchId],
       );
@@ -3200,7 +3247,7 @@ export async function validateMysqlSubmissionBatch(
       const messages = parseJson<string[]>(row["validation_messages"] || []);
       await connection.execute(
         `UPDATE scheme_response_values
-            SET status = ?, validation_remarks = ?, updated_at = UTC_TIMESTAMP(3)
+            SET status = ?, validation_remarks = ?, updated_at = CURRENT_TIMESTAMP(3)
           WHERE id = ? AND batch_id = ?`,
         [
           String(row["validation_status"]) === "valid" ? "passed" : "failed",
@@ -3335,7 +3382,7 @@ export async function commitMysqlSubmissionBatch(
       );
     }
     await connection.execute(
-      `UPDATE scheme_submission_batches SET status = 'committed', committed_at = UTC_TIMESTAMP(3)
+      `UPDATE scheme_submission_batches SET status = 'committed', committed_at = CURRENT_TIMESTAMP(3)
        WHERE batch_id = ?`,
       [batchId],
     );
@@ -3364,7 +3411,7 @@ export async function cancelMysqlSubmissionBatch(batchId: string, mliId: string)
   try {
     await connection.beginTransaction();
     const [result] = await connection.execute<ResultSetHeader>(
-      `UPDATE scheme_submission_batches SET status = 'cancelled', cancelled_at = UTC_TIMESTAMP(3)
+      `UPDATE scheme_submission_batches SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP(3)
        WHERE batch_id = ? AND mli_id = ? AND status IN ('validated', 'blocked')`,
       [batchId, mliId],
     );
@@ -3374,7 +3421,7 @@ export async function cancelMysqlSubmissionBatch(batchId: string, mliId: string)
     }
     await connection.execute(
       `UPDATE scheme_response_values
-          SET status = 'cancelled', updated_at = UTC_TIMESTAMP(3)
+          SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP(3)
         WHERE batch_id = ? AND response_id IS NULL`,
       [batchId],
     );

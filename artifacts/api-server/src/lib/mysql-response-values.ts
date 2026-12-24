@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { moduleKeyForFlow, mysqlTypeForSchemeField } from "./mysql-module-response-tables.ts";
 import { normalizeMysqlTemporalFieldValue } from "./mysql-temporal-values.ts";
+import { toMysqlIndiaDateTime } from "./mysql-system-timestamps.ts";
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -120,8 +121,8 @@ export function buildMysqlResponseValueInsert(input: {
       input.rowNumber ?? null,
       input.status,
       input.validationRemarks || null,
-      new Date(),
-      new Date(),
+      toMysqlIndiaDateTime(new Date()),
+      toMysqlIndiaDateTime(new Date()),
     ],
   };
 }

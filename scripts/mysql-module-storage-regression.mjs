@@ -27,6 +27,10 @@ import {
   mysqlResponseValuesFieldTableSql,
   responseValueTableName,
 } from "../artifacts/api-server/src/lib/mysql-response-values.ts";
+import {
+  fromMysqlIndiaDateTime,
+  toMysqlIndiaDateTime,
+} from "../artifacts/api-server/src/lib/mysql-system-timestamps.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -72,6 +76,14 @@ assert.match(moduleTableSql, /`scheme_code` VARCHAR\(100\) NOT NULL/);
 assert.match(moduleTableSql, /`cgpan` VARCHAR\(191\) NULL/);
 assert.match(moduleTableSql, /PRIMARY KEY \(`response_id`\)/);
 assert.ok(newCgFields.some((field) => moduleTableSql.includes(`\`${field.columnName}\``)));
+assert.equal(
+  toMysqlIndiaDateTime(new Date("2026-12-24T11:29:22.626Z")),
+  "2026-12-24 16:59:22.626",
+);
+assert.equal(
+  fromMysqlIndiaDateTime(new Date("2026-12-24T16:59:22.626Z")).toISOString(),
+  "2026-12-24T11:29:22.626Z",
+);
 
 const insert = buildMysqlModuleResponseInsert({
   id: "response-1",
@@ -96,6 +108,7 @@ assert.ok(insert.sql.startsWith("INSERT INTO `newcg_response`"));
 assert.ok(insert.parameters.includes("CGPAN-ECLGS-2026-000001"));
 assert.ok(insert.parameters.includes(250000));
 assert.ok(insert.parameters.includes("2026-04-10 10:30:00.000"));
+assert.ok(insert.parameters.includes("2026-12-22 15:30:00.000"));
 
 const responseValueFields = collectMysqlResponseValueFields(schemes);
 const responseValuesSql = mysqlResponseValuesTableSql();
@@ -435,9 +448,111 @@ async function runMysqlStartupBackfillIntegration() {
     await admin.query(`CREATE DATABASE ${quotedDatabase} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
     databaseCreated = true;
     testDb = await mysql.createConnection({ ...config, database, multipleStatements: true });
+    await testDb.query("SET SESSION time_zone = '+00:00'");
+    await testDb.query(`
+      CREATE TABLE scheme_audit_history (
+        id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        scheme_code VARCHAR(100) NOT NULL,
+        scheme_name VARCHAR(255) NOT NULL,
+        action VARCHAR(64) NOT NULL,
+        actor VARCHAR(120) NOT NULL,
+        details TEXT NOT NULL,
+        created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        KEY idx_scheme_audit_history_created (created_at),
+        KEY idx_scheme_audit_history_code (scheme_code, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.execute(
+      `INSERT INTO scheme_audit_history
+         (scheme_code, scheme_name, action, actor, details, created_at)
+       VALUES ('MIGRATION', 'Migration fixture', 'timestamp_fixture', 'test', 'UTC timestamp fixture', ?)`,
+      ["2026-12-24 11:29:22.626"],
+    );
+    await testDb.query(`
+      CREATE TABLE scheme_submission_batches (
+        batch_id VARCHAR(64) PRIMARY KEY,
+        scheme_code VARCHAR(100) NOT NULL,
+        scheme_version INT NOT NULL,
+        module_id VARCHAR(191) NOT NULL,
+        mli_id VARCHAR(191) NOT NULL,
+        source_name VARCHAR(255) NOT NULL,
+        status VARCHAR(32) NOT NULL,
+        file_messages JSON NOT NULL,
+        warning_messages JSON NOT NULL,
+        reference_totals JSON NOT NULL,
+        created_at DATETIME(3) NOT NULL,
+        validated_at DATETIME(3) NULL,
+        committed_at DATETIME(3) NULL,
+        cancelled_at DATETIME(3) NULL,
+        KEY idx_submission_batch_owner (mli_id, created_at),
+        KEY idx_submission_batch_scheme (scheme_code, module_id, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.execute(
+      `INSERT INTO scheme_submission_batches
+         (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
+          file_messages, warning_messages, reference_totals, created_at, validated_at)
+       VALUES ('migration-batch', 'MIGRATION', 1, 'claim', 'mli', 'migration.xlsx', 'validated',
+               JSON_ARRAY(), JSON_ARRAY(), JSON_OBJECT(), ?, ?)`,
+      ["2026-12-24 11:29:22.626", "2026-12-24 11:30:00.000"],
+    );
 
     api = await startApi(database, emptyEnvFile);
+    const [migratedAuditRows] = await testDb.execute(
+      `SELECT DATA_TYPE AS data_type FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_audit_history'
+          AND COLUMN_NAME = 'created_at'`,
+    );
+    assert.equal(migratedAuditRows[0]?.data_type, "datetime", "old TIMESTAMP columns must become India-local DATETIME columns");
+    const [migratedAuditValues] = await testDb.execute(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS created_at
+         FROM scheme_audit_history WHERE action = 'timestamp_fixture'`,
+    );
+    assert.equal(
+      String(migratedAuditValues[0]?.created_at).slice(0, 23),
+      "2026-12-24 16:59:22.626",
+      "legacy TIMESTAMP data must migrate to India time",
+    );
+    const [migratedBatchValues] = await testDb.execute(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS created_at,
+              DATE_FORMAT(validated_at, '%Y-%m-%d %H:%i:%s.%f') AS validated_at
+         FROM scheme_submission_batches WHERE batch_id = 'migration-batch'`,
+    );
+    assert.equal(
+      String(migratedBatchValues[0]?.created_at).slice(0, 23),
+      "2026-12-24 16:59:22.626",
+      "legacy DATETIME data must migrate to India time",
+    );
+    assert.equal(
+      String(migratedBatchValues[0]?.validated_at).slice(0, 23),
+      "2026-12-24 17:00:00.000",
+      "nullable legacy DATETIME timestamps must migrate to India time",
+    );
+    await stopApi(api);
+    api = await startApi(database, emptyEnvFile);
+    const [repeatMigrationAuditRows] = await testDb.execute(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS created_at
+         FROM scheme_audit_history WHERE action = 'timestamp_fixture'`,
+    );
+    assert.equal(
+      String(repeatMigrationAuditRows[0]?.created_at).slice(0, 23),
+      "2026-12-24 16:59:22.626",
+      "restarting the API must not shift already migrated values twice",
+    );
+    const auditWriteStart = toMysqlIndiaDateTime(new Date());
     await putRegistry(api, originalScheme);
+    const auditWriteEnd = toMysqlIndiaDateTime(new Date());
+    const [newAuditRows] = await testDb.execute(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS created_at
+         FROM scheme_audit_history
+        WHERE scheme_code = 'STORAGE-REGRESSION' AND action = 'scheme_created'
+        ORDER BY id DESC LIMIT 1`,
+    );
+    const newAuditTime = String(newAuditRows[0]?.created_at).slice(0, 23);
+    assert.ok(
+      newAuditTime >= auditWriteStart && newAuditTime <= auditWriteEnd,
+      "new system timestamps must be written as India-local values",
+    );
     const initialRegistryResponse = await fetch(`${api.baseUrl}/scheme-registry`);
     assert.equal(initialRegistryResponse.status, 200);
     const initialRegistry = await initialRegistryResponse.json();
