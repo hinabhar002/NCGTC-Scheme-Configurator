@@ -7,6 +7,8 @@
  */
 
 export * from './deleteSchemeModuleValidationTestCaseParams';
+export * from './getSubmissionTotalsChannelType';
+export * from './getSubmissionTotalsParams';
 export * from './healthStatus';
 export * from './listSchemeModuleValidationTestCasesParams';
 export * from './schemeModuleValidationDraft';
@@ -40,3 +42,5 @@ export * from './submissionInputChannelType';
 export * from './submissionInputValues';
 export * from './submissionRecord';
 export * from './submissionRecordValues';
+export * from './submissionSummaryResponse';
+export * from './submissionSummaryRow';

@@ -210,6 +210,7 @@ export function mysqlResponseValuesTableSql(): string {
     KEY idx_response_values_response (response_id),
     KEY idx_response_values_batch (batch_id, status),
     KEY idx_response_values_scope (scheme_code, module_id, status, created_at),
+    KEY idx_response_values_created (created_at),
     KEY idx_response_values_mli (mli_id, module_id, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`;
 }

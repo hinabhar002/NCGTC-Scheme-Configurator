@@ -185,6 +185,22 @@ export interface SubmissionBatchInput {
   records: SubmissionInput[];
 }
 
+export interface SubmissionSummaryRow {
+  schemeCode: string;
+  moduleId: string;
+  date: string;
+  channelType: string;
+  totalCount: number;
+  validatedCount: number;
+  failedCount: number;
+  cancelledCount: number;
+  committedCount: number;
+  processingCount: number;
+  otherCount: number;
+}
+
+export type SubmissionSummaryResponse = SubmissionSummaryRow[];
+
 export type SubmissionBatchRowResultStatus = typeof SubmissionBatchRowResultStatus[keyof typeof SubmissionBatchRowResultStatus];
 
 
@@ -274,4 +290,26 @@ moduleId: string;
  */
 ruleId: string;
 };
+
+export type GetSubmissionTotalsParams = {
+schemeCode?: string;
+moduleId?: string;
+/**
+ * @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+ */
+startDate?: string;
+/**
+ * @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+ */
+endDate?: string;
+channelType?: GetSubmissionTotalsChannelType;
+};
+
+export type GetSubmissionTotalsChannelType = typeof GetSubmissionTotalsChannelType[keyof typeof GetSubmissionTotalsChannelType];
+
+
+export const GetSubmissionTotalsChannelType = {
+  form: 'form',
+  bulkExcel: 'bulkExcel',
+} as const;
 

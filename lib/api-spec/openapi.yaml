@@ -210,6 +210,46 @@ paths:
                 $ref: "#/components/schemas/SubmissionBatchValidationResult"
         "400":
           description: Invalid batch input or blocked validation request
+  /submissions/summary:
+    get:
+      operationId: getSubmissionTotals
+      tags: [submissions]
+      summary: Get persistent submission totals by scheme, module, date, and channel
+      description: Returns row-level validation totals from durable MySQL staging records. Dates use UTC.
+      parameters:
+        - name: schemeCode
+          in: query
+          required: false
+          schema: { type: string }
+        - name: moduleId
+          in: query
+          required: false
+          schema: { type: string }
+        - name: startDate
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }
+        - name: endDate
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' }
+        - name: channelType
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [form, bulkExcel]
+      responses:
+        "200":
+          description: Submission totals grouped by scheme, module, date, and channel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionSummaryResponse"
+        "400":
+          description: Invalid filter values or date range
+        "503":
+          description: Persistent MySQL submission totals are not available
   /submissions/batches/{batchId}/commit:
     post:
       operationId: commitNewCgSubmissionBatch
@@ -406,6 +446,36 @@ components:
             $ref: "#/components/schemas/SubmissionInput"
       required:
         - records
+    SubmissionSummaryRow:
+      type: object
+      properties:
+        schemeCode: { type: string }
+        moduleId: { type: string }
+        date: { type: string }
+        channelType: { type: string }
+        totalCount: { type: integer }
+        validatedCount: { type: integer }
+        failedCount: { type: integer }
+        cancelledCount: { type: integer }
+        committedCount: { type: integer }
+        processingCount: { type: integer }
+        otherCount: { type: integer }
+      required:
+        - schemeCode
+        - moduleId
+        - date
+        - channelType
+        - totalCount
+        - validatedCount
+        - failedCount
+        - cancelledCount
+        - committedCount
+        - processingCount
+        - otherCount
+    SubmissionSummaryResponse:
+      type: array
+      items:
+        $ref: "#/components/schemas/SubmissionSummaryRow"
     SubmissionInput:
       type: object
       properties:

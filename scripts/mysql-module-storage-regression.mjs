@@ -94,6 +94,7 @@ assert.ok(insert.parameters.includes(250000));
 const responseValueFields = collectMysqlResponseValueFields(schemes);
 const responseValuesSql = mysqlResponseValuesTableSql();
 assert.match(responseValuesSql, /CREATE TABLE IF NOT EXISTS scheme_response_values/);
+assert.match(responseValuesSql, /idx_response_values_created \(created_at\)/);
 assert.doesNotMatch(responseValuesSql, /\bpayload\b/i, "staged response values must not use a JSON payload column");
 assert.doesNotMatch(responseValuesSql, /f_eclgs/i, "the shared staging table should contain metadata, not every scheme field");
 const newCgValueTable = responseValueTableName("ECLGS", "newcg");
@@ -504,8 +505,88 @@ async function runMysqlStartupBackfillIntegration() {
     );
     assert.deepEqual(oldSchemeVersionRows.map((row) => Number(row.version_number)), [1, 2]);
 
+    const summaryDate = "2025-01-15 10:00:00";
+    const batchFixtures = [
+      { batchId: "summary-validated-batch", batchStatus: "validated", rowId: "summary-validated", rowStatus: "passed", validationStatus: "valid", responseId: null },
+      { batchId: "summary-failed-batch", batchStatus: "blocked", rowId: "summary-failed", rowStatus: "failed", validationStatus: "invalid", responseId: null },
+      { batchId: "summary-cancelled-batch", batchStatus: "cancelled", rowId: "summary-cancelled", rowStatus: "cancelled", validationStatus: "valid", responseId: null },
+      { batchId: "summary-committed-batch", batchStatus: "committed", rowId: "summary-committed", rowStatus: "passed", validationStatus: "committed", responseId: "summary-committed" },
+      { batchId: "summary-processing-batch", batchStatus: "validating", rowId: "summary-processing", rowStatus: "validating", validationStatus: "validating", responseId: null },
+    ];
+    for (const [index, fixture] of batchFixtures.entries()) {
+      await testDb.execute(
+        `INSERT INTO scheme_submission_batches
+          (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
+           file_messages, warning_messages, reference_totals, created_at)
+         VALUES (?, 'STORAGE-REGRESSION', 2, 'scheme-workflow-claim', 'summary-mli',
+                 'summary-fixture.xlsx', ?, JSON_ARRAY(), JSON_ARRAY(), JSON_OBJECT(), ?)`,
+        [fixture.batchId, fixture.batchStatus, summaryDate],
+      );
+      await testDb.execute(
+        `INSERT INTO scheme_response_values
+          (id, response_id, batch_id, test_case_id, scheme_code, scheme_version, module_id,
+           mli_id, channel_type, source_name, \`row_number\`, status, validation_remarks, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, 'STORAGE-REGRESSION', 2, 'scheme-workflow-claim',
+                 'summary-mli', 'bulkExcel', 'summary-fixture.xlsx', ?, ?, NULL, ?, ?)`,
+        [
+          fixture.rowId,
+          fixture.responseId,
+          fixture.batchId,
+          index + 1,
+          fixture.rowStatus,
+          summaryDate,
+          summaryDate,
+        ],
+      );
+      await testDb.execute(
+        `INSERT INTO scheme_submission_batch_rows
+          (batch_id, row_id, source_row_number, validation_messages, validation_status, response_id)
+         VALUES (?, ?, ?, JSON_ARRAY(), ?, ?)`,
+        [fixture.batchId, fixture.rowId, index + 1, fixture.validationStatus, fixture.responseId],
+      );
+    }
+
+    async function assertSubmissionTotalsPersist() {
+      const response = await fetch(
+        `${api.baseUrl}/submissions/summary?schemeCode=STORAGE-REGRESSION&moduleId=scheme-workflow-claim&startDate=2025-01-15&endDate=2025-01-15&channelType=bulkExcel`,
+      );
+      assert.equal(response.status, 200, "the summary endpoint must read persistent staged rows");
+      const bulkRows = await response.json();
+      assert.equal(bulkRows.length, 1, "the filters must produce one scheme/module/date/channel group");
+      const [bulkTotals] = bulkRows;
+      assert.equal(bulkTotals.schemeCode, "STORAGE-REGRESSION");
+      assert.equal(bulkTotals.moduleId, "scheme-workflow-claim");
+      assert.equal(bulkTotals.date, "2025-01-15");
+      assert.equal(bulkTotals.channelType, "bulkExcel");
+      assert.equal(bulkTotals.totalCount, 5, "the batch total must include every staged row");
+      assert.equal(bulkTotals.validatedCount, 1, "a valid uncommitted batch row must count as validated");
+      assert.equal(bulkTotals.failedCount, 1, "an invalid batch row must count as failed");
+      assert.equal(bulkTotals.cancelledCount, 1, "a cancelled batch row must count as cancelled");
+      assert.equal(bulkTotals.committedCount, 1, "a committed batch row must count as committed");
+      assert.equal(bulkTotals.processingCount, 1, "a still-validating batch row must count as processing");
+      assert.equal(bulkTotals.otherCount, 0);
+      assert.equal(
+        bulkTotals.totalCount,
+        bulkTotals.validatedCount + bulkTotals.failedCount + bulkTotals.cancelledCount +
+          bulkTotals.committedCount + bulkTotals.processingCount + bulkTotals.otherCount,
+        "Excel row totals must reconcile with the underlying row validation states",
+      );
+
+      const formResponse = await fetch(
+        `${api.baseUrl}/submissions/summary?schemeCode=STORAGE-REGRESSION&moduleId=scheme-workflow-claim&channelType=form`,
+      );
+      assert.equal(formResponse.status, 200);
+      const formTotals = await formResponse.json();
+      assert.equal(formTotals.reduce((sum, row) => sum + row.committedCount, 0), 2, "saved form rows must count as committed");
+    }
+
+    await assertSubmissionTotalsPersist();
+    await stopApi(api);
+    api = await startApi(database, emptyEnvFile);
+    await assertSubmissionTotalsPersist();
+
     console.info(
-      "MySQL startup/backfill regression passed: an API restart preserved old values in both typed response stores, new values used the updated mappings, and existing response/master rows remained.",
+      "MySQL storage regression passed: scheme-versioned values survived restart, batch summary counts reconciled to row statuses, and form totals persisted.",
     );
   } finally {
     if (api) await stopApi(api);

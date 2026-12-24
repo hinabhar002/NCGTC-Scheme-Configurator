@@ -264,6 +264,38 @@ export const ValidateNewCgSubmissionBatchResponse = zod.object({
 
 
 /**
+ * Returns row-level validation totals from durable MySQL staging records. Dates use UTC.
+ * @summary Get persistent submission totals by scheme, module, date, and channel
+ */
+export const getSubmissionTotalsQueryStartDateRegExp = new RegExp('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+export const getSubmissionTotalsQueryEndDateRegExp = new RegExp('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+
+
+export const GetSubmissionTotalsQueryParams = zod.object({
+  "schemeCode": zod.coerce.string().optional(),
+  "moduleId": zod.coerce.string().optional(),
+  "startDate": zod.coerce.string().regex(getSubmissionTotalsQueryStartDateRegExp).optional(),
+  "endDate": zod.coerce.string().regex(getSubmissionTotalsQueryEndDateRegExp).optional(),
+  "channelType": zod.enum(['form', 'bulkExcel']).optional()
+})
+
+export const GetSubmissionTotalsResponseItem = zod.object({
+  "schemeCode": zod.string(),
+  "moduleId": zod.string(),
+  "date": zod.string(),
+  "channelType": zod.string(),
+  "totalCount": zod.number().int(),
+  "validatedCount": zod.number().int(),
+  "failedCount": zod.number().int(),
+  "cancelledCount": zod.number().int(),
+  "committedCount": zod.number().int(),
+  "processingCount": zod.number().int(),
+  "otherCount": zod.number().int()
+})
+export const GetSubmissionTotalsResponse = zod.array(GetSubmissionTotalsResponseItem)
+
+
+/**
  * @summary Commit only the valid rows from a staged New CG batch
  */
 export const CommitNewCgSubmissionBatchParams = zod.object({

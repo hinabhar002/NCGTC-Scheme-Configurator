@@ -21,6 +21,7 @@ import type {
 
 import type {
   DeleteSchemeModuleValidationTestCaseParams,
+  GetSubmissionTotalsParams,
   HealthStatus,
   ListSchemeModuleValidationTestCasesParams,
   SchemeModuleValidationDraft,
@@ -34,7 +35,8 @@ import type {
   SubmissionBatchCommitResult,
   SubmissionBatchInput,
   SubmissionBatchOwnerInput,
-  SubmissionBatchValidationResult
+  SubmissionBatchValidationResult,
+  SubmissionSummaryResponse
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -741,6 +743,91 @@ export const useValidateNewCgSubmissionBatch = <TError = ErrorType<void>,
       > => {
       return useMutation(getValidateNewCgSubmissionBatchMutationOptions(options));
     }
+
+export const getGetSubmissionTotalsUrl = (params?: GetSubmissionTotalsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/submissions/summary?${stringifiedParams}` : `/api/submissions/summary`
+}
+
+/**
+ * Returns row-level validation totals from durable MySQL staging records. Dates use UTC.
+ * @summary Get persistent submission totals by scheme, module, date, and channel
+ */
+export const getSubmissionTotals = async (params?: GetSubmissionTotalsParams, options?: Parameters<typeof customFetch>[1]): Promise<SubmissionSummaryResponse> => {
+
+  return customFetch<SubmissionSummaryResponse>(getGetSubmissionTotalsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetSubmissionTotalsQueryKey = (params?: GetSubmissionTotalsParams,) => {
+    return [
+    `/api/submissions/summary`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetSubmissionTotalsQueryOptions = <TData = Awaited<ReturnType<typeof getSubmissionTotals>>, TError = ErrorType<void>>(params?: GetSubmissionTotalsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSubmissionTotals>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSubmissionTotalsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSubmissionTotals>>> = ({ signal }) => getSubmissionTotals(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSubmissionTotals>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetSubmissionTotalsQueryResult = NonNullable<Awaited<ReturnType<typeof getSubmissionTotals>>>
+export type GetSubmissionTotalsQueryError = ErrorType<void>
+
+
+/**
+ * @summary Get persistent submission totals by scheme, module, date, and channel
+ */
+
+export function useGetSubmissionTotals<TData = Awaited<ReturnType<typeof getSubmissionTotals>>, TError = ErrorType<void>>(
+ params?: GetSubmissionTotalsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getSubmissionTotals>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetSubmissionTotalsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCommitNewCgSubmissionBatchUrl = (batchId: string,) => {
 

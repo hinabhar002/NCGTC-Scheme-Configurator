@@ -31,7 +31,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
-import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency } from '@/store/schema';
+import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency, Scheme } from '@/store/schema';
+import { fetchSubmissionTotals } from '@/data/api-collection';
+import type { SubmissionSummaryRow } from '@workspace/api-client-react';
 import { getReportsForScheme } from '@/data/report-catalog';
 import {
   fallbackReferenceSnapshot,
@@ -1220,6 +1222,173 @@ function ReportsModule() {
   );
 }
 
+function utcDateDaysAgo(daysAgo: number) {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() - daysAgo);
+  return date.toISOString().slice(0, 10);
+}
+
+function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
+  const [filters, setFilters] = useState({
+    schemeCode: '',
+    moduleId: '',
+    startDate: utcDateDaysAgo(29),
+    endDate: utcDateDaysAgo(0),
+    channelType: '' as '' | 'form' | 'bulkExcel',
+  });
+  const [rows, setRows] = useState<SubmissionSummaryRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetchSubmissionTotals({
+      schemeCode: filters.schemeCode || undefined,
+      moduleId: filters.moduleId || undefined,
+      startDate: filters.startDate || undefined,
+      endDate: filters.endDate || undefined,
+      channelType: filters.channelType || undefined,
+    }).then((result) => {
+      if (active) setRows(result);
+    }).catch((reason: unknown) => {
+      if (active) setError(reason instanceof Error ? reason.message : 'Could not load persistent submission totals.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [filters, refreshVersion]);
+
+  const totals = useMemo(() => rows.reduce((sum, row) => ({
+    totalCount: sum.totalCount + row.totalCount,
+    validatedCount: sum.validatedCount + row.validatedCount,
+    failedCount: sum.failedCount + row.failedCount,
+    cancelledCount: sum.cancelledCount + row.cancelledCount,
+    committedCount: sum.committedCount + row.committedCount,
+    processingCount: sum.processingCount + row.processingCount,
+    otherCount: sum.otherCount + row.otherCount,
+  }), {
+    totalCount: 0,
+    validatedCount: 0,
+    failedCount: 0,
+    cancelledCount: 0,
+    committedCount: 0,
+    processingCount: 0,
+    otherCount: 0,
+  }), [rows]);
+  const moduleOptions = useMemo(
+    () => Array.from(new Set(rows.map((row) => row.moduleId))).sort((left, right) => left.localeCompare(right)),
+    [rows],
+  );
+  const schemeNames = useMemo(() => new Map(schemes.map((scheme) => [scheme.code, scheme.name])), [schemes]);
+  const summaryCards = [
+    { label: 'All staged rows', value: totals.totalCount, icon: ClipboardCheck, tone: 'blue' as const },
+    { label: 'Validated, not committed', value: totals.validatedCount, icon: Check, tone: 'green' as const },
+    { label: 'Failed validation', value: totals.failedCount, icon: FileWarning, tone: 'red' as const },
+    { label: 'Cancelled', value: totals.cancelledCount, icon: X, tone: 'orange' as const },
+    { label: 'Committed', value: totals.committedCount, icon: FileCheck2, tone: 'green' as const },
+    { label: 'Processing / other', value: totals.processingCount + totals.otherCount, icon: RefreshCcw, tone: 'orange' as const },
+  ];
+
+  return (
+    <Card className="mb-6 border-slate-200 shadow-sm">
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-base">Persistent validation totals</CardTitle>
+            <p className="mt-1 text-xs text-slate-500">Counts come from saved MySQL staging rows. Excel totals reconcile against each workbook’s row validation status. Dates are UTC.</p>
+          </div>
+          <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => setRefreshVersion((value) => value + 1)}>
+            <RefreshCcw className={`mr-2 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh totals
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 xl:grid-cols-6">
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Scheme</span>
+            <select value={filters.schemeCode} onChange={(event) => setFilters((current) => ({ ...current, schemeCode: event.target.value, moduleId: '' }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">
+              <option value="">All schemes</option>
+              {schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} · {scheme.name}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Module ID</span>
+            <Input value={filters.moduleId} list="submission-module-options" placeholder="All modules" onChange={(event) => setFilters((current) => ({ ...current, moduleId: event.target.value }))} />
+            <datalist id="submission-module-options">
+              {moduleOptions.map((moduleId) => <option key={moduleId} value={moduleId} />)}
+            </datalist>
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">From date (UTC)</span>
+            <input type="date" value={filters.startDate} max={filters.endDate || undefined} onChange={(event) => setFilters((current) => ({ ...current, startDate: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">To date (UTC)</span>
+            <input type="date" value={filters.endDate} min={filters.startDate || undefined} onChange={(event) => setFilters((current) => ({ ...current, endDate: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Channel</span>
+            <select value={filters.channelType} onChange={(event) => setFilters((current) => ({ ...current, channelType: event.target.value as '' | 'form' | 'bulkExcel' }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">
+              <option value="">All channels</option>
+              <option value="form">Form entry</option>
+              <option value="bulkExcel">Bulk Excel</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          {summaryCards.map((card) => (
+            <Metric key={card.label} label={card.label} value={card.value.toLocaleString('en-IN')} detail="Saved submission rows" icon={card.icon} tone={card.tone} />
+          ))}
+        </div>
+
+        {error && <p role="alert" className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{error}</p>}
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full min-w-[1050px] text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500">
+              <tr>
+                {['Date (UTC)', 'Scheme', 'Module', 'Channel', 'Total', 'Validated', 'Failed', 'Cancelled', 'Committed', 'Processing / other'].map((heading) => (
+                  <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="text-slate-700">
+              {rows.map((row) => (
+                <tr key={`${row.date}-${row.schemeCode}-${row.moduleId}-${row.channelType}`} className="border-t border-slate-100">
+                  <td className="whitespace-nowrap px-4 py-3">{row.date}</td>
+                  <td className="px-4 py-3"><span className="font-semibold">{row.schemeCode}</span><span className="mt-0.5 block text-xs text-slate-400">{schemeNames.get(row.schemeCode) || 'Scheme name unavailable'}</span></td>
+                  <td className="max-w-56 break-all px-4 py-3 text-xs">{row.moduleId}</td>
+                  <td className="whitespace-nowrap px-4 py-3">{row.channelType === 'bulkExcel' ? 'Bulk Excel' : row.channelType === 'form' ? 'Form entry' : row.channelType}</td>
+                  <td className="px-4 py-3 font-semibold">{row.totalCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-emerald-700">{row.validatedCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-rose-700">{row.failedCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-amber-700">{row.cancelledCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-sky-700">{row.committedCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3">{(row.processingCount + row.otherCount).toLocaleString('en-IN')}</td>
+                </tr>
+              ))}
+              {!rows.length && (
+                <tr>
+                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500">
+                    {loading ? 'Loading persistent submission totals…' : error ? 'Totals could not be loaded for these filters.' : 'No staged submissions match these filters.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function SubmissionsModule() {
   const { submissions, schemes, mlis, refreshSubmissions } = useStore();
   const [query, setQuery] = useState('');
@@ -1260,6 +1429,7 @@ function SubmissionsModule() {
 
   return (
     <>
+      <SubmissionTotalsPanel schemes={schemes} />
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         <Metric label="Total submissions" value={submissions.length.toString()} detail="Click to view all responses" icon={ClipboardCheck} onClick={() => setFilter('all')} />
         <Metric label="Form entries" value={submissions.filter((item) => item.channelType === 'form').length.toString()} detail="Click to show form submissions" icon={FileCheck2} tone="green" onClick={() => setFilter('form')} />

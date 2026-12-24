@@ -623,6 +623,14 @@ export async function initializeMysqlStore(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await db.query(mysqlResponseValuesTableSql());
+  const [responseValueDateIndexRows] = await db.query<RowDataPacket[]>(
+    `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'scheme_response_values'
+        AND INDEX_NAME = 'idx_response_values_created'`,
+  );
+  if (!responseValueDateIndexRows.length) {
+    await db.query("ALTER TABLE scheme_response_values ADD KEY idx_response_values_created (created_at)");
+  }
   await db.query(`
     CREATE TABLE IF NOT EXISTS scheme_response_value_field_registry (
       scheme_code VARCHAR(100) NOT NULL,
@@ -2775,6 +2783,108 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
     approvalDecidedBy: row["approval_decided_by"] == null ? null : String(row["approval_decided_by"]),
     submittedAt: new Date(row["submitted_at"]),
     createdAt: new Date(row["created_at"]),
+  }));
+}
+
+export interface MysqlSubmissionTotalsFilter {
+  schemeCode?: string;
+  moduleId?: string;
+  startDate?: string;
+  endDate?: string;
+  channelType?: string;
+}
+
+export interface MysqlSubmissionTotalsRow {
+  schemeCode: string;
+  moduleId: string;
+  date: string;
+  channelType: string;
+  totalCount: number;
+  validatedCount: number;
+  failedCount: number;
+  cancelledCount: number;
+  committedCount: number;
+  processingCount: number;
+  otherCount: number;
+}
+
+export async function listMysqlSubmissionTotals(
+  filters: MysqlSubmissionTotalsFilter,
+): Promise<MysqlSubmissionTotalsRow[]> {
+  const clauses = ["v.test_case_id IS NULL", "v.status <> 'test_case'"];
+  const parameters: string[] = [];
+  if (filters.schemeCode) {
+    clauses.push("v.scheme_code = ?");
+    parameters.push(filters.schemeCode.toUpperCase());
+  }
+  if (filters.moduleId) {
+    clauses.push("v.module_id = ?");
+    parameters.push(filters.moduleId);
+  }
+  if (filters.startDate) {
+    clauses.push("v.created_at >= ?");
+    parameters.push(`${filters.startDate} 00:00:00`);
+  }
+  if (filters.endDate) {
+    clauses.push("v.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
+    parameters.push(`${filters.endDate} 00:00:00`);
+  }
+  if (filters.channelType) {
+    clauses.push("v.channel_type = ?");
+    parameters.push(filters.channelType);
+  }
+  const [rows] = await getPool().execute<RowDataPacket[]>(
+    `SELECT
+       classified.scheme_code,
+       classified.module_id,
+       classified.submission_date,
+       classified.channel_type,
+       COUNT(*) AS total_count,
+       SUM(CASE WHEN classified.intake_state = 'validated' THEN 1 ELSE 0 END) AS validated_count,
+       SUM(CASE WHEN classified.intake_state = 'failed' THEN 1 ELSE 0 END) AS failed_count,
+       SUM(CASE WHEN classified.intake_state = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_count,
+       SUM(CASE WHEN classified.intake_state = 'committed' THEN 1 ELSE 0 END) AS committed_count,
+       SUM(CASE WHEN classified.intake_state = 'processing' THEN 1 ELSE 0 END) AS processing_count,
+       SUM(CASE WHEN classified.intake_state = 'other' THEN 1 ELSE 0 END) AS other_count
+     FROM (
+       SELECT
+         v.scheme_code,
+         v.module_id,
+         DATE_FORMAT(v.created_at, '%Y-%m-%d') AS submission_date,
+         v.channel_type,
+         CASE
+           WHEN v.response_id IS NOT NULL OR batch_row.validation_status = 'committed' THEN 'committed'
+           WHEN v.status = 'cancelled' OR batch.status = 'cancelled' THEN 'cancelled'
+           WHEN v.status = 'failed' OR batch_row.validation_status = 'invalid' THEN 'failed'
+           WHEN batch_row.validation_status = 'valid'
+             OR (v.status = 'passed' AND v.batch_id IS NOT NULL AND v.response_id IS NULL) THEN 'validated'
+           WHEN v.status IN ('validating', 'staged') OR batch_row.validation_status = 'validating' THEN 'processing'
+           ELSE 'other'
+         END AS intake_state
+       FROM scheme_response_values AS v
+       LEFT JOIN scheme_submission_batch_rows AS batch_row
+         ON batch_row.batch_id = v.batch_id AND batch_row.row_id = v.id
+       LEFT JOIN scheme_submission_batches AS batch
+         ON batch.batch_id = v.batch_id
+       WHERE ${clauses.join(" AND ")}
+     ) AS classified
+     GROUP BY classified.scheme_code, classified.module_id, classified.submission_date, classified.channel_type
+     ORDER BY classified.submission_date DESC, classified.scheme_code, classified.module_id, classified.channel_type`,
+    parameters,
+  );
+  const toCount = (value: unknown) => Number(value || 0);
+  return rows.map((row) => ({
+    schemeCode: String(row["scheme_code"]),
+    moduleId: String(row["module_id"]),
+    date: String(row["submission_date"]),
+    channelType: String(row["channel_type"]),
+    totalCount: toCount(row["total_count"]),
+    validatedCount: toCount(row["validated_count"]),
+    failedCount: toCount(row["failed_count"]),
+    cancelledCount: toCount(row["cancelled_count"]),
+    committedCount: toCount(row["committed_count"]),
+    processingCount: toCount(row["processing_count"]),
+    otherCount: toCount(row["other_count"]),
   }));
 }
 

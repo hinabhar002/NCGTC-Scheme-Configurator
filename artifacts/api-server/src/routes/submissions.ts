@@ -1,6 +1,11 @@
 import { Router, type IRouter } from "express";
+import {
+  GetSubmissionTotalsQueryParams,
+  GetSubmissionTotalsResponse,
+} from "@workspace/api-zod";
 import { schemeSubmissions, type SchemeSubmissionRecord } from "../lib/memory-store";
 import {
+  listMysqlSubmissionTotals,
   listMysqlSubmissions,
   saveMysqlSubmission,
   saveMysqlSubmissions,
@@ -80,6 +85,50 @@ function serialize(record: SchemeSubmissionRecord) {
     createdAt: record.createdAt.toISOString(),
   };
 }
+
+function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+router.get("/submissions/summary", async (req, res): Promise<void> => {
+  if (!isCalendarDate(req.query.startDate) && req.query.startDate != null) {
+    res.status(400).json({ error: "startDate must be a valid YYYY-MM-DD date." });
+    return;
+  }
+  if (!isCalendarDate(req.query.endDate) && req.query.endDate != null) {
+    res.status(400).json({ error: "endDate must be a valid YYYY-MM-DD date." });
+    return;
+  }
+  const parsed = GetSubmissionTotalsQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const startDate = parsed.data.startDate;
+  const endDate = parsed.data.endDate;
+  if (startDate && endDate && startDate > endDate) {
+    res.status(400).json({ error: "startDate must be on or before endDate." });
+    return;
+  }
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.status(503).json({ error: "Persistent submission totals are available in MySQL-backed workspace mode only." });
+    return;
+  }
+  try {
+    const totals = await listMysqlSubmissionTotals({
+      schemeCode: parsed.data.schemeCode?.trim().toUpperCase(),
+      moduleId: parsed.data.moduleId?.trim(),
+      startDate,
+      endDate,
+      channelType: parsed.data.channelType,
+    });
+    res.json(GetSubmissionTotalsResponse.parse(totals));
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "Reading persistent submission totals failed." });
+  }
+});
 
 router.get("/submissions", async (req, res): Promise<void> => {
   const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;

@@ -1,4 +1,5 @@
 import { API_BASE_PATH } from "./api-base";
+import type { GetSubmissionTotalsParams, SubmissionSummaryRow } from "@workspace/api-client-react";
 import {
   buildLocalOpenApiDocument,
   getLocalApiCollectionConfig,
@@ -297,6 +298,23 @@ export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; ml
   const response = await fetch(`${API_BASE_PATH}/submissions${query.toString() ? `?${query.toString()}` : ""}`);
   if (!response.ok) throw new Error(`Reading submissions failed: ${response.status}`);
   return (await response.json()) as StoredSchemeSubmission[];
+}
+
+export async function fetchSubmissionTotals(
+  filters: GetSubmissionTotalsParams,
+): Promise<SubmissionSummaryRow[]> {
+  const query = new URLSearchParams();
+  if (filters.schemeCode) query.set("schemeCode", filters.schemeCode);
+  if (filters.moduleId) query.set("moduleId", filters.moduleId);
+  if (filters.startDate) query.set("startDate", filters.startDate);
+  if (filters.endDate) query.set("endDate", filters.endDate);
+  if (filters.channelType) query.set("channelType", filters.channelType);
+  const response = await fetch(`${API_BASE_PATH}/submissions/summary${query.size ? `?${query.toString()}` : ""}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error || `Reading submission totals failed: ${response.status}`);
+  }
+  return (await response.json()) as SubmissionSummaryRow[];
 }
 
 export async function decideSchemeSubmission(
