@@ -25,7 +25,7 @@ MySQL 8 treats `ROW_NUMBER` as reserved. Quote the `row_number` column in schema
 
 ## Routine identifier collations
 
-Generated MySQL procedure parameters for scheme, module, stage, and batch identifiers use `VARBINARY`, and MLI identifiers use byte-exact equality when joined across tables.
+Generated MySQL procedure parameters and cursor variables for scheme, module, stage, batch, and row identifiers use `VARBINARY`, and MLI identifiers use byte-exact equality when joined across tables.
 
 **Why:** Existing tables and stored routines can retain different `utf8mb4` collations, which makes otherwise valid Excel validation comparisons fail with an illegal-mix error.
 

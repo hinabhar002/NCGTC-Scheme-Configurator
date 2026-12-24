@@ -554,7 +554,7 @@ export function generateNewCgBatchProcedure(
   )
   BEGIN
     DECLARE v_done TINYINT DEFAULT 0;
-    DECLARE v_row_id VARCHAR(191);
+    DECLARE v_row_id VARBINARY(191);
     DECLARE v_row_messages JSON;
     DECLARE v_error VARCHAR(512);
     DECLARE v_reference_totals JSON;

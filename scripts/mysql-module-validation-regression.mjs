@@ -79,6 +79,11 @@ assert.match(
   /IN p_batch_id VARBINARY\(64\),\s+IN p_scheme_code VARBINARY\(100\),\s+IN p_module_id VARBINARY\(191\)/,
   "batch procedure identifiers must not inherit a conflicting database collation",
 );
+assert.match(
+  batchProcedure.sql,
+  /DECLARE v_row_id VARBINARY\(191\)/,
+  "the batch cursor row ID must not inherit a conflicting database collation",
+);
 const recoveryCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_cgpan", "Text");
 const recoveryAmountColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_amount", "Currency");
 const claimCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Claim"), "claim_cgpan", "Text");
