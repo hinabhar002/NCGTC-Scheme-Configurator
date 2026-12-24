@@ -3071,6 +3071,7 @@ export async function validateMysqlSubmissionBatch(
       validationMessages: [],
       status: "staged",
     }));
+    validationStep = "creating the staged batch";
     await connection.execute(
       `INSERT INTO scheme_submission_batches
         (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
@@ -3085,6 +3086,7 @@ export async function validateMysqlSubmissionBatch(
         sourceName,
       ],
     );
+    validationStep = "writing staged row values";
     for (const row of stagedRows) {
       await upsertResponseValues(connection, {
         id: row.id,
@@ -3106,6 +3108,7 @@ export async function validateMysqlSubmissionBatch(
         [batchId, row.id, row.rowNumber],
       );
     }
+    validationStep = "reading staged values";
     const stagedValues = await responseValuesForRows(connection, stagedRows.map((row) => ({
       id: row.id,
       schemeCode: row.schemeCode,
@@ -3116,7 +3119,9 @@ export async function validateMysqlSubmissionBatch(
       ...row,
       values: stagedValues.get(row.id) || {},
     }));
+    validationStep = "loading prior New CG reference data";
     const references = await loadNewCgBatchReferences(connection, scheme, rowsFromStorage, sharedMasters);
+    validationStep = "checking workbook field and business rules";
     const domainValidation = validateNewCgBatch(
       scheme,
       rowsFromStorage.map((row): NewCgBatchInputRow => ({ id: row.id, rowNumber: row.rowNumber, values: row.values })),
@@ -3138,6 +3143,7 @@ export async function validateMysqlSubmissionBatch(
       fileMessages.push("Strict upload policy blocks this workbook because one or more rows failed validation.");
     }
     const referenceTotals = references.approvedTotals || { nonAir: 0, airline: 0, nonMsme: 0 };
+    validationStep = "saving initial row validation results";
     await connection.execute(
       `UPDATE scheme_submission_batches
           SET file_messages = ?, warning_messages = ?, reference_totals = ?
@@ -3164,6 +3170,7 @@ export async function validateMysqlSubmissionBatch(
         [messages.length ? "failed" : "validating", messages.join("\n") || null, row.id, batchId],
       );
     }
+    validationStep = "running the stored validation procedure";
     const [procedureRows] = await connection.execute<RowDataPacket[]>(
       `SELECT 1 FROM INFORMATION_SCHEMA.ROUTINES
        WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'
@@ -3177,6 +3184,7 @@ export async function validateMysqlSubmissionBatch(
       first.schemeCode.toUpperCase(),
       first.moduleId,
     ]);
+    validationStep = "reading the final validation results";
     const [batchRows] = await connection.execute<RowDataPacket[]>(
       `SELECT status, file_messages, warning_messages
          FROM scheme_submission_batches WHERE batch_id = ? LIMIT 1`,
@@ -3202,6 +3210,7 @@ export async function validateMysqlSubmissionBatch(
         ],
       );
     }
+    validationStep = "committing the validation results";
     await connection.commit();
     const fileIssues = Array.from(new Set(parseJson<string[]>(batchRows[0]?.["file_messages"] || [])));
     const warnings = Array.from(new Set(parseJson<string[]>(batchRows[0]?.["warning_messages"] || [])));
@@ -3225,7 +3234,8 @@ export async function validateMysqlSubmissionBatch(
     };
   } catch (error) {
     await connection.rollback();
-    throw error;
+    const message = error instanceof Error ? error.message : "Unknown MySQL error.";
+    throw new Error(`Excel batch validation failed while ${validationStep}: ${message}`, { cause: error });
   } finally {
     connection.release();
   }
