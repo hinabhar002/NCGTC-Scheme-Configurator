@@ -30,3 +30,11 @@ Generated MySQL procedure parameters and cursor variables for scheme, module, st
 **Why:** Existing tables and stored routines can retain different `utf8mb4` collations, which makes otherwise valid Excel validation comparisons fail with an illegal-mix error.
 
 **How to apply:** Keep generated identifier parameters binary-safe. When SQL compares text columns across tables, make the intended comparison semantics explicit instead of relying on inherited database defaults.
+
+## Generated workflow module IDs
+
+Validation procedure branches must accept both `scheme-workflow-<slug>` and `workflow-<slug>` module IDs for configured scheme workflows.
+
+**Why:** The MLI portal can publish workflow-generated API modules with the shorter `workflow-` prefix; without that alias, each batch row fails with “No scheme validation branch is configured for this module.”
+
+**How to apply:** When adding or changing a published workflow ID format, update `moduleIdPatterns` and its regression coverage so single-record and Excel submissions reach the same validation branch.

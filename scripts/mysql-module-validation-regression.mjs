@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   generateValidationProcedures,
+  moduleIdPatterns,
   moduleValidationTestStatement,
   rewriteLegacyPayloadQuery,
 } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
@@ -68,6 +69,19 @@ const scheme = {
 };
 
 const procedures = generateValidationProcedures([scheme]);
+assert.ok(
+  moduleIdPatterns("New CG Application").includes("workflow-new-cg-application"),
+  "generated API module IDs must resolve to their validation workflow branch",
+);
+const copiedNewCgProcedure = generateValidationProcedures([{
+  code: "ECLGS 6.0",
+  fields: [{ key: "sanctionAmount", type: "Currency", flow: "New CG Application" }],
+}]).find((item) => item.name === "sp_validate_newcg");
+const generatedApiModuleIdHex = Buffer.from("workflow-new-cg-application", "utf8").toString("hex");
+assert.ok(
+  copiedNewCgProcedure?.sql.includes(`CONVERT(0x${generatedApiModuleIdHex} USING utf8mb4)`),
+  "the copied ECLGS 6.0 procedure must include the generated New CG API module branch",
+);
 const batchProcedure = generateNewCgBatchProcedure([
   {
     code: "ECLGS 6.0",

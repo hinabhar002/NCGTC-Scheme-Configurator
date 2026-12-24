@@ -401,7 +401,7 @@ function moduleRuleStatement(
 export function moduleIdPatterns(flow: string): string[] {
   const key = moduleKey(flow);
   const slug = flow.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "general";
-  const aliases = new Set([`scheme-workflow-${slug}`, slug]);
+  const aliases = new Set([`scheme-workflow-${slug}`, `workflow-${slug}`, slug]);
   if (key === "newcg") ["el-new-cg", "new-cg", "newcg"].forEach((value) => aliases.add(value));
   if (key === "npa" && slug.includes("marking")) aliases.add("npa-marking");
   if (key === "npa" && slug.includes("standard")) aliases.add("npa-standardization");
