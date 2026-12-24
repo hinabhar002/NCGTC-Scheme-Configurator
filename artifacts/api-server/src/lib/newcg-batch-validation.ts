@@ -548,9 +548,9 @@ export function generateNewCgBatchProcedure(
     `${index === 0 ? "IF" : "ELSEIF"} UPPER(p_scheme_code) = ${procedureText(branch.code)} THEN\n      ${branch.body}`,
   ).join("\n    ");
   const body = `CREATE PROCEDURE \`sp_validate_newcg_batch\`(
-    IN p_batch_id VARCHAR(64),
-    IN p_scheme_code VARCHAR(100),
-    IN p_module_id VARCHAR(191)
+    IN p_batch_id VARBINARY(64),
+    IN p_scheme_code VARBINARY(100),
+    IN p_module_id VARBINARY(191)
   )
   BEGIN
     DECLARE v_done TINYINT DEFAULT 0;

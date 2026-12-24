@@ -22,3 +22,11 @@ MySQL 8 treats `ROW_NUMBER` as reserved. Quote the `row_number` column in schema
 **Why:** Local API startup failed while creating the shared response index table.
 
 **How to apply:** Keep the existing column name for compatibility, but escape it with backticks in MySQL DDL, selects, and inserts.
+
+## Routine identifier collations
+
+Generated MySQL procedure parameters for scheme, module, stage, and batch identifiers use `VARBINARY`, and MLI identifiers use byte-exact equality when joined across tables.
+
+**Why:** Existing tables and stored routines can retain different `utf8mb4` collations, which makes otherwise valid Excel validation comparisons fail with an illegal-mix error.
+
+**How to apply:** Keep generated identifier parameters binary-safe. When SQL compares text columns across tables, make the intended comparison semantics explicit instead of relying on inherited database defaults.

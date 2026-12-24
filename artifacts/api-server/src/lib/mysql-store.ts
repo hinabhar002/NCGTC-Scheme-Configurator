@@ -2495,7 +2495,7 @@ async function saveSubmissionOnConnection(
   if (record.mliId) {
     const [accessRows] = await connection.execute<RowDataPacket[]>(
       `SELECT m.status FROM scheme_mli_access access
-       INNER JOIN mli_master m ON m.mli_id = access.mli_id
+       INNER JOIN mli_master m ON BINARY m.mli_id = BINARY access.mli_id
        WHERE access.scheme_code = ? AND access.mli_id = ? LIMIT 1`,
       [record.schemeCode.toUpperCase(), record.mliId],
     );
@@ -3018,7 +3018,7 @@ export async function validateMysqlSubmissionBatch(
     const scheme = parseJson<Record<string, unknown>>(schemeRow["data"]);
     const [accessRows] = await connection.execute<RowDataPacket[]>(
       `SELECT m.status FROM scheme_mli_access access
-       INNER JOIN mli_master m ON m.mli_id = access.mli_id
+       INNER JOIN mli_master m ON BINARY m.mli_id = BINARY access.mli_id
        WHERE access.scheme_code = ? AND access.mli_id = ? LIMIT 1`,
       [first.schemeCode.toUpperCase(), mliId],
     );

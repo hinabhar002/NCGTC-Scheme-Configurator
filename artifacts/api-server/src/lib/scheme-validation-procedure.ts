@@ -568,7 +568,9 @@ export function generateValidationProcedures(
       return `${keyword} p_scheme_code = ${sqlText(branch.schemeCode)} AND p_module_id IN (${aliases}) THEN\n    ${statements}`;
     }).join("\n  ");
     const fallback = signalStatement("No scheme validation branch is configured for this module.");
-    const sql = `CREATE PROCEDURE \`${name}\`(IN p_scheme_code VARCHAR(100), IN p_module_id VARCHAR(191), IN p_stage_id VARCHAR(191))\nBEGIN\n  DECLARE v_message VARCHAR(128);\n  IF NOT EXISTS (SELECT 1 FROM scheme_response_values WHERE id = p_stage_id AND scheme_code = p_scheme_code AND module_id = p_module_id) THEN\n    ${fallback}\n  END IF;\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND`;
+    // Use binary parameter types for identifiers so routines do not inherit a
+    // database collation that conflicts with existing table-column collations.
+    const sql = `CREATE PROCEDURE \`${name}\`(IN p_scheme_code VARBINARY(100), IN p_module_id VARBINARY(191), IN p_stage_id VARBINARY(191))\nBEGIN\n  DECLARE v_message VARCHAR(128);\n  IF NOT EXISTS (SELECT 1 FROM scheme_response_values WHERE id = p_stage_id AND scheme_code = p_scheme_code AND module_id = p_module_id) THEN\n    ${fallback}\n  END IF;\n  ${branchSql}\n  ELSE\n    ${fallback}\n  END IF;\nEND`;
     return { name, sql };
   });
 }

@@ -9,6 +9,7 @@ import {
   moduleValidationTestStatement,
   rewriteLegacyPayloadQuery,
 } from "../artifacts/api-server/src/lib/scheme-validation-procedure.ts";
+import { generateNewCgBatchProcedure } from "../artifacts/api-server/src/lib/newcg-batch-validation.ts";
 import {
   previewModuleValidationBranch,
   prepareModuleValidationTestQuery,
@@ -67,6 +68,17 @@ const scheme = {
 };
 
 const procedures = generateValidationProcedures([scheme]);
+const batchProcedure = generateNewCgBatchProcedure([
+  {
+    code: "ECLGS 6.0",
+    fields: [{ key: "cgpan", type: "Text", flow: "New CG Application" }],
+  },
+]);
+assert.match(
+  batchProcedure.sql,
+  /IN p_batch_id VARBINARY\(64\),\s+IN p_scheme_code VARBINARY\(100\),\s+IN p_module_id VARBINARY\(191\)/,
+  "batch procedure identifiers must not inherit a conflicting database collation",
+);
 const recoveryCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_cgpan", "Text");
 const recoveryAmountColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Recovery"), "recovery_amount", "Currency");
 const claimCgpanColumn = responseValueColumnName("ECLGS", moduleKeyForFlow("Claim"), "claim_cgpan", "Text");
@@ -79,6 +91,11 @@ assert.ok(recoveryProcedure.sql.includes("prior_response.module_id IN"), "cross-
 assert.ok(recoveryProcedure.sql.includes("prior_response.approval_decision = 'approved'"), "claim approval must use the NCGTC decision column");
 assert.ok(recoveryProcedure.sql.includes(`prior_fields.\`${claimCgpanColumn}\` = current_response.\`${recoveryCgpanColumn}\``), "approved claims must match typed values from both staged and prior responses");
 assert.ok(recoveryProcedure.sql.includes("current_response.id = p_stage_id"), "module rules must validate the staged table row");
+assert.match(
+  recoveryProcedure.sql,
+  /IN p_scheme_code VARBINARY\(100\), IN p_module_id VARBINARY\(191\), IN p_stage_id VARBINARY\(191\)/,
+  "validation procedure identifiers must not inherit a conflicting database collation",
+);
 assert.ok(recoveryProcedure.sql.includes("DECIMAL(30,8)"), "numeric comparisons should use numeric casts");
 const failureMessageHex = Buffer.from("An NCGTC-approved claim for this CGPAN is required before recovery.", "utf8").toString("hex");
 assert.ok(recoveryProcedure.sql.includes(`CONVERT(0x${failureMessageHex} USING utf8mb4)`), "the configured failure message should be safely encoded in the generated procedure");
@@ -203,6 +220,11 @@ assert.ok(
   "legacy quoted-payload field paths should resolve to their typed columns",
 );
 assert.ok(!legacyQuotedPayloadProcedures[0].sql.includes("p_payload"), "compiled legacy rules must no longer depend on payload variables");
+assert.match(
+  legacyQuotedPayloadProcedures[0].sql,
+  /IN p_scheme_code VARBINARY\(100\)/,
+  "legacy saved validation queries must receive a collation-safe scheme-code parameter",
+);
 assert.equal(
   rewriteLegacyPayloadQuery(
     legacyQuotedPayloadRules[0].queryText,
@@ -494,9 +516,8 @@ try {
         scheme_version INT NOT NULL,
         module_id VARCHAR(191) NOT NULL,
         status VARCHAR(32) NOT NULL,
-        response_id VARCHAR(191) NULL,
         validation_remarks LONGTEXT NULL
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     `);
     await testDb.query(`
       CREATE TABLE \`${recoveryValueTable}\` (
@@ -511,6 +532,11 @@ try {
         id VARCHAR(191) PRIMARY KEY,
         \`${claimCgpanColumn}\` LONGTEXT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await testDb.query(`
+      CREATE TABLE scheme_master (
+        scheme_code VARCHAR(100) PRIMARY KEY
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     `);
     await testDb.query(recoveryProcedure.sql);
     const call = `CALL \`${recoveryProcedure.name}\`(?, ?, ?)`;
@@ -571,6 +597,37 @@ try {
       [current.recovery_cgpan, "approved", "ECLGS", "scheme-workflow-claim"],
     );
     await testDb.query(call, ["ECLGS", "scheme-workflow-recovery", "current-stage"]);
+    await testDb.query(`
+      CREATE TABLE \`${legacyQuotedPayloadTable}\` (
+        id VARCHAR(191) PRIMARY KEY,
+        \`${sanctionAmountColumn}\` DECIMAL(30,8) NULL,
+        \`${sanctionDateColumn}\` DATE NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+    `);
+    await testDb.execute(
+      "INSERT INTO scheme_master (scheme_code) VALUES (?)",
+      ["ECLGS 6.0"],
+    );
+    await testDb.execute(
+      `INSERT INTO scheme_response_values (id, scheme_code, scheme_version, module_id, status)
+       VALUES (?, ?, 1, ?, 'validating')`,
+      ["collation-stage", "ECLGS 6.0", "scheme-workflow-new-cg-application"],
+    );
+    await testDb.execute(
+      `INSERT INTO \`${legacyQuotedPayloadTable}\` (id, \`${sanctionAmountColumn}\`, \`${sanctionDateColumn}\`)
+       VALUES (?, ?, ?)`,
+      ["collation-stage", 0, "2026-01-01"],
+    );
+    await testDb.query(legacyQuotedPayloadProcedures[0].sql);
+    await assert.rejects(
+      testDb.query("CALL `sp_validate_newcg`(?, ?, ?)", [
+        "ECLGS 6.0",
+        "scheme-workflow-new-cg-application",
+        "collation-stage",
+      ]),
+      (error) => error?.code === "ER_SIGNAL_EXCEPTION" || error?.errno === 1644,
+      "the ECLGS 6.0 rule should run against mixed-collation scheme data instead of failing on comparison",
+    );
     await testDb.query(`
       CREATE TABLE scheme_response_sequences (
         scheme_code VARCHAR(100) PRIMARY KEY,
