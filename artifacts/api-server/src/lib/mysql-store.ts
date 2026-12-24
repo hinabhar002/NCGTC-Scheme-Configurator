@@ -63,6 +63,7 @@ import {
   type NewCgBatchInputRow,
   type NewCgBatchReferences,
 } from "./newcg-batch-validation";
+import { persistMysqlSubmissionBatchFailure } from "./mysql-submission-batch-errors";
 
 export interface SchemeRegistrySnapshot {
   schemes: Array<Record<string, unknown>>;
@@ -3293,6 +3294,8 @@ export async function commitMysqlSubmissionBatch(
   mliId: string,
 ): Promise<MysqlSubmissionBatchCommitResult> {
   const connection = await getPool().getConnection();
+  let rowFailure: { rowId: string; rowNumber: number | null; messages: string[] } | undefined;
+  let activeRow: { rowId: string; rowNumber: number | null; messages: string[] } | undefined;
   try {
     await connection.beginTransaction();
     const [batchRows] = await connection.execute<RowDataPacket[]>(
@@ -3359,15 +3362,33 @@ export async function commitMysqlSubmissionBatch(
     if (recheck.fileIssues.length) throw new Error(`The upload no longer passes file-level checks: ${recheck.fileIssues.join(" ")}`);
     const invalidated = stagedRecords.find((row) => recheck.rowIssues.get(row.id)?.length);
     if (invalidated) {
-      throw new Error(`Row ${invalidated.rowNumber ?? "?"} no longer passes New CG validation. Validate the workbook again.`);
+      const messages = recheck.rowIssues.get(invalidated.id) || [];
+      rowFailure = {
+        rowId: invalidated.id,
+        rowNumber: invalidated.rowNumber ?? null,
+        messages,
+      };
+      throw new Error(
+        `Row ${invalidated.rowNumber ?? "?"} no longer passes New CG validation: ${messages.join(" ") || "Validate the workbook again."}`,
+      );
     }
     const saved: SchemeSubmissionRecord[] = [];
     for (const record of stagedRecords) {
+      activeRow = {
+        rowId: record.id,
+        rowNumber: record.rowNumber ?? null,
+        messages: [],
+      };
       const response = await saveSubmissionOnConnection(connection, record, false);
       if (response.status !== "submitted") {
+        rowFailure = {
+          ...activeRow,
+          messages: response.validationMessages.length ? response.validationMessages : ["The row did not pass server validation."],
+        };
         throw new Error(`Row ${record.rowNumber ?? "?"} failed validation during commit: ${response.validationMessages.join(" ")}`);
       }
       saved.push(response);
+      activeRow = undefined;
     }
     for (const record of saved) {
       await connection.execute(
@@ -3400,6 +3421,24 @@ export async function commitMysqlSubmissionBatch(
     };
   } catch (error) {
     await connection.rollback();
+    const failureMessage = error instanceof Error ? error.message : "The upload could not be committed.";
+    const failedRow = rowFailure || (activeRow
+      ? { ...activeRow, messages: [failureMessage] }
+      : undefined);
+    try {
+      await persistMysqlSubmissionBatchFailure(
+        connection,
+        batchId,
+        mliId,
+        failureMessage,
+        failedRow,
+      );
+    } catch (persistError) {
+      logger.error(
+        { batchId, error: persistError },
+        "Could not persist the failed submission batch validation result",
+      );
+    }
     throw error;
   } finally {
     connection.release();

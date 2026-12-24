@@ -31,6 +31,9 @@ import {
   fromMysqlIndiaDateTime,
   toMysqlIndiaDateTime,
 } from "../artifacts/api-server/src/lib/mysql-system-timestamps.ts";
+import {
+  persistMysqlSubmissionBatchFailure,
+} from "../artifacts/api-server/src/lib/mysql-submission-batch-errors.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
@@ -84,6 +87,43 @@ assert.equal(
   fromMysqlIndiaDateTime(new Date("2026-12-24T16:59:22.626Z")).toISOString(),
   "2026-12-24T11:29:22.626Z",
 );
+
+const persistedFailureQueries = [];
+let fakeBatchState = "validated";
+const fakeFailureConnection = {
+  async beginTransaction() {},
+  async commit() {},
+  async rollback() {},
+  async execute(sql, parameters = []) {
+    if (sql.includes("SELECT status, file_messages")) {
+      return [[{ status: fakeBatchState, file_messages: [] }], []];
+    }
+    if (sql.includes("SELECT validation_messages, validation_status")) {
+      return [[{ validation_messages: [], validation_status: "valid" }], []];
+    }
+    persistedFailureQueries.push({ sql, parameters });
+    if (sql.includes("SET status = 'blocked'")) fakeBatchState = "blocked";
+    return [{ affectedRows: 1 }, []];
+  },
+};
+await persistMysqlSubmissionBatchFailure(
+  fakeFailureConnection,
+  "batch-regression",
+  "mli-regression",
+  "Row 2 failed validation during commit.",
+  {
+    rowId: "row-regression",
+    rowNumber: 2,
+    messages: ["CGPAN must be at most 15 characters.", "MUDRA RESTRUCTURED CGPAN must be at most 20 characters."],
+  },
+);
+assert.equal(fakeBatchState, "blocked", "a failed commit must block the staged batch");
+assert.ok(persistedFailureQueries.some(({ sql }) => sql.includes("SET validation_messages = ?, validation_status = 'invalid'")));
+assert.ok(persistedFailureQueries.some(({ sql }) => sql.includes("SET status = 'failed', validation_remarks = ?")));
+assert.ok(persistedFailureQueries.some(({ parameters }) =>
+  parameters.some((value) => String(value).includes("CGPAN must be at most 15 characters.")) &&
+  parameters.some((value) => String(value).includes("MUDRA RESTRUCTURED CGPAN must be at most 20 characters.")),
+));
 
 const insert = buildMysqlModuleResponseInsert({
   id: "response-1",
@@ -744,6 +784,84 @@ async function runMysqlStartupBackfillIntegration() {
         [fixture.batchId, fixture.rowId, index + 1, fixture.validationStatus, fixture.responseId],
       );
     }
+
+    await testDb.execute(
+      `INSERT INTO scheme_submission_batches
+        (batch_id, scheme_code, scheme_version, module_id, mli_id, source_name, status,
+         file_messages, warning_messages, reference_totals, created_at)
+       VALUES ('batch-error-regression', 'BATCH-ERROR-REGRESSION', 1,
+               'scheme-workflow-new-cg-application', 'error-mli',
+               'validation-error.xlsx', 'validated',
+               JSON_ARRAY(), JSON_ARRAY(), JSON_OBJECT(), ?)`,
+      [summaryDate],
+    );
+    await testDb.execute(
+      `INSERT INTO scheme_response_values
+        (id, response_id, batch_id, test_case_id, scheme_code, scheme_version, module_id,
+         mli_id, channel_type, source_name, \`row_number\`, status, validation_remarks, created_at, updated_at)
+       VALUES ('batch-error-row', NULL, 'batch-error-regression', NULL,
+               'BATCH-ERROR-REGRESSION', 1, 'scheme-workflow-new-cg-application',
+               'error-mli', 'bulkExcel', 'validation-error.xlsx', 2,
+               'validating', NULL, ?, ?)`,
+      [summaryDate, summaryDate],
+    );
+    await testDb.execute(
+      `INSERT INTO scheme_submission_batch_rows
+        (batch_id, row_id, source_row_number, validation_messages, validation_status)
+       VALUES ('batch-error-regression', 'batch-error-row', 2, JSON_ARRAY(), 'valid')`,
+    );
+    const errorConnection = await testDb.getConnection();
+    try {
+      await persistMysqlSubmissionBatchFailure(
+        errorConnection,
+        "batch-error-regression",
+        "error-mli",
+        "Row 2 failed validation during commit.",
+        {
+          rowId: "batch-error-row",
+          rowNumber: 2,
+          messages: [
+            "CGPAN must be at most 15 characters.",
+            "MUDRA RESTRUCTURED CGPAN must be at most 20 characters.",
+          ],
+        },
+      );
+    } finally {
+      errorConnection.release();
+    }
+    const [persistedBatchFailures] = await testDb.execute(
+      `SELECT b.status AS batch_status, b.file_messages,
+              r.validation_status, r.validation_messages,
+              v.status AS stage_status, v.validation_remarks
+         FROM scheme_submission_batches b
+         INNER JOIN scheme_submission_batch_rows r ON r.batch_id = b.batch_id
+         INNER JOIN scheme_response_values v ON v.id = r.row_id AND v.batch_id = r.batch_id
+        WHERE b.batch_id = 'batch-error-regression' AND r.row_id = 'batch-error-row'`,
+    );
+    assert.equal(persistedBatchFailures.length, 1);
+    const persistedFailure = persistedBatchFailures[0];
+    const parseJsonValue = (value) => typeof value === "string" ? JSON.parse(value) : value;
+    assert.equal(persistedFailure.batch_status, "blocked", "a failed commit must block its batch");
+    assert.deepEqual(
+      parseJsonValue(persistedFailure.file_messages),
+      ["Row 2 failed validation during commit."],
+      "the batch must retain the commit failure summary",
+    );
+    assert.equal(persistedFailure.validation_status, "invalid", "the failing staged row must be marked invalid");
+    assert.deepEqual(
+      parseJsonValue(persistedFailure.validation_messages),
+      [
+        "CGPAN must be at most 15 characters.",
+        "MUDRA RESTRUCTURED CGPAN must be at most 20 characters.",
+      ],
+      "every row validation error must remain on the batch row",
+    );
+    assert.equal(persistedFailure.stage_status, "failed");
+    assert.equal(
+      persistedFailure.validation_remarks,
+      "CGPAN must be at most 15 characters.\nMUDRA RESTRUCTURED CGPAN must be at most 20 characters.",
+      "the shared staging row must retain the same error remarks",
+    );
 
     async function assertSubmissionTotalsPersist() {
       const response = await fetch(
