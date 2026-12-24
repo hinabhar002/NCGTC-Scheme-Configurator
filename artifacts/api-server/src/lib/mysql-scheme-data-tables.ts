@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeMysqlTemporalFieldValue } from "./mysql-temporal-values.ts";
 
 export interface MysqlSchemeDataTable {
   name: string;
@@ -167,7 +168,7 @@ export function buildMysqlLegacyInsert(
     const key = String(match["key"]);
     if (!(key in values)) continue;
     columns.push(`\`${column.name}\``);
-    const value = values[key];
+    const value = normalizeMysqlTemporalFieldValue(values[key], column.mysqlType);
     if (value === "" || value === undefined || value === null) {
       parameters.push(null);
     } else if (

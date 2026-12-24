@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { moduleKeyForFlow, mysqlTypeForSchemeField } from "./mysql-module-response-tables.ts";
+import { normalizeMysqlTemporalFieldValue } from "./mysql-temporal-values.ts";
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -149,7 +150,7 @@ export function buildMysqlResponseValueFieldsUpsert(input: {
     parameters: [
       input.id,
       ...moduleFields.map((field) => {
-        const value = input.values[field.fieldKey];
+        const value = normalizeMysqlTemporalFieldValue(input.values[field.fieldKey], field.mysqlType);
         if (value === undefined || value === null || value === "") return null;
         return typeof value === "object" ? JSON.stringify(value) : value;
       }),

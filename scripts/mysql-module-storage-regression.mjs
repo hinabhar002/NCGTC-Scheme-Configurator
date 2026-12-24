@@ -39,6 +39,7 @@ const schemes = [
     fields: [
       { key: "cgpan", type: "Text", flow: "New CG Application" },
       { key: "sanctionAmount", type: "Currency", flow: "New CG Application" },
+      { key: "sanctionedAt", type: "DateTime", flow: "New CG Application" },
       { key: "cgpan", type: "Text", flow: "Claim" },
     ],
   },
@@ -80,7 +81,11 @@ const insert = buildMysqlModuleResponseInsert({
   mliId: "mli-1",
   cgpan: "CGPAN-ECLGS-2026-000001",
   channelType: "form",
-  values: { cgpan: "CGPAN-ECLGS-2026-000001", sanctionAmount: 250000 },
+  values: {
+    cgpan: "CGPAN-ECLGS-2026-000001",
+    sanctionAmount: 250000,
+    sanctionedAt: "2026-04-10T10:30:00.000Z",
+  },
   validationMessages: [],
   status: "submitted",
   submittedAt: "2026-12-22T10:00:00.000Z",
@@ -90,6 +95,7 @@ assert.equal(insert.tableName, "newcg_response");
 assert.ok(insert.sql.startsWith("INSERT INTO `newcg_response`"));
 assert.ok(insert.parameters.includes("CGPAN-ECLGS-2026-000001"));
 assert.ok(insert.parameters.includes(250000));
+assert.ok(insert.parameters.includes("2026-04-10 10:30:00.000"));
 
 const responseValueFields = collectMysqlResponseValueFields(schemes);
 const responseValuesSql = mysqlResponseValuesTableSql();
@@ -116,7 +122,11 @@ const valueInsert = buildMysqlResponseValueInsert({
   mliId: "mli-1",
   channelType: "form",
   status: "staged",
-  values: { cgpan: "CGPAN-ECLGS-2026-000001", sanctionAmount: 250000 },
+  values: {
+    cgpan: "CGPAN-ECLGS-2026-000001",
+    sanctionAmount: 250000,
+    sanctionedAt: "2026-04-10T10:30:00.000Z",
+  },
   fields: collectMysqlResponseValueFields([{ ...schemes[0], versionNumber: 3 }]),
 });
 assert.match(valueInsert.sql, /INSERT INTO `scheme_response_values`/);
@@ -126,12 +136,17 @@ const stagedFields = buildMysqlResponseValueFieldsUpsert({
   schemeCode: "ECLGS",
   schemeVersion: 3,
   moduleId: "scheme-workflow-new-cg-application",
-  values: { cgpan: "CGPAN-ECLGS-2026-000001", sanctionAmount: 250000 },
+  values: {
+    cgpan: "CGPAN-ECLGS-2026-000001",
+    sanctionAmount: 250000,
+    sanctionedAt: "2026-04-10T10:30:00.000Z",
+  },
   fields: collectMysqlResponseValueFields([{ ...schemes[0], versionNumber: 3 }]),
 });
 assert.equal(stagedFields.tableName, newCgValueTable);
 assert.ok(stagedFields.parameters.includes("CGPAN-ECLGS-2026-000001"));
 assert.ok(stagedFields.parameters.includes(250000));
+assert.ok(stagedFields.parameters.includes("2026-04-10 10:30:00.000"));
 
 const masters = collectMysqlPhysicalMasters(
   [{

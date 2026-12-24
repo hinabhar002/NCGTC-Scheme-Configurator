@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeMysqlTemporalFieldValue } from "./mysql-temporal-values.ts";
 
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -194,7 +195,7 @@ export function buildMysqlModuleResponseInsert(
     record.createdAt,
   ];
   for (const field of moduleFields) {
-    const value = record.values[field.fieldKey];
+    const value = normalizeMysqlTemporalFieldValue(record.values[field.fieldKey], field.mysqlType);
     if (value === undefined || value === null || value === "") {
       values.push(null);
     } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value instanceof Date) {
