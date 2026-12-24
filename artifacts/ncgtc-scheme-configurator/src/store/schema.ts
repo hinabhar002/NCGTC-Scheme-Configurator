@@ -125,6 +125,7 @@ export interface SchemeModuleValidation {
   failureMessage: string;
   conditions: SchemeModuleValidationCondition[];
   queryText?: string;
+  assumptions?: string[];
 }
 
 export interface SchemeMasterValue {

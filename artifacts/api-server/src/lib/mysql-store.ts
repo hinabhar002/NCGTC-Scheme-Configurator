@@ -604,6 +604,7 @@ export async function initializeMysqlStore(): Promise<void> {
       failure_message TEXT NOT NULL,
       query_text LONGTEXT NULL,
       conditions JSON NOT NULL,
+      assumptions JSON NULL,
       display_order INT NOT NULL,
       PRIMARY KEY (scheme_code, rule_id),
       KEY idx_module_validation_target (scheme_code, module_id, display_order)
@@ -723,6 +724,9 @@ export async function initializeMysqlStore(): Promise<void> {
   );
   if (queryTextColumn.length === 0) {
     await db.query("ALTER TABLE scheme_module_validations ADD COLUMN query_text LONGTEXT NULL AFTER failure_message");
+  }
+  if (!await tableHasColumn(db, "scheme_module_validations", "assumptions")) {
+    await db.query("ALTER TABLE scheme_module_validations ADD COLUMN assumptions JSON NULL AFTER conditions");
   }
   const [customValidationColumn] = await db.query<RowDataPacket[]>(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -1762,8 +1766,8 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
       for (const [order, rule] of moduleValidations.entries()) {
         await connection.execute(
           `INSERT INTO scheme_module_validations
-            (scheme_code, rule_id, module_id, rule_name, failure_message, query_text, conditions, display_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            (scheme_code, rule_id, module_id, rule_name, failure_message, query_text, conditions, assumptions, display_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             code,
             String(rule["id"] || `rule-${order + 1}`),
@@ -1772,6 +1776,7 @@ export async function writeSchemeRegistry(snapshot: SchemeRegistrySnapshot, acto
             String(rule["failureMessage"] || ""),
             String(rule["queryText"] || "").trim() || null,
             JSON.stringify(Array.isArray(rule["conditions"]) ? rule["conditions"] : []),
+            Array.isArray(rule["assumptions"]) ? JSON.stringify(rule["assumptions"]) : null,
             order,
           ],
         );

@@ -350,6 +350,35 @@ async function runMysqlStartupBackfillIntegration() {
       versionDate: "2026-12-22",
       values: [{ code: "LEGACY", label: "Legacy category", active: true }],
     }],
+    moduleValidations: [
+      {
+        id: "stored-assumptions",
+        moduleId: "scheme-workflow-claim",
+        name: "Block a flagged category",
+        failureMessage: "This category is blocked.",
+        conditions: [{
+          id: "flagged-category",
+          kind: "currentField",
+          fieldKey: "category",
+          operator: "equals",
+          value: "BLOCKED",
+        }],
+        assumptions: ["The category field contains the exact value to check."],
+      },
+      {
+        id: "legacy-rule-without-assumptions",
+        moduleId: "scheme-workflow-claim",
+        name: "Block a legacy sentinel",
+        failureMessage: "This legacy value is blocked.",
+        conditions: [{
+          id: "legacy-sentinel",
+          kind: "currentField",
+          fieldKey: "category",
+          operator: "equals",
+          value: "ALSO-BLOCKED",
+        }],
+      },
+    ],
   };
   const changedScheme = {
     ...originalScheme,
@@ -394,6 +423,38 @@ async function runMysqlStartupBackfillIntegration() {
 
     api = await startApi(database, emptyEnvFile);
     await putRegistry(api, originalScheme);
+    const initialRegistryResponse = await fetch(`${api.baseUrl}/scheme-registry`);
+    assert.equal(initialRegistryResponse.status, 200);
+    const initialRegistry = await initialRegistryResponse.json();
+    const savedRules = initialRegistry.schemes[0].moduleValidations;
+    assert.deepEqual(
+      savedRules.find((rule) => rule.id === "stored-assumptions").assumptions,
+      ["The category field contains the exact value to check."],
+      "saved module-rule assumptions must be returned by the registry API",
+    );
+    assert.equal(
+      Object.hasOwn(savedRules.find((rule) => rule.id === "legacy-rule-without-assumptions"), "assumptions"),
+      false,
+      "legacy rules without assumptions must remain readable without fabricated metadata",
+    );
+    const [storedAssumptionRows] = await testDb.execute(
+      "SELECT rule_id, assumptions FROM scheme_module_validations WHERE scheme_code = ? ORDER BY rule_id",
+      ["STORAGE-REGRESSION"],
+    );
+    const storedAssumptions = new Map(storedAssumptionRows.map((row) => [
+      String(row.rule_id),
+      typeof row.assumptions === "string" ? JSON.parse(row.assumptions) : row.assumptions,
+    ]));
+    assert.deepEqual(
+      storedAssumptions.get("stored-assumptions"),
+      ["The category field contains the exact value to check."],
+      "assumptions must also be written to the relational rule table",
+    );
+    assert.equal(
+      storedAssumptions.get("legacy-rule-without-assumptions"),
+      null,
+      "existing rules with no assumptions should store a nullable metadata value",
+    );
     await submit(api, oldResponseId, { amount: 250000, category: "LEGACY" });
 
     const [initialTypedRows] = await testDb.execute(
@@ -425,6 +486,14 @@ async function runMysqlStartupBackfillIntegration() {
 
     // A fresh API process reruns initialization and backfills from each response's saved scheme version.
     api = await startApi(database, emptyEnvFile);
+    const restartedRegistryResponse = await fetch(`${api.baseUrl}/scheme-registry`);
+    assert.equal(restartedRegistryResponse.status, 200);
+    const restartedRegistry = await restartedRegistryResponse.json();
+    assert.deepEqual(
+      restartedRegistry.schemes[0].moduleValidations.find((rule) => rule.id === "stored-assumptions").assumptions,
+      ["The category field contains the exact value to check."],
+      "assumptions must survive a scheme edit and API restart",
+    );
     const [oldTypedAfterRestart] = await testDb.execute(
       `SELECT \`${legacyAmountColumn}\` AS amount, \`${currentAmountColumn}\` AS updated_amount
        FROM \`${moduleTable}\` WHERE response_id = ?`,

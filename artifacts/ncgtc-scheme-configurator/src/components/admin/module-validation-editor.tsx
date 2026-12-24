@@ -87,6 +87,7 @@ function newRule(modules: ValidationModule[]): SchemeModuleValidation {
     failureMessage: 'This submission does not meet the configured module validation.',
     conditions: [],
     queryText: '',
+    assumptions: [],
   };
 }
 
@@ -163,6 +164,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
     moduleId: editing?.moduleId,
     queryText: editing?.queryText || '',
     failureMessage: editing?.failureMessage || '',
+    assumptions: JSON.stringify(editing?.assumptions || []),
     businessRule,
   });
   draftContextRef.current = {
@@ -171,6 +173,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
     moduleId: editing?.moduleId,
     queryText: editing?.queryText || '',
     failureMessage: editing?.failureMessage || '',
+    assumptions: JSON.stringify(editing?.assumptions || []),
     businessRule,
   };
   const [moduleTestResult, setModuleTestResult] = useState<{ signature: string; result: SchemeModuleValidationTestResult | { outcome: 'error'; message: string } } | null>(null);
@@ -387,6 +390,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
       name: editing.name.trim(),
       failureMessage: editing.failureMessage.trim(),
       ...(queryMode ? { queryText: editing.queryText?.trim() || '' } : {}),
+      assumptions: (editing.assumptions || []).map((assumption) => assumption.trim()).filter(Boolean),
       conditions: editing.conditions.map((condition) => ({
         ...condition,
         value: condition.value?.trim() || undefined,
@@ -442,6 +446,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
       moduleId: requested.moduleId,
       queryText: requested.queryText || '',
       failureMessage: requested.failureMessage || '',
+      assumptions: JSON.stringify(requested.assumptions || []),
       businessRule: businessRule.trim(),
     };
     setDraftNote(null);
@@ -469,6 +474,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
         latestContext.moduleId !== requestedContext.moduleId ||
         latestContext.queryText !== requestedContext.queryText ||
         latestContext.failureMessage !== requestedContext.failureMessage ||
+        latestContext.assumptions !== requestedContext.assumptions ||
         latestContext.businessRule.trim() !== requestedContext.businessRule
       ) return;
       if (draft.status !== 'drafted') {
@@ -485,6 +491,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
             name: current.name.trim() ? current.name : draft.ruleName || '',
             queryText: draft.queryText || '',
             failureMessage: draft.failureMessage || current.failureMessage,
+            assumptions: draft.assumptions,
           }
         : current);
       const assumptions = draft.assumptions.length
@@ -499,6 +506,7 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
         latestContext.moduleId !== requestedContext.moduleId ||
         latestContext.queryText !== requestedContext.queryText ||
         latestContext.failureMessage !== requestedContext.failureMessage ||
+        latestContext.assumptions !== requestedContext.assumptions ||
         latestContext.businessRule.trim() !== requestedContext.businessRule
       ) return;
       const detail = (error as { data?: { error?: string } } | null)?.data?.error;
@@ -578,6 +586,14 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                         {rule.conditions.map((condition) => <li key={condition.id}>{describeCondition(condition, modules)}</li>)}
                       </ul>
                     )}
+                    {rule.assumptions?.length ? (
+                      <div className="mt-2 rounded-md bg-indigo-50 px-3 py-2 text-xs leading-5 text-indigo-950" data-testid={`text-module-validation-assumptions-${rule.id}`}>
+                        <p className="font-semibold">AI assumptions</p>
+                        <ul className="mt-1 list-disc space-y-1 pl-5">
+                          {rule.assumptions.map((assumption, index) => <li key={`${rule.id}-assumption-${index}`}>{assumption}</li>)}
+                        </ul>
+                      </div>
+                    ) : null}
                     <p className="mt-2 text-xs text-rose-700">Blocks with: {rule.failureMessage}</p>
                   </div>
                   <div className="flex gap-1">
@@ -957,6 +973,22 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                 )}
               </div>
 
+              <div>
+                <Label htmlFor="module-validation-assumptions">AI assumptions</Label>
+                <Textarea
+                  id="module-validation-assumptions"
+                  maxLength={4000}
+                  value={(editing.assumptions || []).join('\n')}
+                  onChange={(event) => setEditing({
+                    ...editing,
+                    assumptions: event.target.value.split('\n'),
+                  })}
+                  placeholder="One assumption per line"
+                  className="mt-1.5 min-h-20"
+                  data-testid="input-module-validation-assumptions"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">Review and edit the assumptions used to draft this rule.</p>
+              </div>
               <div>
                 <Label htmlFor="module-validation-message">Block message</Label>
                 <Textarea id="module-validation-message" maxLength={2000} value={editing.failureMessage} onChange={(event) => setEditing({ ...editing, failureMessage: event.target.value })} placeholder="This response does not meet the scheme requirement." className="mt-1.5 min-h-20" />
