@@ -4,6 +4,7 @@ import { processDueSchedules } from "./routes/report-schedules";
 import { config as loadEnv } from "dotenv";
 import { resolve } from "node:path";
 import { closeMysqlStore, initializeMysqlStore } from "./lib/mysql-store";
+import { initializeReplitAuthStore } from "./lib/replit-auth";
 
 loadEnv({ path: process.env["DOTENV_CONFIG_PATH"] || resolve(process.cwd(), "../../.env") });
 
@@ -24,6 +25,15 @@ if (Number.isNaN(port) || port <= 0) {
 if (process.env["DATA_STORE"] === "mysql") {
   await initializeMysqlStore();
   logger.info("Local MySQL schema and connection are ready");
+}
+
+if (process.env["REPL_ID"] && process.env["DATABASE_URL"]) {
+  try {
+    await initializeReplitAuthStore();
+    logger.info("Replit Auth session storage is ready");
+  } catch (error) {
+    logger.error({ err: error }, "Replit Auth session storage is unavailable; staff sign-in will fail closed");
+  }
 }
 
 // The Replit preview proxy must reach the server, so only a computer-local MySQL run is limited to loopback.

@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
+import authRouter from "./auth";
 import apiSandboxRouter from "./api-sandbox";
 import schemesRouter from "./schemes";
 import reportSchedulesRouter from "./report-schedules";
@@ -12,6 +13,7 @@ import schemeRegistryRouter from "./scheme-registry";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(authRouter);
 router.use(schemeRegistryRouter);
 router.use(apiSandboxRouter);
 router.use(schemesRouter);

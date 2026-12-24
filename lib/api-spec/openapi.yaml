@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: auth
+    description: Replit OIDC authentication
   - name: submissions
     description: Scheme submissions and upload-batch validation
   - name: scheme-registry
@@ -20,6 +22,8 @@ paths:
       operationId: draftSchemeModuleValidation
       tags: [scheme-registry]
       summary: Draft a module validation query from a business rule
+      security:
+        - ReplitSessionCookie: []
       requestBody:
         required: true
         content:
@@ -36,11 +40,49 @@ paths:
         "400":
           description: No safe query could be drafted
         "403":
-          description: Drafting is not allowed for this request
+          description: The authenticated user is not on the staff allowlist
+        "401":
+          description: A verified session is required
         "429":
           description: Too many drafting requests
         "503":
           description: AI access is not configured
+  /auth/user:
+    get:
+      operationId: getCurrentAuthUser
+      tags: [auth]
+      summary: Return the signed-in Replit account and staff access status
+      responses:
+        "200":
+          description: Current user or null when signed out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentAuthUser"
+  /login:
+    get:
+      operationId: startReplitLogin
+      tags: [auth]
+      summary: Start the Replit OIDC sign-in flow
+      responses:
+        "302":
+          description: Redirect to Replit sign-in
+  /callback:
+    get:
+      operationId: completeReplitLogin
+      tags: [auth]
+      summary: Complete the Replit OIDC sign-in flow
+      responses:
+        "302":
+          description: Redirect to the configurator
+  /logout:
+    get:
+      operationId: logoutReplitUser
+      tags: [auth]
+      summary: End the current Replit session
+      responses:
+        "302":
+          description: Redirect to the signed-out destination
   /scheme-registry/module-validation-test:
     post:
       operationId: testSchemeModuleValidation
@@ -299,7 +341,30 @@ paths:
         "404":
           description: Staged upload was not found or can no longer be cancelled
 components:
+  securitySchemes:
+    ReplitSessionCookie:
+      type: apiKey
+      in: cookie
+      name: sid
   schemas:
+    CurrentAuthUser:
+      type: object
+      properties:
+        user:
+          oneOf:
+            - $ref: "#/components/schemas/AuthUser"
+            - type: "null"
+      required: [user]
+    AuthUser:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: ["string", "null"] }
+        firstName: { type: ["string", "null"] }
+        lastName: { type: ["string", "null"] }
+        profileImageUrl: { type: ["string", "null"] }
+        isStaff: { type: boolean }
+      required: [id, email, firstName, lastName, profileImageUrl, isStaff]
     HealthStatus:
       type: object
       properties:

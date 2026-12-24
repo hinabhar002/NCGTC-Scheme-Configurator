@@ -30,12 +30,11 @@ import { moduleValidationTestUnavailableReason } from "../lib/module-validation-
 
 import {
   draftModuleValidation,
-  draftingUnavailableReason,
   DraftingNotConfiguredError,
 } from "../lib/module-validation-draft";
+import { isNcgctStaffAccount, reserveDraftRequest } from "../lib/replit-auth";
 
 const router: IRouter = Router();
-const recentDraftRequests: number[] = [];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -55,7 +54,7 @@ function parseSnapshot(value: unknown): SchemeRegistrySnapshot | null {
   };
 }
 
-// Browsers omit Origin on same-origin GET requests, which is how the Replit preview calls the API.
+// Existing local validation tools use origin checks as a preview/local safeguard.
 function requestOrigin(req: { get(name: string): string | undefined }): string | undefined {
   return req.get("origin") ?? req.get("referer");
 }
@@ -116,9 +115,17 @@ router.post("/scheme-registry/module-validation-preview", async (req, res): Prom
 });
 
 router.post("/scheme-registry/module-validation-draft", async (req, res): Promise<void> => {
-  const unavailableReason = draftingUnavailableReason(requestOrigin(req));
-  if (unavailableReason) {
-    res.status(403).json({ error: unavailableReason });
+  if (req.header("authorization")) {
+    res.status(401).json({ error: "Bearer credentials cannot access staff-only AI drafting." });
+    return;
+  }
+  if (!req.isAuthenticated()) {
+    res.status(401).json({ error: "A verified NCGTC staff session is required to draft validation rules." });
+    return;
+  }
+  const staffUserId = req.user.id;
+  if (!isNcgctStaffAccount(staffUserId)) {
+    res.status(403).json({ error: "This Replit account is not approved for NCGTC staff drafting." });
     return;
   }
   const parsed = DraftSchemeModuleValidationBody.safeParse(req.body);
@@ -131,13 +138,18 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
     res.status(400).json({ error: "Describe the rule in at least five non-space characters." });
     return;
   }
-  const now = Date.now();
-  while (recentDraftRequests.length && now - recentDraftRequests[0] > 60_000) recentDraftRequests.shift();
-  if (recentDraftRequests.length >= 10) {
+  let requestReserved: boolean;
+  try {
+    requestReserved = await reserveDraftRequest(staffUserId);
+  } catch (error) {
+    req.log.error({ err: error }, "Module validation draft rate limiting is unavailable");
+    res.status(503).json({ error: "AI drafting is temporarily unavailable. Try again later." });
+    return;
+  }
+  if (!requestReserved) {
     res.status(429).json({ error: "Too many drafting requests. Wait a minute and try again." });
     return;
   }
-  recentDraftRequests.push(now);
   try {
     const draft = await draftModuleValidation(parsed.data.scheme, parsed.data.moduleId, businessRule);
     res.json(DraftSchemeModuleValidationResponse.parse(draft));

@@ -26,23 +26,6 @@ export type ModuleValidationDraft =
 
 export class DraftingNotConfiguredError extends Error {}
 
-/** Returns why drafting must be refused for this request, or null when it is allowed. */
-export function draftingUnavailableReason(origin: string | undefined): string | null {
-  // The admin workspace has no server-side sign-in, so a published app must not expose a paid AI call.
-  if (process.env["NODE_ENV"] === "production") {
-    return "AI rule drafting is turned off in the published app.";
-  }
-  try {
-    const url = new URL(origin || "");
-    const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    const replitPreview = url.protocol === "https:" && url.hostname === process.env["REPLIT_DEV_DOMAIN"];
-    if (local || replitPreview) return null;
-  } catch {
-    // A missing or malformed origin is refused below.
-  }
-  return "AI rule drafting can only be requested from the configurator.";
-}
-
 function createClient(): OpenAI {
   const managedKey = process.env["AI_INTEGRATIONS_OPENAI_API_KEY"];
   const managedUrl = process.env["AI_INTEGRATIONS_OPENAI_BASE_URL"];

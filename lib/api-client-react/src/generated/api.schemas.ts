@@ -5,6 +5,23 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface AuthUser {
+  id: string;
+  /** @nullable */
+  email: string | null;
+  /** @nullable */
+  firstName: string | null;
+  /** @nullable */
+  lastName: string | null;
+  /** @nullable */
+  profileImageUrl: string | null;
+  isStaff: boolean;
+}
+
+export interface CurrentAuthUser {
+  user: AuthUser | null;
+}
+
 export interface HealthStatus {
   status: string;
 }

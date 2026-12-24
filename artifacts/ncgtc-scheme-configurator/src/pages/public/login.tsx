@@ -1,13 +1,14 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useRoute } from 'wouter';
 import { ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { startStaffSession } from '@/lib/demo-auth';
+import { endStaffSession, startStaffSession } from '@/lib/demo-auth';
 import { startMliSession } from '@/lib/mli-auth';
 import { startHelpdeskSession } from '@/lib/helpdesk-auth';
 import { useStore } from '@/store';
+import { useAuth } from '@workspace/replit-auth-web';
 
 type PortalKey = 'mli' | 'ncgtc-staff' | 'it-helpdesk';
 
@@ -33,23 +34,32 @@ export default function Login() {
   const [, params] = useRoute('/login/:portal');
   const [, setLocation] = useLocation();
   const { mlis } = useStore();
+  const auth = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [mliRole, setMliRole] = useState<'Creator' | 'Approver'>('Creator');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() =>
+    new URLSearchParams(window.location.search).get('authError') === 'sign_in_failed'
+      ? 'Sign-in could not be completed. Please try again.'
+      : '',
+  );
   const portalParam = params?.portal;
   const portal = portalParam && portalParam in portalCopy ? portalParam as PortalKey : 'ncgtc-staff';
   const copy = useMemo(() => portalCopy[portal], [portal]);
 
+  useEffect(() => {
+    if (portal !== 'ncgtc-staff' || auth.isLoading) return;
+    if (auth.user?.isStaff) {
+      startStaffSession();
+      setLocation('/admin');
+    } else {
+      endStaffSession();
+    }
+  }, [auth.isLoading, auth.user, portal, setLocation]);
+
   function submit(event: FormEvent) {
     event.preventDefault();
     setError('');
-
-    if (portal === 'ncgtc-staff' && username.trim() === '123' && password === '123') {
-      startStaffSession();
-      setLocation('/admin');
-      return;
-    }
 
     if (portal === 'mli') {
       const mli = mlis.find((item) => item.status === 'active' && item.mliCode === username.trim());
@@ -67,9 +77,7 @@ export default function Login() {
     }
 
     setError(
-      portal === 'ncgtc-staff'
-        ? 'Incorrect username or password. Use the demo credentials 123 / 123.'
-        : portal === 'mli'
+      portal === 'mli'
           ? 'MLI access could not be verified. Use an active MLI ID and the demo password shown below.'
           : portal === 'it-helpdesk'
             ? 'Incorrect username or password. Use the demo helpdesk credentials shown below.'
@@ -96,7 +104,31 @@ export default function Login() {
               <p className="mt-2 text-xs leading-5 text-slate-500">{copy.description}</p>
             </div>
 
-            <form onSubmit={submit} className="mt-7 space-y-4">
+            {portal === 'ncgtc-staff' ? (
+              <div className="mt-7 space-y-4">
+                {auth.isLoading ? (
+                  <p className="text-center text-sm text-slate-500">Checking your sign-in…</p>
+                ) : auth.user?.isStaff ? (
+                  <p className="text-center text-sm text-slate-500">Staff access verified. Opening the workspace…</p>
+                ) : auth.user ? (
+                  <div className="space-y-3">
+                    <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
+                      This account is not approved for NCGTC staff access. Share this account ID with an administrator to request access.
+                    </p>
+                    <p className="break-all rounded-md bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-600">Account ID: {auth.user.id}</p>
+                    <Button type="button" variant="outline" onClick={auth.logout} className="w-full">Sign out</Button>
+                  </div>
+                ) : (
+                  <>
+                    {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
+                    <Button type="button" onClick={auth.login} className="h-11 w-full gap-2 rounded-none bg-sky-500 text-white hover:bg-sky-600">
+                      <LockKeyhole className="h-4 w-4" />Continue with secure sign-in
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={submit} className="mt-7 space-y-4">
                {portal === 'mli' && (
                  <label className="block">
                    <span className="text-xs font-medium text-slate-600">Portal role</span>
@@ -114,13 +146,13 @@ export default function Login() {
                 <span className="text-xs font-medium text-slate-600">Password</span>
                 <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" className="mt-1.5 h-10 rounded-none border-0 border-b border-slate-300 bg-transparent px-0 shadow-none focus-visible:border-primary focus-visible:ring-0" />
               </label>
-               {portal === 'ncgtc-staff' && <p className="text-[11px] leading-5 text-slate-500">Demo credentials: <strong className="text-slate-700">123</strong> username and <strong className="text-slate-700">123</strong> password.</p>}
                {portal === 'mli' && <p className="text-[11px] leading-5 text-slate-500">Demo access: MLI ID <strong className="text-slate-700">{mlis[0]?.mliCode || '1001'}</strong> and password <strong className="text-slate-700">123</strong>.</p>}
                 {portal === 'it-helpdesk' && <p className="text-[11px] leading-5 text-slate-500">Demo access: username <strong className="text-slate-700">helpdesk</strong> and password <strong className="text-slate-700">123</strong>.</p>}
               {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
               <Button type="submit" className="mt-2 h-11 w-full gap-2 rounded-none bg-sky-500 text-white hover:bg-sky-600"><LockKeyhole className="h-4 w-4" />Sign in</Button>
-            </form>
-            <button type="button" onClick={() => setError('Please contact the NCGTC helpdesk to reset access.')} className="mt-4 block w-full text-center text-xs text-sky-600 hover:underline">Forgot Password?</button>
+              </form>
+            )}
+            {portal !== 'ncgtc-staff' && <button type="button" onClick={() => setError('Please contact the NCGTC helpdesk to reset access.')} className="mt-4 block w-full text-center text-xs text-sky-600 hover:underline">Forgot Password?</button>}
           </div>
           <div className="mt-5 text-center text-[11px] leading-5 text-slate-600">
             <p>Copyright © {new Date().getFullYear()} NCGTC Ltd.</p>

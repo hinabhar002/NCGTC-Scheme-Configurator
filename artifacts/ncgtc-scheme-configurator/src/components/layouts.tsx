@@ -2,8 +2,9 @@ import { Link, useLocation } from 'wouter';
 import { ReactNode, useEffect, useState } from 'react';
 import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2, Database, ChevronDown, LogIn, LogOut } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
-import { endStaffSession, hasStaffSession } from '@/lib/demo-auth';
+import { endStaffSession } from '@/lib/demo-auth';
 import { endHelpdeskSession, getHelpdeskSession } from '@/lib/helpdesk-auth';
+import { useAuth } from '@workspace/replit-auth-web';
 
 function LoginMenu() {
   const [open, setOpen] = useState(false);
@@ -64,14 +65,13 @@ export function PublicLayout({ children }: { children: ReactNode }) {
 export function AdminLayout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const [, setLocation] = useLocation();
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const auth = useAuth();
   useEffect(() => {
-    if (hasStaffSession()) {
-      setIsAuthenticated(true);
-    } else {
+    if (!auth.isLoading && !auth.user?.isStaff) {
+      endStaffSession();
       setLocation('/login/ncgtc-staff');
     }
-  }, [setLocation]);
+  }, [auth.isLoading, auth.user, setLocation]);
 
   const navItems = [
     { href: '/admin', label: 'Scheme catalogue', icon: BookOpen },
@@ -90,7 +90,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/api-collection', label: 'API collection', icon: Code2 },
   ];
 
-  if (!isAuthenticated) return null;
+  if (auth.isLoading || !auth.user?.isStaff) return null;
 
   return (
     <div className="min-h-[100dvh] flex bg-muted/30">
@@ -128,7 +128,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               <span className="text-xs text-muted-foreground">System Administrator</span>
             </div>
           </div>
-           <button type="button" onClick={() => { endStaffSession(); setLocation('/login/ncgtc-staff'); }} className="mt-2 flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-destructive"><LogOut className="h-3.5 w-3.5" />Sign out</button>
+            <button type="button" onClick={() => { endStaffSession(); auth.logout(); }} className="mt-2 flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-destructive"><LogOut className="h-3.5 w-3.5" />Sign out</button>
         </div>
       </aside>
 

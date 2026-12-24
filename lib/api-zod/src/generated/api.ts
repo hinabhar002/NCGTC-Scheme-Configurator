@@ -68,6 +68,39 @@ export const DraftSchemeModuleValidationResponse = zod.object({
 
 
 /**
+ * @summary Return the signed-in Replit account and staff access status
+ */
+export const GetCurrentAuthUserResponse = zod.object({
+  "user": zod.union([zod.object({
+  "id": zod.string(),
+  "email": zod.string().nullable(),
+  "firstName": zod.string().nullable(),
+  "lastName": zod.string().nullable(),
+  "profileImageUrl": zod.string().nullable(),
+  "isStaff": zod.boolean()
+}),zod.null()])
+})
+
+
+/**
+ * @summary Start the Replit OIDC sign-in flow
+ */
+export const StartReplitLoginResponse = zod.void()
+
+
+/**
+ * @summary Complete the Replit OIDC sign-in flow
+ */
+export const CompleteReplitLoginResponse = zod.void()
+
+
+/**
+ * @summary End the current Replit session
+ */
+export const LogoutReplitUserResponse = zod.void()
+
+
+/**
  * @summary Test a draft module validation with sample values
  */
 
