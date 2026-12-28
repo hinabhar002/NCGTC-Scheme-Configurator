@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Check,
   ClipboardCheck,
+  Download,
   FileCheck2,
   FileWarning,
   History,
@@ -33,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency, Scheme } from '@/store/schema';
 import { fetchSubmissionTotals } from '@/data/api-collection';
+import { downloadMliSchemeSubmissionReport } from '@/data/scheme-submission-report';
 import type { SubmissionSummaryRow } from '@workspace/api-client-react';
 import { getReportsForScheme } from '@/data/report-catalog';
 import { useAuth } from '@workspace/replit-auth-web';
@@ -1420,6 +1422,9 @@ function SubmissionsModule() {
   const [filter, setFilter] = useState('all');
   const [selectedSubmission, setSelectedSubmission] = useState<import('@/store/schema').SchemeSubmission | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [reportSchemeCode, setReportSchemeCode] = useState('');
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false);
+  const [reportMessage, setReportMessage] = useState('');
 
   useEffect(() => {
     void refreshSubmissions().catch((error: unknown) => {
@@ -1451,10 +1456,52 @@ function SubmissionsModule() {
       || (filter.startsWith('module:') && `${item.schemeCode}::${item.moduleId}` === filter.slice('module:'.length));
     return matchesFilter && `${item.schemeCode} ${scheme?.name || ''} ${item.moduleId} ${item.cgpan || ''} ${item.mliId || ''} ${item.sourceName || ''} ${item.status}`.toLowerCase().includes(query.toLowerCase());
   });
+  const selectedReportScheme = schemes.find((scheme) => scheme.code === reportSchemeCode);
+  const downloadReport = async () => {
+    if (!selectedReportScheme) return;
+    setIsDownloadingReport(true);
+    setReportMessage('');
+    setLoadError('');
+    try {
+      const count = await downloadMliSchemeSubmissionReport(selectedReportScheme, mlis);
+      setReportMessage(count
+        ? `Downloaded ${count.toLocaleString('en-IN')} committed MLI submission${count === 1 ? '' : 's'}.`
+        : 'No committed MLI submissions were found for this scheme.');
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Could not download the MLI submission report.');
+    } finally {
+      setIsDownloadingReport(false);
+    }
+  };
 
   return (
     <>
       <SubmissionTotalsPanel schemes={schemes} />
+      <Card className="mb-5 border-slate-200 shadow-sm">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Download MLI submissions</CardTitle>
+          <p className="text-xs text-slate-500">Choose a scheme to export every committed MLI response, including its generated CGPAN and saved fields.</p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <select
+              aria-label="Choose a scheme for the MLI report"
+              data-testid="select-mli-report-scheme"
+              value={reportSchemeCode}
+              onChange={(event) => { setReportSchemeCode(event.target.value); setReportMessage(''); }}
+              className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800"
+            >
+              <option value="">Select a scheme</option>
+              {schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} — {scheme.name}</option>)}
+            </select>
+            <Button type="button" data-testid="button-download-mli-report" onClick={() => void downloadReport()} disabled={!selectedReportScheme || isDownloadingReport} className="gap-2">
+              <Download className="h-4 w-4" />{isDownloadingReport ? 'Preparing report…' : 'Download Excel report'}
+            </Button>
+          </div>
+          <p className="text-xs text-slate-500">Failed or unsubmitted staged uploads are excluded. This workspace is open without sign-in, so anyone who can open this page can download the selected scheme’s MLI response data.</p>
+          {reportMessage && <p role="status" data-testid="status-mli-report-download" className="text-xs font-medium text-emerald-700">{reportMessage}</p>}
+        </CardContent>
+      </Card>
       <div className="mb-6 grid gap-4 md:grid-cols-3">
         <Metric label="Total submissions" value={submissions.length.toString()} detail="Click to view all responses" icon={ClipboardCheck} onClick={() => setFilter('all')} />
         <Metric label="Form entries" value={submissions.filter((item) => item.channelType === 'form').length.toString()} detail="Click to show form submissions" icon={FileCheck2} tone="green" onClick={() => setFilter('form')} />

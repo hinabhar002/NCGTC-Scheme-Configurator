@@ -421,6 +421,50 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
+ * Returns saved response records. Use limit and offset to page through all records; mliOnly restricts results to submissions with an assigned MLI.
+ * @summary List stored scheme responses
+ */
+export const listSchemeSubmissionsQueryMliOnlyDefault = `false`;
+export const listSchemeSubmissionsQueryLimitDefault = 1000;
+export const listSchemeSubmissionsQueryLimitMax = 1000;
+
+export const listSchemeSubmissionsQueryOffsetDefault = 0;
+export const listSchemeSubmissionsQueryOffsetMin = 0;
+
+
+
+export const ListSchemeSubmissionsQueryParams = zod.object({
+  "schemeCode": zod.coerce.string().optional(),
+  "mliId": zod.coerce.string().optional(),
+  "moduleId": zod.coerce.string().optional(),
+  "status": zod.coerce.string().optional(),
+  "mliOnly": zod.enum(['true', 'false']).default(listSchemeSubmissionsQueryMliOnlyDefault),
+  "limit": zod.coerce.number().int().min(1).max(listSchemeSubmissionsQueryLimitMax).default(listSchemeSubmissionsQueryLimitDefault),
+  "offset": zod.coerce.number().int().min(listSchemeSubmissionsQueryOffsetMin).default(listSchemeSubmissionsQueryOffsetDefault)
+})
+
+export const ListSchemeSubmissionsResponseItem = zod.object({
+  "id": zod.string(),
+  "cgpan": zod.string().nullish(),
+  "schemeCode": zod.string(),
+  "moduleId": zod.string(),
+  "mliId": zod.string().nullish(),
+  "channelType": zod.string(),
+  "sourceName": zod.string().nullish(),
+  "rowNumber": zod.number().int().nullish(),
+  "values": zod.record(zod.string(), zod.unknown()),
+  "validationMessages": zod.array(zod.string()),
+  "status": zod.string(),
+  "submittedAt": zod.coerce.date(),
+  "createdAt": zod.coerce.date(),
+  "approvalDecision": zod.union([zod.literal('approved'),zod.literal('rejected'),zod.literal(null)]).nullish(),
+  "approvalDecidedAt": zod.coerce.date().nullish(),
+  "approvalDecidedBy": zod.string().nullish()
+})
+export const ListSchemeSubmissionsResponse = zod.array(ListSchemeSubmissionsResponseItem)
+
+
+/**
  * @summary Stage and validate a New CG workbook batch
  */
 export const validateNewCgSubmissionBatchBodyRecordsMax = 5000;
@@ -519,7 +563,10 @@ export const CommitNewCgSubmissionBatchResponse = zod.object({
   "validationMessages": zod.array(zod.string()),
   "status": zod.string(),
   "submittedAt": zod.coerce.date(),
-  "createdAt": zod.coerce.date()
+  "createdAt": zod.coerce.date(),
+  "approvalDecision": zod.union([zod.literal('approved'),zod.literal('rejected'),zod.literal(null)]).nullish(),
+  "approvalDecidedAt": zod.coerce.date().nullish(),
+  "approvalDecidedBy": zod.string().nullish()
 })),
   "skippedRowCount": zod.number().int()
 })

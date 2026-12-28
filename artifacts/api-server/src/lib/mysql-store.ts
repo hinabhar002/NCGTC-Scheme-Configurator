@@ -1960,6 +1960,37 @@ function mysqlCharacterLimit(mysqlType: unknown): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+function withoutGeneratedCgpanInput(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  const values = { ...input };
+  if (moduleKeyForFlow(moduleId) !== "newcg") return values;
+
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  for (const field of fields) {
+    if (!isCanonicalCgpanField(field) || moduleKeyForFlow(String(field["flow"] || "General Submission")) !== "newcg") continue;
+    const key = String(field["key"] || "");
+    if (key) delete values[key];
+  }
+  return values;
+}
+
+function schemeForIncomingNewCgValidation(
+  scheme: Record<string, unknown>,
+  moduleId: string,
+): Record<string, unknown> {
+  if (moduleKeyForFlow(moduleId) !== "newcg") return scheme;
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  return {
+    ...scheme,
+    fields: fields.filter((field) =>
+      !isCanonicalCgpanField(field) || moduleKeyForFlow(String(field["flow"] || "General Submission")) !== "newcg",
+    ),
+  };
+}
+
 function conditionMatches(field: Record<string, unknown>, values: Record<string, unknown>): boolean {
   const rules = isRecord(field["rules"]) ? field["rules"] : {};
   const key = String(rules["conditionField"] || "");
@@ -2600,10 +2631,17 @@ async function saveSubmissionOnConnection(
   sharedMasters.forEach((master) => mastersByKey.set(String(master["key"] || ""), master));
   mastersByKey.set("mli-bank-codes", mliBankCodeMaster);
   const schemeForValidation = { ...scheme, masters: Array.from(mastersByKey.values()) };
-  let values = applyCalculatedResponseValues(schemeForValidation, record.moduleId, record.values);
+  const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  const inputValidationScheme = schemeForIncomingNewCgValidation(schemeForValidation, record.moduleId);
+  let values = withoutGeneratedCgpanInput(
+    scheme,
+    record.moduleId,
+    applyCalculatedResponseValues(schemeForValidation, record.moduleId, record.values),
+  );
   const dataTables = schemeDataTables(scheme);
   const physicalTable = schemeDataTableForModule(dataTables, record.moduleId);
   const procedure = validationProcedureForSubmission(record.moduleId, scheme);
+  const isNewCgModule = moduleKeyForFlow(record.moduleId) === "newcg";
   const moduleValidationRules = Array.isArray(scheme["moduleValidations"])
     ? (scheme["moduleValidations"] as Array<Record<string, unknown>>).filter((rule) => String(rule["moduleId"] || "") === record.moduleId)
     : [];
@@ -2611,63 +2649,14 @@ async function saveSubmissionOnConnection(
     throw new Error(`The module validation procedure for ${record.moduleId} is not configured. Save the scheme again before accepting responses.`);
   }
   let cgpan: string | null = null;
-  if (procedure === "sp_validate_newcg") {
-    const sequenceYear = new Date().getUTCFullYear();
-    await connection.execute(
-      `INSERT INTO scheme_response_sequences (scheme_code, sequence_year, last_sequence)
-       VALUES (?, ?, LAST_INSERT_ID(1))
-       ON DUPLICATE KEY UPDATE last_sequence = LAST_INSERT_ID(last_sequence + 1)`,
-      [record.schemeCode.toUpperCase(), sequenceYear],
-    );
-    const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
-    const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
-    if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
-    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+  if (!isNewCgModule) {
     const canonicalCgpanField = fields.find((field) =>
-      isCanonicalCgpanField(field) && moduleKeyForFlow(String(field["flow"] || "General Submission")) === "newcg",
+      isCanonicalCgpanField(field) &&
+      moduleKeyForFlow(String(field["flow"] || "General Submission")) === moduleKeyForFlow(record.moduleId),
     );
-    const physicalCgpanColumn = physicalTable?.columns.find((column) => column.name.toUpperCase() === "CGPAN");
-    const cgpanMaxLength = mysqlCharacterLimit(physicalCgpanColumn?.mysqlType)
-      ?? mysqlCharacterLimit(canonicalCgpanField?.["sourceType"])
-      ?? (isRecord(canonicalCgpanField?.["rules"]) &&
-        Number.isSafeInteger(Number(canonicalCgpanField["rules"]["max"])) &&
-        Number(canonicalCgpanField["rules"]["max"]) > 0
-        ? Number(canonicalCgpanField["rules"]["max"])
-        : undefined);
-    cgpan = formatGeneratedCgpan(record.schemeCode, sequenceYear, sequence, cgpanMaxLength);
-    if (physicalTable) {
-      for (const field of fields) {
-        if (
-          String(field["sourceTable"] || "").toLowerCase() === physicalTable.name.toLowerCase() &&
-          String(field["flow"] || "").toLowerCase() === physicalTable.workflow.toLowerCase() &&
-          String(field["sourceColumn"] || "").toUpperCase() === "CGPAN"
-        ) {
-          const key = String(field["key"] || "");
-          if (key) values[key] = cgpan;
-        }
-      }
-    }
-    const cgpanFields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
-    for (const field of cgpanFields) {
-      const key = String(field["key"] || "");
-      const flow = String(field["flow"] || "General Submission");
-      if (key && isCanonicalCgpanField(field) && moduleKeyForFlow(flow) === "newcg") values[key] = cgpan;
-    }
-  }
-  if (!cgpan) {
-    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
-    const cgpanFields = fields.filter((field) =>
-      [field["key"], field["label"], field["sourceColumn"]]
-        .some((value) => String(value || "").trim().toLowerCase().includes("cgpan")),
-    );
-    for (const cgpanField of cgpanFields) {
-      const key = String(cgpanField["key"] || "");
-      const submittedCgpan = key ? asText(values[key]).trim() : "";
-      if (submittedCgpan) {
-        cgpan = submittedCgpan;
-        break;
-      }
-    }
+    const key = String(canonicalCgpanField?.["key"] || "");
+    const submittedCgpan = key ? asText(values[key]) : "";
+    if (submittedCgpan) cgpan = submittedCgpan;
   }
   const schemeVersion = Number(schemeRow["current_version"]);
   await upsertResponseValues(connection, {
@@ -2711,8 +2700,8 @@ async function saveSubmissionOnConnection(
   }
   const validationMessages = [
     ...bankCodeMessages,
-    ...validateResponse(schemeForValidation, record.moduleId, values),
-    ...validateCgfelSharedMasters(schemeForValidation, record.moduleId, values),
+    ...validateResponse(inputValidationScheme, record.moduleId, values),
+    ...validateCgfelSharedMasters(inputValidationScheme, record.moduleId, values),
   ];
   const stagedFailure = async (messages: string[]): Promise<SchemeSubmissionRecord> => {
     await updateResponseValues(connection, {
@@ -2750,6 +2739,44 @@ async function saveSubmissionOnConnection(
     } else if (moduleValidationRules.length) {
       throw new Error(`The required module validation procedure ${procedure} is missing. Save the scheme again before accepting responses.`);
     }
+  }
+  if (isNewCgModule) {
+    const sequenceYear = Number(new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      timeZone: "Asia/Kolkata",
+    }).format(new Date()));
+    await connection.execute(
+      `INSERT INTO scheme_response_sequences (scheme_code, sequence_year, last_sequence)
+       VALUES (?, ?, LAST_INSERT_ID(1))
+       ON DUPLICATE KEY UPDATE last_sequence = LAST_INSERT_ID(last_sequence + 1)`,
+      [record.schemeCode.toUpperCase(), sequenceYear],
+    );
+    const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
+    const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
+    if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
+    const canonicalCgpanField = fields.find((field) =>
+      isCanonicalCgpanField(field) && moduleKeyForFlow(String(field["flow"] || "General Submission")) === "newcg",
+    );
+    const physicalCgpanColumn = physicalTable?.columns.find((column) => column.name.toUpperCase() === "CGPAN");
+    const cgpanMaxLength = mysqlCharacterLimit(physicalCgpanColumn?.mysqlType)
+      ?? mysqlCharacterLimit(canonicalCgpanField?.["sourceType"])
+      ?? (isRecord(canonicalCgpanField?.["rules"]) &&
+        Number.isSafeInteger(Number(canonicalCgpanField["rules"]["max"])) &&
+        Number(canonicalCgpanField["rules"]["max"]) > 0
+        ? Number(canonicalCgpanField["rules"]["max"])
+        : undefined);
+    cgpan = formatGeneratedCgpan(record.schemeCode, sequenceYear, sequence, cgpanMaxLength);
+    const generatedValues = { ...values };
+    for (const field of fields) {
+      if (!isCanonicalCgpanField(field) || moduleKeyForFlow(String(field["flow"] || "General Submission")) !== "newcg") continue;
+      const key = String(field["key"] || "");
+      if (key) generatedValues[key] = cgpan;
+    }
+    const generatedIssues = validateResponse(schemeForValidation, record.moduleId, generatedValues);
+    if (generatedIssues.length) {
+      throw new Error(`The generated CGPAN did not pass scheme validation: ${generatedIssues.join(" ")}`);
+    }
+    values = generatedValues;
   }
   if (physicalTable) {
     const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
@@ -2825,10 +2852,18 @@ export async function saveMysqlSubmission(record: SchemeSubmissionRecord): Promi
   }
 }
 
-export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }): Promise<SchemeSubmissionRecord[]> {
+export async function listMysqlSubmissions(filters: {
+  schemeCode?: string;
+  mliId?: string;
+  moduleId?: string;
+  status?: string;
+  mliOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<SchemeSubmissionRecord[]> {
   const db = getPool();
   const clauses: string[] = [];
-  const parameters: string[] = [];
+  const parameters: Array<string | number> = [];
   if (filters.schemeCode) {
     clauses.push("scheme_code = ?");
     parameters.push(filters.schemeCode.toUpperCase());
@@ -2845,11 +2880,15 @@ export async function listMysqlSubmissions(filters: { schemeCode?: string; mliId
     clauses.push("status = ?");
     parameters.push(filters.status);
   }
+  if (filters.mliOnly) clauses.push("mli_id IS NOT NULL");
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const limit = Math.max(1, Math.min(1000, Math.trunc(filters.limit ?? 1000)));
+  const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+  parameters.push(limit, offset);
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT id, cgpan, scheme_code, scheme_version, module_id, mli_id, channel_type, source_name, \`row_number\`, validation_messages, status,
             approval_decision, approval_decided_at, approval_decided_by, submitted_at, created_at
-     FROM scheme_responses ${where} ORDER BY submitted_at DESC LIMIT 1000`,
+      FROM scheme_responses ${where} ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?`,
     parameters,
   );
   const valuesByResponse = await responseValuesForRows(db, rows.map((row) => ({
@@ -3144,6 +3183,7 @@ export async function validateMysqlSubmissionBatch(
     sharedMasters.forEach((master) => mastersByKey.set(String(master["key"] || ""), master));
     mastersByKey.set("mli-bank-codes", mliBankCodeMaster);
     const schemeForValidation = { ...scheme, masters: Array.from(mastersByKey.values()) };
+    const inputValidationScheme = schemeForIncomingNewCgValidation(schemeForValidation, first.moduleId);
     const uploadChannels = Array.isArray(scheme["inputChannels"]) ? scheme["inputChannels"] as Array<Record<string, unknown>> : [];
     const bulkChannel = uploadChannels.find((channel) => channel["type"] === "bulkExcel");
     if (!bulkChannel?.["enabled"]) {
@@ -3161,7 +3201,11 @@ export async function validateMysqlSubmissionBatch(
       mliId,
       channelType: "bulkExcel",
       sourceName,
-      values: applyCalculatedResponseValues(schemeForValidation, first.moduleId, record.values),
+      values: withoutGeneratedCgpanInput(
+        scheme,
+        first.moduleId,
+        applyCalculatedResponseValues(schemeForValidation, first.moduleId, record.values),
+      ),
       validationMessages: [],
       status: "staged",
     }));
@@ -3217,15 +3261,15 @@ export async function validateMysqlSubmissionBatch(
     const references = await loadNewCgBatchReferences(connection, scheme, rowsFromStorage, sharedMasters);
     validationStep = "checking workbook field and business rules";
     const domainValidation = validateNewCgBatch(
-      scheme,
+      inputValidationScheme,
       rowsFromStorage.map((row): NewCgBatchInputRow => ({ id: row.id, rowNumber: row.rowNumber, values: row.values })),
       references,
     );
     const validationMessages = new Map<string, string[]>();
     for (const row of rowsFromStorage) {
       const messages = [
-        ...validateResponse(schemeForValidation, row.moduleId, row.values),
-        ...validateCgfelSharedMasters(schemeForValidation, row.moduleId, row.values),
+        ...validateResponse(inputValidationScheme, row.moduleId, row.values),
+        ...validateCgfelSharedMasters(inputValidationScheme, row.moduleId, row.values),
         ...(domainValidation.rowIssues.get(row.id) || []),
       ];
       validationMessages.set(row.id, Array.from(new Set(messages)));
@@ -3368,6 +3412,7 @@ export async function commitMysqlSubmissionBatch(
       throw new Error("The scheme changed after validation. Re-upload the workbook to validate against the current version.");
     }
     const scheme = parseJson<Record<string, unknown>>(schemeRow["data"]);
+    const inputValidationScheme = schemeForIncomingNewCgValidation(scheme, String(batch["module_id"]));
     const [stagedRows] = await connection.execute<RowDataPacket[]>(
       `SELECT row_id, source_row_number, validation_messages
          FROM scheme_submission_batch_rows
@@ -3401,7 +3446,7 @@ export async function commitMysqlSubmissionBatch(
     const sharedMasters = sharedMasterRows.map((row) => parseJson<Record<string, unknown>>(row["data"]));
     const references = await loadNewCgBatchReferences(connection, scheme, stagedRecords, sharedMasters);
     const recheck = validateNewCgBatch(
-      scheme,
+      inputValidationScheme,
       stagedRecords.map((row): NewCgBatchInputRow => ({ id: row.id, rowNumber: row.rowNumber, values: row.values })),
       references,
     );

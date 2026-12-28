@@ -401,6 +401,14 @@ export interface SubmissionBatchValidationResult {
 
 export type SubmissionRecordValues = { [key: string]: unknown };
 
+export type SubmissionRecordApprovalDecision = typeof SubmissionRecordApprovalDecision[keyof typeof SubmissionRecordApprovalDecision] | null;
+
+
+export const SubmissionRecordApprovalDecision = {
+  approved: 'approved',
+  rejected: 'rejected',
+} as const;
+
 export interface SubmissionRecord {
   id: string;
   cgpan?: string | null;
@@ -415,6 +423,9 @@ export interface SubmissionRecord {
   status: string;
   submittedAt: string;
   createdAt: string;
+  approvalDecision?: SubmissionRecordApprovalDecision;
+  approvalDecidedAt?: string | null;
+  approvalDecidedBy?: string | null;
 }
 
 export interface SubmissionBatchCommitResult {
@@ -453,6 +464,31 @@ moduleId: string;
  */
 ruleId: string;
 };
+
+export type ListSchemeSubmissionsParams = {
+schemeCode?: string;
+mliId?: string;
+moduleId?: string;
+status?: string;
+mliOnly?: ListSchemeSubmissionsMliOnly;
+/**
+ * @minimum 1
+ * @maximum 1000
+ */
+limit?: number;
+/**
+ * @minimum 0
+ */
+offset?: number;
+};
+
+export type ListSchemeSubmissionsMliOnly = typeof ListSchemeSubmissionsMliOnly[keyof typeof ListSchemeSubmissionsMliOnly];
+
+
+export const ListSchemeSubmissionsMliOnly = {
+  true: 'true',
+  false: 'false',
+} as const;
 
 export type GetSubmissionTotalsParams = {
 schemeCode?: string;

@@ -1,5 +1,10 @@
 import { API_BASE_PATH } from "./api-base";
-import type { GetSubmissionTotalsParams, SubmissionSummaryRow } from "@workspace/api-client-react";
+import {
+  listSchemeSubmissions,
+  type GetSubmissionTotalsParams,
+  type ListSchemeSubmissionsParams,
+  type SubmissionSummaryRow,
+} from "@workspace/api-client-react";
 import {
   buildLocalOpenApiDocument,
   getLocalApiCollectionConfig,
@@ -289,15 +294,30 @@ export async function cancelSchemeSubmissionBatch(batchId: string, mliId: string
   }
 }
 
-export async function fetchSchemeSubmissions(filters?: { schemeCode?: string; mliId?: string; moduleId?: string; status?: string }): Promise<StoredSchemeSubmission[]> {
-  const query = new URLSearchParams();
-  if (filters?.schemeCode) query.set("schemeCode", filters.schemeCode);
-  if (filters?.mliId) query.set("mliId", filters.mliId);
-  if (filters?.moduleId) query.set("moduleId", filters.moduleId);
-  if (filters?.status) query.set("status", filters.status);
-  const response = await fetch(`${API_BASE_PATH}/submissions${query.toString() ? `?${query.toString()}` : ""}`);
-  if (!response.ok) throw new Error(`Reading submissions failed: ${response.status}`);
-  return (await response.json()) as StoredSchemeSubmission[];
+export async function fetchSchemeSubmissions(filters?: {
+  schemeCode?: string;
+  mliId?: string;
+  moduleId?: string;
+  status?: string;
+  mliOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<StoredSchemeSubmission[]> {
+  const params: ListSchemeSubmissionsParams = {
+    ...filters,
+    mliOnly: filters?.mliOnly === undefined ? undefined : String(filters.mliOnly) as "true" | "false",
+  };
+  return await listSchemeSubmissions(params) as StoredSchemeSubmission[];
+}
+
+export async function fetchAllMliSchemeSubmissions(schemeCode: string): Promise<StoredSchemeSubmission[]> {
+  const pageSize = 1000;
+  const records: StoredSchemeSubmission[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await fetchSchemeSubmissions({ schemeCode, mliOnly: true, limit: pageSize, offset });
+    records.push(...page);
+    if (page.length < pageSize) return records;
+  }
 }
 
 export async function fetchSubmissionTotals(

@@ -359,6 +359,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /submissions:
+    get:
+      operationId: listSchemeSubmissions
+      tags: [submissions]
+      summary: List stored scheme responses
+      description: Returns saved response records. Use limit and offset to page through all records; mliOnly restricts results to submissions with an assigned MLI.
+      parameters:
+        - name: schemeCode
+          in: query
+          required: false
+          schema: { type: string }
+        - name: mliId
+          in: query
+          required: false
+          schema: { type: string }
+        - name: moduleId
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string }
+        - name: mliOnly
+          in: query
+          required: false
+          schema: { type: string, enum: ["true", "false"], default: "false" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Page of scheme response records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SubmissionRecord"
+        "400":
+          description: Invalid pagination or filter values
   /submissions/batches/validate:
     post:
       operationId: validateNewCgSubmissionBatch
@@ -873,6 +919,17 @@ components:
         createdAt:
           type: string
           format: date-time
+        approvalDecision:
+          type: string
+          nullable: true
+          enum: [approved, rejected, null]
+        approvalDecidedAt:
+          type: string
+          nullable: true
+          format: date-time
+        approvalDecidedBy:
+          type: string
+          nullable: true
       required: [id, schemeCode, moduleId, channelType, values, validationMessages, status, submittedAt, createdAt]
     SubmissionBatchCommitResult:
       type: object

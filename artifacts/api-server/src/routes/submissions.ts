@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import {
   GetSubmissionTotalsQueryParams,
   GetSubmissionTotalsResponse,
+  ListSchemeSubmissionsQueryParams,
+  ListSchemeSubmissionsResponse,
 } from "@workspace/api-zod";
 import { schemeSubmissions, type SchemeSubmissionRecord } from "../lib/memory-store";
 import {
@@ -14,6 +16,7 @@ import {
   cancelMysqlSubmissionBatch,
   updateMysqlSubmissionDecision,
 } from "../lib/mysql-store";
+import { isCanonicalCgpanField } from "../lib/mysql-cgpan";
 
 const router: IRouter = Router();
 
@@ -42,7 +45,11 @@ function parseSubmission(input: unknown): { value?: SubmissionInput; error?: str
   }
   const submittedAt = new Date(String(input.submittedAt ?? ""));
   if (Number.isNaN(submittedAt.getTime())) return { error: "submittedAt: expected a valid date" };
-  const cgpanValue = Object.entries(input.values).find(([key]) => key.trim().toLowerCase().includes("cgpan"))?.[1];
+  const moduleToken = (input.moduleId as string).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const isNewCgModule = moduleToken.includes("newcg") || moduleToken.includes("newguarantee");
+  const cgpanValue = isNewCgModule
+    ? undefined
+    : Object.entries(input.values).find(([key]) => isCanonicalCgpanField({ key }))?.[1];
   const cgpan = typeof cgpanValue === "string" || typeof cgpanValue === "number"
     ? String(cgpanValue).trim() || null
     : null;
@@ -131,13 +138,23 @@ router.get("/submissions/summary", async (req, res): Promise<void> => {
 });
 
 router.get("/submissions", async (req, res): Promise<void> => {
-  const schemeCode = typeof req.query.schemeCode === "string" ? req.query.schemeCode.toUpperCase() : undefined;
-  const mliId = typeof req.query.mliId === "string" ? req.query.mliId : undefined;
-  const moduleId = typeof req.query.moduleId === "string" ? req.query.moduleId : undefined;
-  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const parsed = ListSchemeSubmissionsQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const schemeCode = parsed.data.schemeCode?.trim().toUpperCase();
+  const mliId = parsed.data.mliId?.trim();
+  const moduleId = parsed.data.moduleId?.trim();
+  const status = parsed.data.status?.trim();
+  const limit = parsed.data.limit;
+  const offset = parsed.data.offset;
+  const mliOnly = parsed.data.mliOnly === "true";
   if (process.env["DATA_STORE"] === "mysql") {
     try {
-      res.json((await listMysqlSubmissions({ schemeCode, mliId, moduleId, status })).map(serialize));
+      res.json(ListSchemeSubmissionsResponse.parse(
+        (await listMysqlSubmissions({ schemeCode, mliId, moduleId, status, mliOnly, limit, offset })).map(serialize),
+      ));
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : "Reading responses failed." });
     }
@@ -146,11 +163,14 @@ router.get("/submissions", async (req, res): Promise<void> => {
   const records = schemeSubmissions
     .filter((record) => (!schemeCode || record.schemeCode.toUpperCase() === schemeCode) &&
       (!mliId || record.mliId === mliId) &&
+      (!mliOnly || (Boolean(record.mliId) && record.status !== "failed")) &&
       (!moduleId || record.moduleId === moduleId) &&
       (!status || record.status === status))
-    .sort((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime())
-    .slice(0, 1000);
-  res.json(records.map(serialize));
+    .sort((left, right) =>
+      right.submittedAt.getTime() - left.submittedAt.getTime() || right.id.localeCompare(left.id),
+    )
+    .slice(offset, offset + limit);
+  res.json(ListSchemeSubmissionsResponse.parse(records.map(serialize)));
 });
 
 router.patch("/submissions/:id/decision", async (req, res): Promise<void> => {

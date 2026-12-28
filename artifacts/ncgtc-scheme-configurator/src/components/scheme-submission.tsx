@@ -69,16 +69,26 @@ function fieldsForModule(scheme: Scheme, moduleId?: string) {
     .toLowerCase()
     .replace(/^scheme-workflow-/, '')
     .replace(/[^a-z0-9]/g, '');
+  const isNewCgModule = normalizedModuleId.includes('newcg') || normalizedModuleId.includes('newguarantee');
+  const isCanonicalCgpan = (field: SchemeFieldDefinition) => {
+    const sourceColumn = String(field.sourceColumn || '').trim().toLowerCase();
+    if (sourceColumn) return sourceColumn === 'cgpan';
+    const key = field.key.trim().toLowerCase();
+    if (key) return key === 'cgpan' || key.endsWith('__cgpan');
+    return field.label.trim().toLowerCase() === 'cgpan';
+  };
+  const omitGeneratedCgpan = (candidates: SchemeFieldDefinition[]) =>
+    isNewCgModule ? candidates.filter((field) => !isCanonicalCgpan(field)) : candidates;
   const matchingFields = fields.filter((field) => {
     const flow = field.flow.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
     if (!flow) return false;
-    if (normalizedModuleId.includes('newcg') || normalizedModuleId.includes('newguarantee')) {
+    if (isNewCgModule) {
       return flow.includes('newcg') || flow.includes('newguarantee');
     }
     if (normalizedModuleId.includes('npa')) return flow.includes('npa');
     return flow === normalizedModuleId || flow.includes(normalizedModuleId) || normalizedModuleId.includes(flow);
   });
-  if (matchingFields.length) return matchingFields;
+  if (matchingFields.length) return omitGeneratedCgpan(matchingFields);
   const moduleTerms = normalizedModuleId.includes('disbursement')
     ? ['disbursement', 'repayment', 'reconciliation']
     : ['application', 'guarantee', 'intake'];
@@ -86,7 +96,7 @@ function fieldsForModule(scheme: Scheme, moduleId?: string) {
     const flow = field.flow.trim().toLowerCase();
     return moduleTerms.some((term) => flow.includes(term));
   });
-  return fallback.length ? fallback : fields;
+  return omitGeneratedCgpan(fallback.length ? fallback : fields);
 }
 
 function FieldEditor({

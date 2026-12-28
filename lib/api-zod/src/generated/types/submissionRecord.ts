@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { SubmissionRecordApprovalDecision } from './submissionRecordApprovalDecision';
 import type { SubmissionRecordValues } from './submissionRecordValues';
 
 export interface SubmissionRecord {
@@ -21,4 +22,7 @@ export interface SubmissionRecord {
   status: string;
   submittedAt: Date;
   createdAt: Date;
+  approvalDecision?: SubmissionRecordApprovalDecision;
+  approvalDecidedAt?: Date | null;
+  approvalDecidedBy?: string | null;
 }

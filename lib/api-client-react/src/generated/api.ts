@@ -25,6 +25,7 @@ import type {
   GetSubmissionTotalsParams,
   HealthStatus,
   ListSchemeModuleValidationTestCasesParams,
+  ListSchemeSubmissionsParams,
   SchemeModuleValidationDraft,
   SchemeModuleValidationDraftInput,
   SchemeModuleValidationTestCaseDeleteResult,
@@ -45,6 +46,7 @@ import type {
   SubmissionBatchInput,
   SubmissionBatchOwnerInput,
   SubmissionBatchValidationResult,
+  SubmissionRecord,
   SubmissionSummaryResponse
 } from './api.schemas';
 
@@ -1542,6 +1544,91 @@ export function useHealthCheck<TData = Awaited<ReturnType<typeof healthCheck>>, 
  ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
 
   const queryOptions = getHealthCheckQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getListSchemeSubmissionsUrl = (params?: ListSchemeSubmissionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/submissions?${stringifiedParams}` : `/api/submissions`
+}
+
+/**
+ * Returns saved response records. Use limit and offset to page through all records; mliOnly restricts results to submissions with an assigned MLI.
+ * @summary List stored scheme responses
+ */
+export const listSchemeSubmissions = async (params?: ListSchemeSubmissionsParams, options?: Parameters<typeof customFetch>[1]): Promise<SubmissionRecord[]> => {
+
+  return customFetch<SubmissionRecord[]>(getListSchemeSubmissionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSchemeSubmissionsQueryKey = (params?: ListSchemeSubmissionsParams,) => {
+    return [
+    `/api/submissions`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListSchemeSubmissionsQueryOptions = <TData = Awaited<ReturnType<typeof listSchemeSubmissions>>, TError = ErrorType<void>>(params?: ListSchemeSubmissionsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listSchemeSubmissions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSchemeSubmissionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSchemeSubmissions>>> = ({ signal }) => listSchemeSubmissions(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSchemeSubmissions>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListSchemeSubmissionsQueryResult = NonNullable<Awaited<ReturnType<typeof listSchemeSubmissions>>>
+export type ListSchemeSubmissionsQueryError = ErrorType<void>
+
+
+/**
+ * @summary List stored scheme responses
+ */
+
+export function useListSchemeSubmissions<TData = Awaited<ReturnType<typeof listSchemeSubmissions>>, TError = ErrorType<void>>(
+ params?: ListSchemeSubmissionsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listSchemeSubmissions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListSchemeSubmissionsQueryOptions(params,options)
 
   const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
 
