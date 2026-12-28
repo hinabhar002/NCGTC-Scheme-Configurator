@@ -21,6 +21,7 @@ import {
   schemeDataTableForModule,
   type MysqlSchemeDataTable,
 } from "./mysql-scheme-data-tables";
+import { formatGeneratedCgpan, isCanonicalCgpanField } from "./mysql-cgpan";
 import {
   previewModuleValidationBranch,
   prepareModuleValidationTestQuery,
@@ -1954,6 +1955,11 @@ function isBlank(value: unknown): boolean {
   return value === null || value === undefined || (typeof value === "string" && value.trim() === "");
 }
 
+function mysqlCharacterLimit(mysqlType: unknown): number | undefined {
+  const match = String(mysqlType || "").trim().match(/^(?:varchar|char)\((\d+)\)$/i);
+  return match ? Number(match[1]) : undefined;
+}
+
 function conditionMatches(field: Record<string, unknown>, values: Record<string, unknown>): boolean {
   const rules = isRecord(field["rules"]) ? field["rules"] : {};
   const key = String(rules["conditionField"] || "");
@@ -2616,9 +2622,20 @@ async function saveSubmissionOnConnection(
     const [sequenceRows] = await connection.query<RowDataPacket[]>("SELECT LAST_INSERT_ID() AS next_sequence");
     const sequence = Number(sequenceRows[0]?.["next_sequence"] || 0);
     if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error("Could not allocate a unique CGPAN sequence.");
-    cgpan = `CGPAN-${record.schemeCode.toUpperCase()}-${sequenceYear}-${String(sequence).padStart(6, "0")}`;
+    const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
+    const canonicalCgpanField = fields.find((field) =>
+      isCanonicalCgpanField(field) && moduleKeyForFlow(String(field["flow"] || "General Submission")) === "newcg",
+    );
+    const physicalCgpanColumn = physicalTable?.columns.find((column) => column.name.toUpperCase() === "CGPAN");
+    const cgpanMaxLength = mysqlCharacterLimit(physicalCgpanColumn?.mysqlType)
+      ?? mysqlCharacterLimit(canonicalCgpanField?.["sourceType"])
+      ?? (isRecord(canonicalCgpanField?.["rules"]) &&
+        Number.isSafeInteger(Number(canonicalCgpanField["rules"]["max"])) &&
+        Number(canonicalCgpanField["rules"]["max"]) > 0
+        ? Number(canonicalCgpanField["rules"]["max"])
+        : undefined);
+    cgpan = formatGeneratedCgpan(record.schemeCode, sequenceYear, sequence, cgpanMaxLength);
     if (physicalTable) {
-      const fields = Array.isArray(scheme["fields"]) ? scheme["fields"] as Array<Record<string, unknown>> : [];
       for (const field of fields) {
         if (
           String(field["sourceTable"] || "").toLowerCase() === physicalTable.name.toLowerCase() &&
@@ -2634,9 +2651,7 @@ async function saveSubmissionOnConnection(
     for (const field of cgpanFields) {
       const key = String(field["key"] || "");
       const flow = String(field["flow"] || "General Submission");
-      const isCgpanField = [field["key"], field["label"], field["sourceColumn"]]
-        .some((value) => String(value || "").trim().toLowerCase().includes("cgpan"));
-      if (key && isCgpanField && moduleKeyForFlow(flow) === "newcg") values[key] = cgpan;
+      if (key && isCanonicalCgpanField(field) && moduleKeyForFlow(flow) === "newcg") values[key] = cgpan;
     }
   }
   if (!cgpan) {
