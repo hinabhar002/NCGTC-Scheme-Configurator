@@ -13,7 +13,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Card, CardContent } from '@/components/ui/card';
-import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil, Search } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { saveApiCollectionConfig } from '@/data/api-collection';
 import { resolveSharedMasters } from '@/data/shared-masters';
@@ -62,6 +62,7 @@ export default function Configurator() {
   const [selectedModuleKeys, setSelectedModuleKeys] = useState<string[]>([]);
   const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
   const [selectedMliIds, setSelectedMliIds] = useState<string[]>([]);
+  const [mliSearch, setMliSearch] = useState('');
   const [uploadedMasterFileName, setUploadedMasterFileName] = useState('');
   const [uploadedMasters, setUploadedMasters] = useState<SchemeMasterDefinition[]>([]);
 
@@ -106,6 +107,12 @@ export default function Configurator() {
     return getSchemeModuleOptions(source);
   }, [schemes, setupMode, setupSourceCode]);
   const setupModuleSignature = availableSetupModules.map((module) => module.key).join('|');
+  const assignedMliIds = useMemo(() => new Set((draft.mlis || []).map((mli) => mli.id)), [draft.mlis]);
+  const selectedMliCount = mlis.filter((mli) => assignedMliIds.has(mli.id)).length;
+  const visibleMlis = useMemo(() => mlis
+    .filter((mli) => `${mli.bankName} ${mli.mliCode} ${mli.bankSector} ${mli.status}`.toLowerCase().includes(mliSearch.toLowerCase()))
+    .sort((left, right) => Number(assignedMliIds.has(right.id)) - Number(assignedMliIds.has(left.id)) || left.bankName.localeCompare(right.bankName)),
+  [mlis, mliSearch, assignedMliIds]);
 
   const schemeWorkflowOptions = useMemo(() => {
     const flows = [
@@ -228,7 +235,16 @@ export default function Configurator() {
     }
 
     const finalSlug = draft.code.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const updated = { ...draft, slug: finalSlug, status, lastUpdated: new Date().toISOString() };
+    const assignedIds = new Set((draft.mlis || []).map((mli) => mli.id));
+    const updated = {
+      ...draft,
+      mlis: mlis
+        .filter((mli) => assignedIds.has(mli.id))
+        .map((mli) => ({ id: mli.id, bankName: mli.bankName, bankSector: mli.bankSector, status: mli.status })),
+      slug: finalSlug,
+      status,
+      lastUpdated: new Date().toISOString(),
+    };
 
     if (isNew) {
       addScheme(updated);
@@ -252,6 +268,22 @@ export default function Configurator() {
       description: `Scheme successfully ${status === 'published' ? 'published' : 'saved as draft'}.` 
     });
     setLocation('/admin');
+  };
+
+  const updateDraftMliAssignments = (selectedIds: Set<string>) => {
+    setDraft((previous) => ({
+      ...previous,
+      mlis: mlis
+        .filter((mli) => selectedIds.has(mli.id))
+        .map((mli) => ({ id: mli.id, bankName: mli.bankName, bankSector: mli.bankSector, status: mli.status })),
+    }));
+  };
+
+  const toggleDraftMli = (mliId: string, assigned: boolean) => {
+    const nextIds = new Set(assignedMliIds);
+    if (assigned) nextIds.add(mliId);
+    else nextIds.delete(mliId);
+    updateDraftMliAssignments(nextIds);
   };
 
   const handleModuleValidationsChange = async (moduleValidations: NonNullable<Scheme['moduleValidations']>) => {
@@ -701,9 +733,80 @@ export default function Configurator() {
           </TabsContent>
 
           <TabsContent value="mlis" className="p-6 m-0 border-0 focus-visible:ring-0">
-            <div className="text-center py-12 border-2 border-dashed rounded-lg bg-muted/10 max-w-4xl">
-              <p className="text-muted-foreground">MLI mapping is coming soon.</p>
-            </div>
+            <Card className="max-w-4xl overflow-hidden border-border/60">
+              <CardContent className="space-y-4 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-foreground">Map MLIs to this scheme</h3>
+                    <p className="mt-1 text-sm text-muted-foreground">Choose which registered institutions can access this scheme in the MLI workspace.</p>
+                  </div>
+                  <Badge variant="outline">{selectedMliCount} of {mlis.length} mapped</Badge>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative min-w-0 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      aria-label="Search MLIs"
+                      data-testid="input-scheme-mli-search"
+                      value={mliSearch}
+                      onChange={(event) => setMliSearch(event.target.value)}
+                      placeholder="Search institution, MLI ID or sector"
+                      className="pl-9"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    data-testid="button-select-all-scheme-mlis"
+                    variant="outline"
+                    onClick={() => updateDraftMliAssignments(new Set(mlis.map((mli) => mli.id)))}
+                    disabled={!mlis.length || selectedMliCount === mlis.length}
+                  >
+                    Select all MLIs
+                  </Button>
+                  <Button
+                    type="button"
+                    data-testid="button-clear-scheme-mlis"
+                    variant="outline"
+                    onClick={() => updateDraftMliAssignments(new Set())}
+                    disabled={!selectedMliCount}
+                  >
+                    Clear all
+                  </Button>
+                </div>
+
+                <div className="max-h-[420px] overflow-y-auto rounded-lg border border-border" aria-label="Registered MLI assignments">
+                  {visibleMlis.length ? visibleMlis.map((mli) => {
+                    const assigned = assignedMliIds.has(mli.id);
+                    return (
+                      <label
+                        key={mli.id}
+                        data-testid={`row-scheme-mli-${mli.id}`}
+                        className={`flex cursor-pointer items-start gap-3 border-b border-border p-3 last:border-b-0 transition-colors ${assigned ? 'bg-primary/5' : 'hover:bg-muted/40'}`}
+                      >
+                        <input
+                          type="checkbox"
+                          data-testid={`checkbox-scheme-mli-${mli.id}`}
+                          checked={assigned}
+                          onChange={(event) => toggleDraftMli(mli.id, event.target.checked)}
+                          className="mt-1 h-4 w-4 accent-primary"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium text-foreground">{mli.bankName}</span>
+                          <span className="mt-0.5 block text-xs text-muted-foreground">{mli.mliCode} · {mli.bankSector}</span>
+                        </span>
+                        <Badge variant={mli.status === 'active' ? 'success' : 'secondary'} className="capitalize">{mli.status}</Badge>
+                      </label>
+                    );
+                  }) : mlis.length ? (
+                    <p className="p-6 text-center text-sm text-muted-foreground">No MLIs match this search.</p>
+                  ) : (
+                    <p className="p-6 text-center text-sm text-muted-foreground">No MLIs are registered yet. Add institutions from MLI management, then return here to map them.</p>
+                  )}
+                </div>
+                <p className="text-xs leading-5 text-muted-foreground">Assignments use the same scheme access records as MLI management. Save as Draft or Publish to apply these changes.</p>
+              </CardContent>
+            </Card>
           </TabsContent>
         </Tabs>
       </div>

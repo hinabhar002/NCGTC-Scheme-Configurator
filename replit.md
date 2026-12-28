@@ -72,6 +72,7 @@ A public NCGTC scheme directory and administrator-facing configurator for creati
 - Record versioned changes to existing schemes with effective dates, affected workflows, and review status.
 - Add custom transaction fields and scheme-specific master-data lists from the scheme editor; field keys, types, requirements, workflows, validation rules, master references, values, sources, and version dates are saved with each scheme.
 - Manage shared India-focused master data for state, district, gender, religion, caste, industry, sector, MLI bank codes, and IFSC branches; download and reupload workbooks to update shared lists.
+- Map registered MLIs to schemes from either the scheme editor or MLI management; both use the same scheme access records.
 - Auto-select the signed-in MLI bank code, filter IFSC options by MLI code, calculate loan end dates from tenure, and calculate the requested sanction-minus-first-disbursement balance.
 - Manage the ECLGS OLD legacy model as six separate response modules and copy it from the reusable scheme template library.
 - Let MLI users and NCGTC staff review saved responses, with scheme/module counts that open response lists and field-level details.
