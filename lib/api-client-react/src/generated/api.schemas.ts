@@ -5,6 +5,66 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type StaffAuthConfigMode = typeof StaffAuthConfigMode[keyof typeof StaffAuthConfigMode];
+
+
+export const StaffAuthConfigMode = {
+  local_roles: 'local_roles',
+  replit_oidc: 'replit_oidc',
+} as const;
+
+export interface StaffAuthConfig {
+  mode: StaffAuthConfigMode;
+  setupRequired: boolean;
+  bootstrapEnabled: boolean;
+  bootstrapTokenRequired: boolean;
+}
+
+export type StaffIdentityRole = typeof StaffIdentityRole[keyof typeof StaffIdentityRole];
+
+
+export const StaffIdentityRole = {
+  super_admin: 'super_admin',
+  staff: 'staff',
+} as const;
+
+export interface StaffIdentity {
+  id: string;
+  username: string;
+  displayName: string;
+  role: StaffIdentityRole;
+}
+
+export interface StaffIdentityResponse {
+  user: StaffIdentity;
+}
+
+export type StaffAccount = StaffIdentity & ({
+  isActive: boolean;
+  /** @nullable */
+  lastLoginAt: string | null;
+  createdAt: string;
+});
+
+export interface StaffAccountResponse {
+  account: StaffAccount;
+}
+
+export interface StaffAccountsResponse {
+  accounts: StaffAccount[];
+}
+
+/**
+ * @nullable
+ */
+export type AuthUserRole = typeof AuthUserRole[keyof typeof AuthUserRole] | null;
+
+
+export const AuthUserRole = {
+  super_admin: 'super_admin',
+  staff: 'staff',
+} as const;
+
 export interface AuthUser {
   id: string;
   /** @nullable */
@@ -16,10 +76,96 @@ export interface AuthUser {
   /** @nullable */
   profileImageUrl: string | null;
   isStaff: boolean;
+  /** @nullable */
+  role: AuthUserRole;
+  isSuperAdmin: boolean;
 }
 
 export interface CurrentAuthUser {
   user: AuthUser | null;
+}
+
+export interface StaffLoginInput {
+  /**
+     * @minLength 3
+     * @maxLength 80
+     */
+  username: string;
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  password: string;
+}
+
+export interface StaffBootstrapInput {
+  /** @maxLength 512 */
+  bootstrapToken?: string;
+  /**
+     * @minLength 3
+     * @maxLength 80
+     */
+  username: string;
+  /**
+     * @minLength 2
+     * @maxLength 120
+     */
+  displayName: string;
+  /**
+     * @minLength 12
+     * @maxLength 256
+     */
+  password: string;
+}
+
+export type StaffAccountCreateInputRole = typeof StaffAccountCreateInputRole[keyof typeof StaffAccountCreateInputRole];
+
+
+export const StaffAccountCreateInputRole = {
+  super_admin: 'super_admin',
+  staff: 'staff',
+} as const;
+
+export interface StaffAccountCreateInput {
+  /**
+     * @minLength 3
+     * @maxLength 80
+     */
+  username: string;
+  /**
+     * @minLength 12
+     * @maxLength 256
+     */
+  password: string;
+  /**
+     * @minLength 2
+     * @maxLength 120
+     */
+  displayName: string;
+  role: StaffAccountCreateInputRole;
+}
+
+export type StaffAccountUpdateInputRole = typeof StaffAccountUpdateInputRole[keyof typeof StaffAccountUpdateInputRole];
+
+
+export const StaffAccountUpdateInputRole = {
+  super_admin: 'super_admin',
+  staff: 'staff',
+} as const;
+
+export interface StaffAccountUpdateInput {
+  /**
+     * @minLength 2
+     * @maxLength 120
+     */
+  displayName?: string;
+  /**
+     * @minLength 12
+     * @maxLength 256
+     */
+  password?: string;
+  role?: StaffAccountUpdateInputRole;
+  isActive?: boolean;
 }
 
 export interface HealthStatus {

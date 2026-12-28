@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { requireNcgctStaff } from "../middlewares/staff-auth";
 import {
   createReferenceSnapshot,
   listReferenceSnapshots,
@@ -19,7 +20,7 @@ function importedBy(req: { header(name: string): string | undefined }) {
   return req.header("x-admin-id")?.trim() || "demo-administrator";
 }
 
-router.get("/ncgtc-reference", async (req, res): Promise<void> => {
+router.get("/ncgtc-reference", requireNcgctStaff, async (req, res): Promise<void> => {
   try {
     const snapshots = await listReferenceSnapshots(ownerKey(req));
     res.json({ current: snapshots[0] ?? null, history: snapshots });
@@ -29,7 +30,7 @@ router.get("/ncgtc-reference", async (req, res): Promise<void> => {
   }
 });
 
-router.post("/ncgtc-reference/import", async (req, res): Promise<void> => {
+router.post("/ncgtc-reference/import", requireNcgctStaff, async (req, res): Promise<void> => {
   const input = req.body as Partial<ReferenceSnapshotInput>;
   const validationError = validateReferenceSnapshotInput(input);
   if (validationError) {
@@ -45,7 +46,7 @@ router.post("/ncgtc-reference/import", async (req, res): Promise<void> => {
   }
 });
 
-router.patch("/ncgtc-reference/demo-operations", async (req, res): Promise<void> => {
+router.patch("/ncgtc-reference/demo-operations", requireNcgctStaff, async (req, res): Promise<void> => {
   const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
   if (typeof enabled !== "boolean") {
     res.status(400).json({ error: "enabled must be true or false." });

@@ -9,6 +9,169 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Return the active staff authentication mode
+ */
+export const GetStaffAuthConfigResponse = zod.object({
+  "mode": zod.enum(['local_roles', 'replit_oidc']),
+  "setupRequired": zod.boolean(),
+  "bootstrapEnabled": zod.boolean(),
+  "bootstrapTokenRequired": zod.boolean()
+})
+
+
+/**
+ * @summary Create the first Super Admin account in local or preview mode
+ */
+export const bootstrapFirstSuperAdminBodyBootstrapTokenMax = 512;
+
+export const bootstrapFirstSuperAdminBodyUsernameMin = 3;
+export const bootstrapFirstSuperAdminBodyUsernameMax = 80;
+
+export const bootstrapFirstSuperAdminBodyDisplayNameMin = 2;
+export const bootstrapFirstSuperAdminBodyDisplayNameMax = 120;
+
+export const bootstrapFirstSuperAdminBodyPasswordMin = 12;
+export const bootstrapFirstSuperAdminBodyPasswordMax = 256;
+
+
+
+export const BootstrapFirstSuperAdminBody = zod.object({
+  "bootstrapToken": zod.string().max(bootstrapFirstSuperAdminBodyBootstrapTokenMax).optional(),
+  "username": zod.string().min(bootstrapFirstSuperAdminBodyUsernameMin).max(bootstrapFirstSuperAdminBodyUsernameMax),
+  "displayName": zod.string().min(bootstrapFirstSuperAdminBodyDisplayNameMin).max(bootstrapFirstSuperAdminBodyDisplayNameMax),
+  "password": zod.string().min(bootstrapFirstSuperAdminBodyPasswordMin).max(bootstrapFirstSuperAdminBodyPasswordMax)
+})
+
+export const BootstrapFirstSuperAdminResponse = zod.object({
+  "user": zod.object({
+  "id": zod.string(),
+  "username": zod.string(),
+  "displayName": zod.string(),
+  "role": zod.enum(['super_admin', 'staff'])
+})
+})
+
+
+/**
+ * @summary Sign in with a local or preview staff account
+ */
+export const signInStaffAccountBodyUsernameMin = 3;
+export const signInStaffAccountBodyUsernameMax = 80;
+
+export const signInStaffAccountBodyPasswordMax = 256;
+
+
+
+export const SignInStaffAccountBody = zod.object({
+  "username": zod.string().min(signInStaffAccountBodyUsernameMin).max(signInStaffAccountBodyUsernameMax),
+  "password": zod.string().min(1).max(signInStaffAccountBodyPasswordMax)
+})
+
+export const SignInStaffAccountResponse = zod.object({
+  "user": zod.object({
+  "id": zod.string(),
+  "username": zod.string(),
+  "displayName": zod.string(),
+  "role": zod.enum(['super_admin', 'staff'])
+})
+})
+
+
+/**
+ * @summary End the current local or preview staff session
+ */
+export const SignOutStaffAccountResponse = zod.unknown()
+
+
+/**
+ * @summary List staff accounts for Super Admin
+ */
+export const ListStaffAccountsResponse = zod.object({
+  "accounts": zod.array(zod.object({
+  "id": zod.string(),
+  "username": zod.string(),
+  "displayName": zod.string(),
+  "role": zod.enum(['super_admin', 'staff'])
+}).and(zod.object({
+  "isActive": zod.boolean(),
+  "lastLoginAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date()
+})))
+})
+
+
+/**
+ * @summary Create a staff or Super Admin account
+ */
+export const createStaffAccountBodyUsernameMin = 3;
+export const createStaffAccountBodyUsernameMax = 80;
+
+export const createStaffAccountBodyPasswordMin = 12;
+export const createStaffAccountBodyPasswordMax = 256;
+
+export const createStaffAccountBodyDisplayNameMin = 2;
+export const createStaffAccountBodyDisplayNameMax = 120;
+
+
+
+export const CreateStaffAccountBody = zod.object({
+  "username": zod.string().min(createStaffAccountBodyUsernameMin).max(createStaffAccountBodyUsernameMax),
+  "password": zod.string().min(createStaffAccountBodyPasswordMin).max(createStaffAccountBodyPasswordMax),
+  "displayName": zod.string().min(createStaffAccountBodyDisplayNameMin).max(createStaffAccountBodyDisplayNameMax),
+  "role": zod.enum(['super_admin', 'staff'])
+})
+
+export const CreateStaffAccountResponse = zod.object({
+  "account": zod.object({
+  "id": zod.string(),
+  "username": zod.string(),
+  "displayName": zod.string(),
+  "role": zod.enum(['super_admin', 'staff'])
+}).and(zod.object({
+  "isActive": zod.boolean(),
+  "lastLoginAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
+ * @summary Change a staff account role, status, name, or password
+ */
+export const UpdateStaffAccountParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const updateStaffAccountBodyDisplayNameMin = 2;
+export const updateStaffAccountBodyDisplayNameMax = 120;
+
+export const updateStaffAccountBodyPasswordMin = 12;
+export const updateStaffAccountBodyPasswordMax = 256;
+
+
+
+export const UpdateStaffAccountBody = zod.object({
+  "displayName": zod.string().min(updateStaffAccountBodyDisplayNameMin).max(updateStaffAccountBodyDisplayNameMax).optional(),
+  "password": zod.string().min(updateStaffAccountBodyPasswordMin).max(updateStaffAccountBodyPasswordMax).optional(),
+  "role": zod.enum(['super_admin', 'staff']).optional(),
+  "isActive": zod.boolean().optional()
+})
+
+export const UpdateStaffAccountResponse = zod.object({
+  "account": zod.object({
+  "id": zod.string(),
+  "username": zod.string(),
+  "displayName": zod.string(),
+  "role": zod.enum(['super_admin', 'staff'])
+}).and(zod.object({
+  "isActive": zod.boolean(),
+  "lastLoginAt": zod.coerce.date().nullable(),
+  "createdAt": zod.coerce.date()
+}))
+})
+
+
+/**
  * @summary Draft a module validation query from a business rule
  */
 export const draftSchemeModuleValidationBodySchemeCodeMax = 80;
@@ -77,7 +240,9 @@ export const GetCurrentAuthUserResponse = zod.object({
   "firstName": zod.string().nullable(),
   "lastName": zod.string().nullable(),
   "profileImageUrl": zod.string().nullable(),
-  "isStaff": zod.boolean()
+  "isStaff": zod.boolean(),
+  "role": zod.union([zod.literal('super_admin'),zod.literal('staff'),zod.literal(null)]).nullable(),
+  "isSuperAdmin": zod.boolean()
 }),zod.null()])
 })
 

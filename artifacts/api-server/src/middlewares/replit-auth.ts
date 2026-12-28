@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 import {
   clearSessionCookies,
   deleteReplitAuthSession,
+  isNcgctStaffAccount,
   readReplitAuthSession,
   refreshReplitAuthSession,
   SESSION_COOKIE,
@@ -52,5 +53,8 @@ export async function replitAuthMiddleware(
   }
 
   req.user = refreshed.user;
+  if (isNcgctStaffAccount(refreshed.user.id)) {
+    req.user.role = "super_admin";
+  }
   next();
 }

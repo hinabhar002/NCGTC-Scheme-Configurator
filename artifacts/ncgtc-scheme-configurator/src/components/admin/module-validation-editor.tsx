@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@workspace/replit-auth-web';
 import type {
   Scheme,
   SchemeFieldDefinition,
@@ -138,6 +139,7 @@ function describeCondition(condition: SchemeModuleValidationCondition, modules: 
 
 export function ModuleValidationEditor({ scheme, fields, validations, onChange }: ModuleValidationEditorProps) {
   const modules = useMemo(() => modulesFromFields(fields), [fields]);
+  const auth = useAuth();
   const [editing, setEditing] = useState<SchemeModuleValidation | null>(null);
   const [formError, setFormError] = useState('');
   const [queryPreview, setQueryPreview] = useState<{ signature: string; branchSql: string; querySql: string } | null>(null);
@@ -643,10 +645,16 @@ export function ModuleValidationEditor({ scheme, fields, validations, onChange }
                       data-testid="input-module-validation-business-rule"
                     />
                     <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <Button type="button" size="sm" onClick={draftFromBusinessRule} disabled={!targetModule || draftRule.isPending} data-testid="button-draft-module-validation">
-                        {draftRule.isPending ? 'Writing query…' : editing.queryText?.trim() ? 'Replace query with AI draft' : 'Write query with AI'}
-                      </Button>
-                      <p className="text-xs text-slate-600">Only the rule and relevant scheme/module field metadata are sent to OpenAI. Submission records and MLI data are not sent; do not include customer data in the rule.</p>
+                      {auth.user?.isSuperAdmin ? (
+                        <>
+                          <Button type="button" size="sm" onClick={draftFromBusinessRule} disabled={!targetModule || draftRule.isPending} data-testid="button-draft-module-validation">
+                            {draftRule.isPending ? 'Writing query…' : editing.queryText?.trim() ? 'Replace query with AI draft' : 'Write query with AI'}
+                          </Button>
+                          <p className="text-xs text-slate-600">Only the rule and relevant scheme/module field metadata are sent to OpenAI. Submission records and MLI data are not sent; do not include customer data in the rule.</p>
+                        </>
+                      ) : (
+                        <p className="text-xs font-medium text-amber-800">AI query drafting is available to Super Admin accounts only.</p>
+                      )}
                     </div>
                     {draftNote && (
                       <p role="status" data-testid="status-module-validation-draft" className={`mt-2 rounded-md px-3 py-2 text-xs leading-5 ${draftNote.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{draftNote.text}</p>

@@ -2,7 +2,7 @@ import { Link, useLocation } from 'wouter';
 import { ReactNode, useEffect, useState } from 'react';
 import { Shield, FileText, Settings, BookOpen, BadgeIndianRupee, ShieldAlert, SlidersHorizontal, FileCheck2, RefreshCcw, TrendingUp, Plus, GraduationCap, Library, ClipboardCheck, Code2, Building2, Database, ChevronDown, LogIn, LogOut } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
-import { endStaffSession } from '@/lib/demo-auth';
+import { endStaffSession, startStaffSession } from '@/lib/demo-auth';
 import { endHelpdeskSession, getHelpdeskSession } from '@/lib/helpdesk-auth';
 import { useAuth } from '@workspace/replit-auth-web';
 
@@ -67,9 +67,12 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const [, setLocation] = useLocation();
   const auth = useAuth();
   useEffect(() => {
-    if (!auth.isLoading && !auth.user?.isStaff) {
+    if (auth.isLoading) return;
+    if (!auth.user?.isStaff) {
       endStaffSession();
       setLocation('/login/ncgtc-staff');
+    } else {
+      startStaffSession();
     }
   }, [auth.isLoading, auth.user, setLocation]);
 
@@ -88,6 +91,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/reports', label: 'Reports', icon: TrendingUp },
     { href: '/admin/submissions', label: 'Configured submissions', icon: ClipboardCheck },
     { href: '/admin/api-collection', label: 'API collection', icon: Code2 },
+    ...(auth.user?.isSuperAdmin ? [{ href: '/admin/staff-accounts', label: 'Staff accounts', icon: Settings }] : []),
   ];
 
   if (auth.isLoading || !auth.user?.isStaff) return null;
@@ -121,14 +125,14 @@ export function AdminLayout({ children }: { children: ReactNode }) {
          <div className="p-4 border-t">
           <div className="flex items-center gap-3 px-3 py-2">
             <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-primary font-bold text-xs">
-              AD
+              {(auth.user?.firstName || auth.user?.email || 'NC').slice(0, 2).toUpperCase()}
             </div>
             <div className="flex flex-col">
-              <span className="text-sm font-medium">Admin User</span>
-              <span className="text-xs text-muted-foreground">System Administrator</span>
+              <span className="max-w-36 truncate text-sm font-medium">{auth.user?.firstName || auth.user?.email || 'NCGTC Staff'}</span>
+              <span className="text-xs text-muted-foreground">{auth.user?.isSuperAdmin ? 'Super Admin' : 'Staff'}</span>
             </div>
           </div>
-            <button type="button" onClick={() => { endStaffSession(); auth.logout(); }} className="mt-2 flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-destructive"><LogOut className="h-3.5 w-3.5" />Sign out</button>
+            <button type="button" onClick={() => { endStaffSession(); void auth.logout(); }} className="mt-2 flex w-full items-center gap-2 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-destructive"><LogOut className="h-3.5 w-3.5" />Sign out</button>
         </div>
       </aside>
 

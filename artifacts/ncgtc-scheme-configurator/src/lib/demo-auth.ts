@@ -6,8 +6,10 @@ export function hasStaffSession() {
 
 export function startStaffSession() {
   window.localStorage.setItem(STAFF_SESSION_KEY, 'true');
+  window.dispatchEvent(new Event('ncgtc-staff-session-change'));
 }
 
 export function endStaffSession() {
   window.localStorage.removeItem(STAFF_SESSION_KEY);
+  window.dispatchEvent(new Event('ncgtc-staff-session-change'));
 }

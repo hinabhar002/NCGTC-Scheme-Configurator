@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { AuthUserRole } from './authUserRole';
 
 export interface AuthUser {
   id: string;
@@ -17,4 +18,7 @@ export interface AuthUser {
   /** @nullable */
   profileImageUrl: string | null;
   isStaff: boolean;
+  /** @nullable */
+  role: AuthUserRole;
+  isSuperAdmin: boolean;
 }

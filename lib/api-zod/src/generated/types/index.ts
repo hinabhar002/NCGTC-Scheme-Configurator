@@ -7,6 +7,7 @@
  */
 
 export * from './authUser';
+export * from './authUserRole';
 export * from './currentAuthUser';
 export * from './deleteSchemeModuleValidationTestCaseParams';
 export * from './getSubmissionTotalsChannelType';
@@ -32,6 +33,20 @@ export * from './schemeModuleValidationTestInputSamplePayload';
 export * from './schemeModuleValidationTestInputScheme';
 export * from './schemeModuleValidationTestResult';
 export * from './schemeModuleValidationTestResultOutcome';
+export * from './staffAccount';
+export * from './staffAccountCreateInput';
+export * from './staffAccountCreateInputRole';
+export * from './staffAccountResponse';
+export * from './staffAccountsResponse';
+export * from './staffAccountUpdateInput';
+export * from './staffAccountUpdateInputRole';
+export * from './staffAuthConfig';
+export * from './staffAuthConfigMode';
+export * from './staffBootstrapInput';
+export * from './staffIdentity';
+export * from './staffIdentityResponse';
+export * from './staffIdentityRole';
+export * from './staffLoginInput';
 export * from './submissionBatchCommitResult';
 export * from './submissionBatchInput';
 export * from './submissionBatchOwnerInput';

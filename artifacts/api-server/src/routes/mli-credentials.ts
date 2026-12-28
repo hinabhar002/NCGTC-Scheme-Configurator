@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { requireNcgctStaff } from "../middlewares/staff-auth";
 import {
   listMliApiCredentials,
   revokeMliApiCredentials,
@@ -11,7 +12,7 @@ function param(value: string | string[] | undefined): string {
   return Array.isArray(value) ? value[0] ?? "" : value ?? "";
 }
 
-router.get("/mli-credentials", async (req, res): Promise<void> => {
+router.get("/mli-credentials", requireNcgctStaff, async (req, res): Promise<void> => {
   try {
     res.json(await listMliApiCredentials());
   } catch (error) {
@@ -20,7 +21,7 @@ router.get("/mli-credentials", async (req, res): Promise<void> => {
   }
 });
 
-router.post("/mli-credentials/:mliId/rotate", async (req, res): Promise<void> => {
+router.post("/mli-credentials/:mliId/rotate", requireNcgctStaff, async (req, res): Promise<void> => {
   try {
     res.status(201).json(await rotateMliApiCredentials(param(req.params.mliId)));
   } catch (error) {
@@ -29,7 +30,7 @@ router.post("/mli-credentials/:mliId/rotate", async (req, res): Promise<void> =>
   }
 });
 
-router.post("/mli-credentials/:mliId/revoke", async (req, res): Promise<void> => {
+router.post("/mli-credentials/:mliId/revoke", requireNcgctStaff, async (req, res): Promise<void> => {
   try {
     const credential = await revokeMliApiCredentials(param(req.params.mliId));
     if (!credential) {

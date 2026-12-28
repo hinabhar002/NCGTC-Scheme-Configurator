@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import {
   GetSubmissionTotalsQueryParams,
   GetSubmissionTotalsResponse,
@@ -16,6 +16,13 @@ import {
 } from "../lib/mysql-store";
 
 const router: IRouter = Router();
+
+function requireLocalStaff(req: Request, res: Response): boolean {
+  if (process.env["DATA_STORE"] !== "mysql") return true;
+  if (req.isAuthenticated() && req.user?.role) return true;
+  res.status(401).json({ error: "Sign in with an active NCGTC staff account." });
+  return false;
+}
 
 type SubmissionInput = Omit<SchemeSubmissionRecord, "createdAt">;
 
@@ -93,6 +100,7 @@ function isCalendarDate(value: unknown): value is string {
 }
 
 router.get("/submissions/summary", async (req, res): Promise<void> => {
+  if (!requireLocalStaff(req, res)) return;
   if (!isCalendarDate(req.query.startDate) && req.query.startDate != null) {
     res.status(400).json({ error: "startDate must be a valid YYYY-MM-DD date." });
     return;
@@ -154,6 +162,7 @@ router.get("/submissions", async (req, res): Promise<void> => {
 });
 
 router.patch("/submissions/:id/decision", async (req, res): Promise<void> => {
+  if (!requireLocalStaff(req, res)) return;
   const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const decision = req.body?.decision;
   const actor = req.header("x-admin-id")?.trim();

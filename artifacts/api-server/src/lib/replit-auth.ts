@@ -12,6 +12,7 @@ export interface ReplitAuthUser {
   firstName: string | null;
   lastName: string | null;
   profileImageUrl: string | null;
+  role?: "super_admin" | "staff";
 }
 
 export interface ReplitAuthSession {

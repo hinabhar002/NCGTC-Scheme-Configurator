@@ -118,6 +118,10 @@ function getPool(): Pool {
   return pool;
 }
 
+export function getMysqlPool(): Pool {
+  return getPool();
+}
+
 function validationProceduresForSchemes(
   schemes: Array<Record<string, unknown>>,
   querySchema?: ValidationQuerySchema,
@@ -465,6 +469,33 @@ export async function readMysqlModuleValidationTables(): Promise<Array<{ name: s
 
 export async function initializeMysqlStore(): Promise<void> {
   const db = getPool();
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS ncgtc_staff_users (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      username VARCHAR(80) NOT NULL,
+      display_name VARCHAR(120) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      role VARCHAR(24) NOT NULL,
+      is_active TINYINT(1) NOT NULL DEFAULT 1,
+      last_login_at DATETIME(3) NULL,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+      UNIQUE KEY uq_ncgtc_staff_username (username),
+      KEY idx_ncgtc_staff_role_active (role, is_active)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS ncgtc_staff_sessions (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      user_id CHAR(36) NOT NULL,
+      expires_at DATETIME(3) NOT NULL,
+      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      KEY idx_ncgtc_staff_sessions_user (user_id),
+      KEY idx_ncgtc_staff_sessions_expire (expires_at),
+      CONSTRAINT fk_ncgtc_staff_sessions_user
+        FOREIGN KEY (user_id) REFERENCES ncgtc_staff_users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
   await db.query(`
     CREATE TABLE IF NOT EXISTS scheme_master (
       scheme_code VARCHAR(100) PRIMARY KEY,

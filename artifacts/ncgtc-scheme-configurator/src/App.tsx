@@ -10,6 +10,7 @@ import SchemeLibrary from "@/pages/admin/scheme-library"
 import ApiCollection from "@/pages/admin/api-collection"
 import MliManagement from "@/pages/admin/mli-management"
 import MasterDataPage from "@/pages/admin/master-data"
+import StaffAccountsPage from "@/pages/admin/staff-accounts"
 import MliModule from "@/pages/public/mli-module"
 import Login from "@/pages/public/login"
 import MliPortal from "@/pages/mli-portal"
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="/admin/api-collection" component={ApiCollection} />
             <Route path="/admin/mli-management" component={MliManagement} />
             <Route path="/admin/master-data" component={MasterDataPage} />
+            <Route path="/admin/staff-accounts" component={StaffAccountsPage} />
             <Route>
               <div className="flex flex-col items-center justify-center min-h-screen text-center px-4">
                 <h1 className="text-4xl font-bold mb-2">404</h1>

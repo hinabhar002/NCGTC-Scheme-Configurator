@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { requireNcgctStaff } from "../middlewares/staff-auth";
 import {
   createSchedule,
   deleteSchedule,
@@ -24,7 +25,7 @@ function bodyInput(body: unknown): Partial<ScheduleInput> {
   return body as Partial<ScheduleInput>;
 }
 
-router.get("/report-schedules", async (req, res): Promise<void> => {
+router.get("/report-schedules", requireNcgctStaff, async (req, res): Promise<void> => {
   try {
     res.json({ schedules: await listSchedules(ownerKey(req)) });
   } catch (error) {
@@ -33,7 +34,7 @@ router.get("/report-schedules", async (req, res): Promise<void> => {
   }
 });
 
-router.post("/report-schedules", async (req, res): Promise<void> => {
+router.post("/report-schedules", requireNcgctStaff, async (req, res): Promise<void> => {
   const input = bodyInput(req.body);
   const validationError = validateScheduleInput(input);
   if (validationError) {
@@ -49,14 +50,15 @@ router.post("/report-schedules", async (req, res): Promise<void> => {
   }
 });
 
-router.patch("/report-schedules/:id", async (req, res): Promise<void> => {
+router.patch("/report-schedules/:id", requireNcgctStaff, async (req, res): Promise<void> => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const status = (req.body as { status?: unknown } | undefined)?.status;
   if (status !== "active" && status !== "paused") {
     res.status(400).json({ error: "Status must be active or paused." });
     return;
   }
   try {
-    const schedule = await updateSchedule(ownerKey(req), req.params.id, status);
+    const schedule = await updateSchedule(ownerKey(req), id, status);
     if (!schedule) {
       res.status(404).json({ error: "Scheduled report not found." });
       return;
@@ -68,9 +70,10 @@ router.patch("/report-schedules/:id", async (req, res): Promise<void> => {
   }
 });
 
-router.delete("/report-schedules/:id", async (req, res): Promise<void> => {
+router.delete("/report-schedules/:id", requireNcgctStaff, async (req, res): Promise<void> => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   try {
-    const schedule = await deleteSchedule(ownerKey(req), req.params.id);
+    const schedule = await deleteSchedule(ownerKey(req), id);
     if (!schedule) {
       res.status(404).json({ error: "Scheduled report not found." });
       return;
@@ -82,9 +85,10 @@ router.delete("/report-schedules/:id", async (req, res): Promise<void> => {
   }
 });
 
-router.post("/report-schedules/:id/run", async (req, res): Promise<void> => {
+router.post("/report-schedules/:id/run", requireNcgctStaff, async (req, res): Promise<void> => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   try {
-    const schedule = await getSchedule(ownerKey(req), req.params.id);
+    const schedule = await getSchedule(ownerKey(req), id);
     if (!schedule) {
       res.status(404).json({ error: "Scheduled report not found." });
       return;

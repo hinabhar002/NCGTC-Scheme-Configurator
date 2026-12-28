@@ -122,6 +122,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [registryError, setRegistryError] = useState<string | null>(null);
   const [registryReady, setRegistryReady] = useState(!mysqlMode);
   const registrySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const registryLoadRequest = useRef(0);
   const [codeMasters, setCodeMasters] = useState<ELCodeMasterCatalog>(emptyELCodeMasters);
   const [codeMasterStatus, setCodeMasterStatus] = useState<State['codeMasterStatus']>('loading');
   const [disbursements, setDisbursements] = usePersistedState<Disbursement[]>('ncgtc-disbursements', [
@@ -153,9 +154,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!mysqlMode) return;
     let active = true;
-    fetchSchemeRegistry()
-      .then(async (snapshot) => {
-        if (!active) return;
+    const loadRegistry = async () => {
+      const requestId = ++registryLoadRequest.current;
+      setRegistryStatus('loading');
+      setRegistryError(null);
+      try {
+        const snapshot = await fetchSchemeRegistry();
+        if (!active || requestId !== registryLoadRequest.current) return;
         if (snapshot && Array.isArray(snapshot.schemes) && snapshot.schemes.length > 0) {
           setSchemes(normalizeSchemes(snapshot.schemes as unknown as Scheme[]));
           setMlis(snapshot.mlis as unknown as ManagedMLI[]);
@@ -165,19 +170,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setRegistryReady(true);
           return;
         }
+        if (!hasStaffSession()) {
+          setRegistryStatus('disabled');
+          setRegistryReady(false);
+          return;
+        }
         const history = await saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor());
-        if (!active) return;
+        if (!active || requestId !== registryLoadRequest.current) return;
         setAuditHistory(history);
         setRegistryStatus('ready');
         setRegistryReady(true);
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
+      } catch (error) {
+        if (!active || requestId !== registryLoadRequest.current) return;
         setRegistryError(error instanceof Error ? error.message : 'The local MySQL registry could not be loaded.');
         setRegistryStatus('error');
-      });
+      }
+    };
+    void loadRegistry();
+    window.addEventListener('ncgtc-staff-session-change', loadRegistry);
     return () => {
       active = false;
+      registryLoadRequest.current += 1;
+      window.removeEventListener('ncgtc-staff-session-change', loadRegistry);
       if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     };
   // The current browser data is used once only to seed an empty local database.
@@ -190,7 +204,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [auditHistory]);
 
   useEffect(() => {
-    if (!mysqlMode || !registryReady) return;
+    if (!mysqlMode || !registryReady || !hasStaffSession()) return;
     if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     registrySaveTimer.current = setTimeout(() => {
       saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor())
@@ -207,7 +221,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     };
-  }, [schemes, mlis, sharedMasters, registryReady]);
+  }, [schemes, mlis, sharedMasters, registryReady, registryStatus]);
 
   useEffect(() => {
     let active = true;

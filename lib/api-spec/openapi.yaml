@@ -11,12 +11,145 @@ tags:
   - name: health
     description: Health operations
   - name: auth
-    description: Replit OIDC authentication
+    description: Staff authentication and role management
   - name: submissions
     description: Scheme submissions and upload-batch validation
   - name: scheme-registry
     description: Scheme authoring and validation tools
 paths:
+  /auth/config:
+    get:
+      operationId: getStaffAuthConfig
+      tags: [auth]
+      summary: Return the active staff authentication mode
+      responses:
+        "200":
+          description: Authentication mode and initial setup state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffAuthConfig"
+  /staff-auth/bootstrap:
+    post:
+      operationId: bootstrapFirstSuperAdmin
+      tags: [auth]
+      summary: Create the first Super Admin account in local or preview mode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffBootstrapInput"
+      responses:
+        "201":
+          description: First Super Admin created and signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffIdentityResponse"
+        "400":
+          description: Invalid account details
+        "401":
+          description: The preview setup code is invalid
+        "409":
+          description: Initial setup was already completed
+  /staff-auth/login:
+    post:
+      operationId: signInStaffAccount
+      tags: [auth]
+      summary: Sign in with a local or preview staff account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffLoginInput"
+      responses:
+        "200":
+          description: Staff account signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffIdentityResponse"
+        "401":
+          description: Sign-in failed
+        "429":
+          description: Too many sign-in attempts
+  /staff-auth/logout:
+    post:
+      operationId: signOutStaffAccount
+      tags: [auth]
+      summary: End the current local or preview staff session
+      responses:
+        "200":
+          description: Session ended
+  /staff-auth/accounts:
+    get:
+      operationId: listStaffAccounts
+      tags: [auth]
+      summary: List staff accounts for Super Admin
+      security:
+        - StaffSessionCookie: []
+      responses:
+        "200":
+          description: Staff account list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffAccountsResponse"
+        "403":
+          description: Super Admin access is required
+    post:
+      operationId: createStaffAccount
+      tags: [auth]
+      summary: Create a staff or Super Admin account
+      security:
+        - StaffSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffAccountCreateInput"
+      responses:
+        "201":
+          description: Staff account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffAccountResponse"
+        "403":
+          description: Super Admin access is required
+  /staff-auth/accounts/{id}:
+    patch:
+      operationId: updateStaffAccount
+      tags: [auth]
+      summary: Change a staff account role, status, name, or password
+      security:
+        - StaffSessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StaffAccountUpdateInput"
+      responses:
+        "200":
+          description: Staff account updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffAccountResponse"
+        "403":
+          description: Super Admin access is required
+        "404":
+          description: Staff account not found
   /scheme-registry/module-validation-draft:
     post:
       operationId: draftSchemeModuleValidation
@@ -24,6 +157,7 @@ paths:
       summary: Draft a module validation query from a business rule
       security:
         - ReplitSessionCookie: []
+        - StaffSessionCookie: []
       requestBody:
         required: true
         content:
@@ -346,7 +480,56 @@ components:
       type: apiKey
       in: cookie
       name: sid
+    StaffSessionCookie:
+      type: apiKey
+      in: cookie
+      name: ncgtc_staff_sid
   schemas:
+    StaffAuthConfig:
+      type: object
+      properties:
+        mode: { type: string, enum: [local_roles, replit_oidc] }
+        setupRequired: { type: boolean }
+        bootstrapEnabled: { type: boolean }
+        bootstrapTokenRequired: { type: boolean }
+      required: [mode, setupRequired, bootstrapEnabled, bootstrapTokenRequired]
+    StaffIdentity:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        role: { type: string, enum: [super_admin, staff] }
+      required: [id, username, displayName, role]
+    StaffIdentityResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/StaffIdentity"
+      required: [user]
+    StaffAccount:
+      allOf:
+        - $ref: "#/components/schemas/StaffIdentity"
+        - type: object
+          properties:
+            isActive: { type: boolean }
+            lastLoginAt: { type: ["string", "null"], format: date-time }
+            createdAt: { type: string, format: date-time }
+          required: [isActive, lastLoginAt, createdAt]
+    StaffAccountResponse:
+      type: object
+      properties:
+        account:
+          $ref: "#/components/schemas/StaffAccount"
+      required: [account]
+    StaffAccountsResponse:
+      type: object
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/StaffAccount"
+      required: [accounts]
     CurrentAuthUser:
       type: object
       properties:
@@ -364,7 +547,38 @@ components:
         lastName: { type: ["string", "null"] }
         profileImageUrl: { type: ["string", "null"] }
         isStaff: { type: boolean }
-      required: [id, email, firstName, lastName, profileImageUrl, isStaff]
+        role: { type: ["string", "null"], enum: [super_admin, staff, null] }
+        isSuperAdmin: { type: boolean }
+      required: [id, email, firstName, lastName, profileImageUrl, isStaff, role, isSuperAdmin]
+    StaffLoginInput:
+      type: object
+      properties:
+        username: { type: string, minLength: 3, maxLength: 80 }
+        password: { type: string, minLength: 1, maxLength: 256 }
+      required: [username, password]
+    StaffBootstrapInput:
+      type: object
+      properties:
+        bootstrapToken: { type: string, maxLength: 512 }
+        username: { type: string, minLength: 3, maxLength: 80 }
+        displayName: { type: string, minLength: 2, maxLength: 120 }
+        password: { type: string, minLength: 12, maxLength: 256 }
+      required: [username, displayName, password]
+    StaffAccountCreateInput:
+      type: object
+      properties:
+        username: { type: string, minLength: 3, maxLength: 80 }
+        password: { type: string, minLength: 12, maxLength: 256 }
+        displayName: { type: string, minLength: 2, maxLength: 120 }
+        role: { type: string, enum: [super_admin, staff] }
+      required: [username, password, displayName, role]
+    StaffAccountUpdateInput:
+      type: object
+      properties:
+        displayName: { type: string, minLength: 2, maxLength: 120 }
+        password: { type: string, minLength: 12, maxLength: 256 }
+        role: { type: string, enum: [super_admin, staff] }
+        isActive: { type: boolean }
     HealthStatus:
       type: object
       properties:

@@ -33,6 +33,14 @@ import type {
   SchemeModuleValidationTestCaseResult,
   SchemeModuleValidationTestInput,
   SchemeModuleValidationTestResult,
+  StaffAccountCreateInput,
+  StaffAccountResponse,
+  StaffAccountUpdateInput,
+  StaffAccountsResponse,
+  StaffAuthConfig,
+  StaffBootstrapInput,
+  StaffIdentityResponse,
+  StaffLoginInput,
   SubmissionBatchCommitResult,
   SubmissionBatchInput,
   SubmissionBatchOwnerInput,
@@ -66,6 +74,587 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getGetStaffAuthConfigUrl = () => {
+
+
+
+
+  return `/api/auth/config`
+}
+
+/**
+ * @summary Return the active staff authentication mode
+ */
+export const getStaffAuthConfig = async ( options?: Parameters<typeof customFetch>[1]): Promise<StaffAuthConfig> => {
+
+  return customFetch<StaffAuthConfig>(getGetStaffAuthConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetStaffAuthConfigQueryKey = () => {
+    return [
+    `/api/auth/config`
+    ] as const;
+    }
+
+
+export const getGetStaffAuthConfigQueryOptions = <TData = Awaited<ReturnType<typeof getStaffAuthConfig>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStaffAuthConfig>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetStaffAuthConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getStaffAuthConfig>>> = ({ signal }) => getStaffAuthConfig({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getStaffAuthConfig>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetStaffAuthConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getStaffAuthConfig>>>
+export type GetStaffAuthConfigQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Return the active staff authentication mode
+ */
+
+export function useGetStaffAuthConfig<TData = Awaited<ReturnType<typeof getStaffAuthConfig>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getStaffAuthConfig>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetStaffAuthConfigQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getBootstrapFirstSuperAdminUrl = () => {
+
+
+
+
+  return `/api/staff-auth/bootstrap`
+}
+
+/**
+ * @summary Create the first Super Admin account in local or preview mode
+ */
+export const bootstrapFirstSuperAdmin = async (staffBootstrapInput: StaffBootstrapInput, options?: Parameters<typeof customFetch>[1]): Promise<StaffIdentityResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<StaffIdentityResponse>(getBootstrapFirstSuperAdminUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(staffBootstrapInput)
+  }
+);}
+
+
+
+
+
+export const getBootstrapFirstSuperAdminMutationKey = () => ['bootstrapFirstSuperAdmin'] as const;
+
+export const getBootstrapFirstSuperAdminMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>, TError,BootstrapFirstSuperAdminMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>, TError,BootstrapFirstSuperAdminMutationVariables, TContext> => {
+
+const mutationKey = getBootstrapFirstSuperAdminMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>, BootstrapFirstSuperAdminMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  bootstrapFirstSuperAdmin(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type BootstrapFirstSuperAdminMutationResult = NonNullable<Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>>
+    export type BootstrapFirstSuperAdminMutationBody = BodyType<StaffBootstrapInput>
+    export type BootstrapFirstSuperAdminMutationError = ErrorType<void>
+    export type BootstrapFirstSuperAdminMutationVariables = {data: BodyType<StaffBootstrapInput>}
+
+    /**
+ * @summary Create the first Super Admin account in local or preview mode
+ */
+export const useBootstrapFirstSuperAdmin = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>, TError,BootstrapFirstSuperAdminMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof bootstrapFirstSuperAdmin>>,
+        TError,
+        BootstrapFirstSuperAdminMutationVariables,
+        TContext
+      > => {
+      return useMutation(getBootstrapFirstSuperAdminMutationOptions(options));
+    }
+
+export const getSignInStaffAccountUrl = () => {
+
+
+
+
+  return `/api/staff-auth/login`
+}
+
+/**
+ * @summary Sign in with a local or preview staff account
+ */
+export const signInStaffAccount = async (staffLoginInput: StaffLoginInput, options?: Parameters<typeof customFetch>[1]): Promise<StaffIdentityResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<StaffIdentityResponse>(getSignInStaffAccountUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(staffLoginInput)
+  }
+);}
+
+
+
+
+
+export const getSignInStaffAccountMutationKey = () => ['signInStaffAccount'] as const;
+
+export const getSignInStaffAccountMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signInStaffAccount>>, TError,SignInStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof signInStaffAccount>>, TError,SignInStaffAccountMutationVariables, TContext> => {
+
+const mutationKey = getSignInStaffAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof signInStaffAccount>>, SignInStaffAccountMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  signInStaffAccount(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SignInStaffAccountMutationResult = NonNullable<Awaited<ReturnType<typeof signInStaffAccount>>>
+    export type SignInStaffAccountMutationBody = BodyType<StaffLoginInput>
+    export type SignInStaffAccountMutationError = ErrorType<void>
+    export type SignInStaffAccountMutationVariables = {data: BodyType<StaffLoginInput>}
+
+    /**
+ * @summary Sign in with a local or preview staff account
+ */
+export const useSignInStaffAccount = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signInStaffAccount>>, TError,SignInStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof signInStaffAccount>>,
+        TError,
+        SignInStaffAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSignInStaffAccountMutationOptions(options));
+    }
+
+export const getSignOutStaffAccountUrl = () => {
+
+
+
+
+  return `/api/staff-auth/logout`
+}
+
+/**
+ * @summary End the current local or preview staff session
+ */
+export const signOutStaffAccount = async ( options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getSignOutStaffAccountUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getSignOutStaffAccountMutationKey = () => ['signOutStaffAccount'] as const;
+
+export const getSignOutStaffAccountMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutStaffAccount>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof signOutStaffAccount>>, TError,void, TContext> => {
+
+const mutationKey = getSignOutStaffAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof signOutStaffAccount>>, void> = () => {
+
+
+          return  signOutStaffAccount(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SignOutStaffAccountMutationResult = NonNullable<Awaited<ReturnType<typeof signOutStaffAccount>>>
+
+    export type SignOutStaffAccountMutationError = ErrorType<unknown>
+
+
+    /**
+ * @summary End the current local or preview staff session
+ */
+export const useSignOutStaffAccount = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutStaffAccount>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof signOutStaffAccount>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getSignOutStaffAccountMutationOptions(options));
+    }
+
+export const getListStaffAccountsUrl = () => {
+
+
+
+
+  return `/api/staff-auth/accounts`
+}
+
+/**
+ * @summary List staff accounts for Super Admin
+ */
+export const listStaffAccounts = async ( options?: Parameters<typeof customFetch>[1]): Promise<StaffAccountsResponse> => {
+
+  return customFetch<StaffAccountsResponse>(getListStaffAccountsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListStaffAccountsQueryKey = () => {
+    return [
+    `/api/staff-auth/accounts`
+    ] as const;
+    }
+
+
+export const getListStaffAccountsQueryOptions = <TData = Awaited<ReturnType<typeof listStaffAccounts>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listStaffAccounts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListStaffAccountsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStaffAccounts>>> = ({ signal }) => listStaffAccounts({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listStaffAccounts>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListStaffAccountsQueryResult = NonNullable<Awaited<ReturnType<typeof listStaffAccounts>>>
+export type ListStaffAccountsQueryError = ErrorType<void>
+
+
+/**
+ * @summary List staff accounts for Super Admin
+ */
+
+export function useListStaffAccounts<TData = Awaited<ReturnType<typeof listStaffAccounts>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listStaffAccounts>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListStaffAccountsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateStaffAccountUrl = () => {
+
+
+
+
+  return `/api/staff-auth/accounts`
+}
+
+/**
+ * @summary Create a staff or Super Admin account
+ */
+export const createStaffAccount = async (staffAccountCreateInput: StaffAccountCreateInput, options?: Parameters<typeof customFetch>[1]): Promise<StaffAccountResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<StaffAccountResponse>(getCreateStaffAccountUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(staffAccountCreateInput)
+  }
+);}
+
+
+
+
+
+export const getCreateStaffAccountMutationKey = () => ['createStaffAccount'] as const;
+
+export const getCreateStaffAccountMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStaffAccount>>, TError,CreateStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createStaffAccount>>, TError,CreateStaffAccountMutationVariables, TContext> => {
+
+const mutationKey = getCreateStaffAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createStaffAccount>>, CreateStaffAccountMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createStaffAccount(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateStaffAccountMutationResult = NonNullable<Awaited<ReturnType<typeof createStaffAccount>>>
+    export type CreateStaffAccountMutationBody = BodyType<StaffAccountCreateInput>
+    export type CreateStaffAccountMutationError = ErrorType<void>
+    export type CreateStaffAccountMutationVariables = {data: BodyType<StaffAccountCreateInput>}
+
+    /**
+ * @summary Create a staff or Super Admin account
+ */
+export const useCreateStaffAccount = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createStaffAccount>>, TError,CreateStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createStaffAccount>>,
+        TError,
+        CreateStaffAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateStaffAccountMutationOptions(options));
+    }
+
+export const getUpdateStaffAccountUrl = (id: string,) => {
+
+
+
+
+  return `/api/staff-auth/accounts/${id}`
+}
+
+/**
+ * @summary Change a staff account role, status, name, or password
+ */
+export const updateStaffAccount = async (id: string,
+    staffAccountUpdateInput: StaffAccountUpdateInput, options?: Parameters<typeof customFetch>[1]): Promise<StaffAccountResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<StaffAccountResponse>(getUpdateStaffAccountUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(staffAccountUpdateInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateStaffAccountMutationKey = () => ['updateStaffAccount'] as const;
+
+export const getUpdateStaffAccountMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateStaffAccount>>, TError,UpdateStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateStaffAccount>>, TError,UpdateStaffAccountMutationVariables, TContext> => {
+
+const mutationKey = getUpdateStaffAccountMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateStaffAccount>>, UpdateStaffAccountMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateStaffAccount(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateStaffAccountMutationResult = NonNullable<Awaited<ReturnType<typeof updateStaffAccount>>>
+    export type UpdateStaffAccountMutationBody = BodyType<StaffAccountUpdateInput>
+    export type UpdateStaffAccountMutationError = ErrorType<void>
+    export type UpdateStaffAccountMutationVariables = {id: string;data: BodyType<StaffAccountUpdateInput>}
+
+    /**
+ * @summary Change a staff account role, status, name, or password
+ */
+export const useUpdateStaffAccount = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateStaffAccount>>, TError,UpdateStaffAccountMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateStaffAccount>>,
+        TError,
+        UpdateStaffAccountMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateStaffAccountMutationOptions(options));
+    }
 
 export const getDraftSchemeModuleValidationUrl = () => {
 

@@ -1,8 +1,10 @@
 import {
   GetCurrentAuthUserResponse,
+  GetStaffAuthConfigResponse,
 } from "@workspace/api-zod";
 import { Router, type IRouter, type Request, type Response } from "express";
 import * as oidc from "openid-client";
+import { getStaffAuthSetupStatus } from "../lib/mysql-staff-auth";
 import {
   clearSessionCookies,
   createReplitAuthSession,
@@ -36,16 +38,49 @@ function authFailurePath(): string {
 }
 
 router.get("/auth/user", (req: Request, res: Response): void => {
+  const isStaff = req.isAuthenticated() && (
+    process.env["DATA_STORE"] === "mysql"
+      ? Boolean(req.user?.role)
+      : Boolean(req.user && isNcgctStaffAccount(req.user.id))
+  );
   const user = req.isAuthenticated()
     ? {
         ...req.user,
-        isStaff: isNcgctStaffAccount(req.user.id),
+        isStaff,
+        role: isStaff ? req.user.role ?? "super_admin" : null,
+        isSuperAdmin: isStaff && (process.env["DATA_STORE"] === "mysql"
+          ? req.user.role === "super_admin"
+          : isNcgctStaffAccount(req.user.id)),
       }
     : null;
   res.json(GetCurrentAuthUserResponse.parse({ user }));
 });
 
+router.get("/auth/config", async (_req: Request, res: Response): Promise<void> => {
+  if (process.env["DATA_STORE"] !== "mysql") {
+    res.json(GetStaffAuthConfigResponse.parse({
+      mode: "replit_oidc",
+      setupRequired: false,
+      bootstrapEnabled: false,
+      bootstrapTokenRequired: false,
+    }));
+    return;
+  }
+  try {
+    res.json(GetStaffAuthConfigResponse.parse({
+      mode: "local_roles",
+      ...(await getStaffAuthSetupStatus()),
+    }));
+  } catch {
+    res.status(503).json({ error: "Staff sign-in is temporarily unavailable." });
+  }
+});
+
 router.get("/login", async (req: Request, res: Response): Promise<void> => {
+  if (process.env["DATA_STORE"] === "mysql") {
+    res.status(404).json({ error: "Use role-based staff sign-in in this environment." });
+    return;
+  }
   try {
     const origin = getRequestOrigin(req);
     const config = await getOidcConfig();

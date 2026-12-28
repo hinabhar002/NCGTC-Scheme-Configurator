@@ -27,7 +27,7 @@ if (process.env["DATA_STORE"] === "mysql") {
   logger.info("Local MySQL schema and connection are ready");
 }
 
-if (process.env["REPL_ID"] && process.env["DATABASE_URL"]) {
+if (process.env["DATA_STORE"] !== "mysql" && process.env["REPL_ID"] && process.env["DATABASE_URL"]) {
   try {
     await initializeReplitAuthStore();
     logger.info("Replit Auth session storage is ready");

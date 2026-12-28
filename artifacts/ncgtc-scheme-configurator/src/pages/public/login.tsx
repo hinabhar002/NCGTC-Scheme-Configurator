@@ -37,7 +37,10 @@ export default function Login() {
   const auth = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [bootstrapToken, setBootstrapToken] = useState('');
   const [mliRole, setMliRole] = useState<'Creator' | 'Approver'>('Creator');
+  const [isSubmittingStaff, setIsSubmittingStaff] = useState(false);
   const [error, setError] = useState(() =>
     new URLSearchParams(window.location.search).get('authError') === 'sign_in_failed'
       ? 'Sign-in could not be completed. Please try again.'
@@ -85,6 +88,36 @@ export default function Login() {
     );
   }
 
+  async function submitStaff(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setIsSubmittingStaff(true);
+    try {
+      await auth.loginWithPassword({ username, password });
+      startStaffSession();
+      setLocation('/admin');
+    } catch (loginError) {
+      setError(loginError instanceof Error ? loginError.message : 'Staff sign-in failed.');
+    } finally {
+      setIsSubmittingStaff(false);
+    }
+  }
+
+  async function setupFirstStaffAccount(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setIsSubmittingStaff(true);
+    try {
+      await auth.bootstrapSuperAdmin({ username, password, displayName, bootstrapToken });
+      startStaffSession();
+      setLocation('/admin');
+    } catch (setupError) {
+      setError(setupError instanceof Error ? setupError.message : 'Initial Super Admin setup failed.');
+    } finally {
+      setIsSubmittingStaff(false);
+    }
+  }
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-[#e8f7fd]">
       <main className="flex flex-1 items-center justify-center px-4 py-12">
@@ -110,6 +143,50 @@ export default function Login() {
                   <p className="text-center text-sm text-slate-500">Checking your sign-in…</p>
                 ) : auth.user?.isStaff ? (
                   <p className="text-center text-sm text-slate-500">Staff access verified. Opening the workspace…</p>
+                ) : auth.mode === 'local_roles' && auth.setupRequired && auth.bootstrapEnabled ? (
+                  <form onSubmit={setupFirstStaffAccount} className="space-y-4">
+                    <p className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">
+                      {auth.bootstrapTokenRequired
+                        ? 'Create the first Super Admin account. Enter the setup code configured for this preview.'
+                        : 'Create the first Super Admin account for this local database.'}
+                    </p>
+                    {auth.bootstrapTokenRequired && (
+                      <label className="block">
+                        <span className="text-xs font-medium text-slate-600">Setup code</span>
+                        <Input type="password" autoComplete="off" value={bootstrapToken} onChange={(event) => setBootstrapToken(event.target.value)} required className="mt-1.5 h-10" />
+                      </label>
+                    )}
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-600">Full name</span>
+                      <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} required minLength={2} maxLength={120} className="mt-1.5 h-10" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-600">Username</span>
+                      <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required minLength={3} maxLength={80} className="mt-1.5 h-10" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-600">Password</span>
+                      <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required minLength={12} maxLength={256} className="mt-1.5 h-10" />
+                    </label>
+                    {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
+                    <Button type="submit" disabled={isSubmittingStaff} className="h-11 w-full bg-sky-600 text-white hover:bg-sky-700">{isSubmittingStaff ? 'Setting up…' : 'Create Super Admin account'}</Button>
+                  </form>
+                ) : auth.mode === 'local_roles' && auth.setupRequired ? (
+                  <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">Initial account setup is disabled. Add NCGTC_STAFF_BOOTSTRAP_TOKEN to the API environment, restart the server, and reload this page.</p>
+                ) : auth.mode === 'local_roles' ? (
+                  <form onSubmit={submitStaff} className="space-y-4">
+                    <p className="text-xs leading-5 text-slate-500">Use your NCGTC staff account. Super Admin accounts can use AI validation drafting.</p>
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-600">Username</span>
+                      <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required className="mt-1.5 h-10" />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-slate-600">Password</span>
+                      <Input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required className="mt-1.5 h-10" />
+                    </label>
+                    {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{error}</p>}
+                    <Button type="submit" disabled={isSubmittingStaff} className="h-11 w-full bg-sky-600 text-white hover:bg-sky-700">{isSubmittingStaff ? 'Signing in…' : 'Sign in'}</Button>
+                  </form>
                 ) : auth.user ? (
                   <div className="space-y-3">
                     <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
