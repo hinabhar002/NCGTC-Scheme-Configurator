@@ -114,9 +114,9 @@ const modules = {
   },
   '/admin/submissions': {
     key: 'submissions',
-    title: 'Configured submissions',
+    title: 'Report and MIS',
     eyebrow: 'Operations / Intake review',
-    description: 'Review records submitted through each scheme’s configured form and Excel channels.',
+    description: 'Track staged submissions and download committed MLI response reports by scheme and module.',
     icon: ClipboardCheck,
   },
 } as const;

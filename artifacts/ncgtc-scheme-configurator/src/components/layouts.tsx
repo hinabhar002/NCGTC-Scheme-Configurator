@@ -71,6 +71,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/el-generator', label: 'NCGTC Scheme Generator', icon: GraduationCap },
     { href: '/admin/template-library', label: 'Scheme templates & changes', icon: Library },
     { href: '/admin/mli-management', label: 'MLI management', icon: Building2 },
+    { href: '/admin/submissions', label: 'Report and MIS', icon: ClipboardCheck },
     { href: '/admin/master-data', label: 'Master data', icon: Database },
     { href: '/admin/disbursement', label: 'Disbursement', icon: BadgeIndianRupee },
     { href: '/admin/npa-marking', label: 'NPA marking', icon: ShieldAlert },
@@ -78,7 +79,6 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     { href: '/admin/claims', label: 'Claims', icon: FileCheck2 },
     { href: '/admin/recovery', label: 'Recovery / refund', icon: RefreshCcw },
     { href: '/admin/reports', label: 'Reports', icon: TrendingUp },
-    { href: '/admin/submissions', label: 'Configured submissions', icon: ClipboardCheck },
     { href: '/admin/api-collection', label: 'API collection', icon: Code2 },
     ...(auth.user?.isSuperAdmin ? [{ href: '/admin/staff-accounts', label: 'Staff accounts', icon: Settings }] : []),
   ];
