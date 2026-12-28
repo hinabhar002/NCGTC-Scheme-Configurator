@@ -15,9 +15,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Card, CardContent } from '@/components/ui/card';
 import { ArrowLeft, Plus, Trash2, Save, Check, Globe, ChevronUp, ChevronDown, Database, ListPlus, Pencil, Search } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { saveApiCollectionConfig } from '@/data/api-collection';
+import { appendGeneratedWorkflowModules, saveApiCollectionConfig } from '@/data/api-collection';
 import { resolveSharedMasters } from '@/data/shared-masters';
-import { filterSchemeToModules, getSchemeModuleOptions } from '@/data/scheme-module-selection';
+import { addSchemeModules, filterSchemeToModules, getConfiguredSchemeModuleOptions, getSchemeModuleOptions, schemeModuleCategory } from '@/data/scheme-module-selection';
 
 export default function Configurator() {
   const [, params] = useRoute('/admin/schemes/:code/edit');
@@ -60,6 +60,8 @@ export default function Configurator() {
   const [setupMode, setSetupMode] = useState<'new' | 'copy'>('new');
   const [setupSourceCode, setSetupSourceCode] = useState('');
   const [selectedModuleKeys, setSelectedModuleKeys] = useState<string[]>([]);
+  const [isAddModulesOpen, setIsAddModulesOpen] = useState(false);
+  const [selectedAddModuleKeys, setSelectedAddModuleKeys] = useState<string[]>([]);
   const [selectedMasterKeys, setSelectedMasterKeys] = useState<string[]>([]);
   const [selectedMliIds, setSelectedMliIds] = useState<string[]>([]);
   const [mliSearch, setMliSearch] = useState('');
@@ -106,6 +108,21 @@ export default function Configurator() {
     const source = setupMode === 'copy' ? schemes.find((scheme) => scheme.code === setupSourceCode) : undefined;
     return getSchemeModuleOptions(source);
   }, [schemes, setupMode, setupSourceCode]);
+  const configuredSchemeModules = useMemo(
+    () => getConfiguredSchemeModuleOptions(draft),
+    [draft],
+  );
+  const addableSchemeModules = useMemo(() => {
+    const seenCategories = new Set(configuredSchemeModules.map((module) => schemeModuleCategory(module.flow)));
+    const options: ReturnType<typeof getSchemeModuleOptions> = [];
+    for (const module of [...getSchemeModuleOptions(), ...configuredSchemeModules]) {
+      const category = schemeModuleCategory(module.flow);
+      if (seenCategories.has(category)) continue;
+      seenCategories.add(category);
+      options.push(module);
+    }
+    return options;
+  }, [configuredSchemeModules]);
   const setupModuleSignature = availableSetupModules.map((module) => module.key).join('|');
   const assignedMliIds = useMemo(() => new Set((draft.mlis || []).map((mli) => mli.id)), [draft.mlis]);
   const selectedMliCount = mlis.filter((mli) => assignedMliIds.has(mli.id)).length;
@@ -206,6 +223,22 @@ export default function Configurator() {
     });
   };
 
+  const applyAdditionalModules = () => {
+    const selected = addableSchemeModules.filter((module) => selectedAddModuleKeys.includes(module.key));
+    if (!selected.length) {
+      toast({ title: 'Select at least one module', description: 'Choose one or more modules to add to this scheme.', variant: 'destructive' });
+      return;
+    }
+    const workflows = selected.map((module) => module.flow);
+    setDraft((previous) => addSchemeModules(previous, workflows));
+    setSelectedAddModuleKeys([]);
+    setIsAddModulesOpen(false);
+    toast({
+      title: 'Modules added to the scheme draft',
+      description: `${workflows.join(', ')} added. Add their fields and validation rules, then save or publish the scheme.`,
+    });
+  };
+
   const handleAdditionalMasterUpload = async (file: File | undefined) => {
     if (!file) return;
     try {
@@ -261,6 +294,32 @@ export default function Configurator() {
       });
     } else {
       updateScheme(updated.id, updated);
+      try {
+        appendGeneratedWorkflowModules(updated.code, {
+          schemeCode: updated.code,
+          workflows: getConfiguredSchemeModuleOptions(updated).map((module) => module.flow),
+          fields: updated.fields?.map((field) => ({
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            requirement: field.requirement,
+            description: field.description,
+            flow: field.flow,
+          })),
+          inputChannels: updated.inputChannels?.map((channel) => ({
+            label: channel.label,
+            type: channel.type,
+            enabled: channel.enabled,
+            workflows: channel.workflows,
+          })),
+        });
+      } catch (error) {
+        toast({
+          title: 'Scheme saved; API modules need attention',
+          description: error instanceof Error ? error.message : 'Could not add generated module drafts to the API Collection.',
+          variant: 'destructive',
+        });
+      }
     }
 
     toast({ 
@@ -648,6 +707,36 @@ export default function Configurator() {
               <Database className="mr-2 inline h-4 w-4" />
               Add scheme-specific fields and master values here. These definitions are saved with the scheme and can be used later to generate Excel/XML layouts without creating a new page.
             </div>
+            {!isNew && (
+              <Card className="mb-6 border-slate-200">
+                <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-semibold text-foreground">Modules in this scheme</h3>
+                      <Badge variant="outline">{configuredSchemeModules.length} configured</Badge>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {configuredSchemeModules.length
+                        ? configuredSchemeModules.map((module) => <Badge key={module.key} variant="secondary">{module.flow}</Badge>)
+                        : <span className="text-sm text-muted-foreground">No modules configured yet.</span>}
+                    </div>
+                    <p className="mt-3 max-w-3xl text-xs leading-5 text-muted-foreground">
+                      Existing modules stay in place. After adding a module, add its fields and validation rules. Generated API modules with fields are added as drafts; review and publish them from API Collection before MLI use.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    data-testid="button-add-scheme-modules"
+                    variant="outline"
+                    className="shrink-0 gap-2"
+                    onClick={() => { setSelectedAddModuleKeys([]); setIsAddModulesOpen(true); }}
+                    disabled={!addableSchemeModules.length}
+                  >
+                    <Plus className="h-4 w-4" />Add modules
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
             {draft.dataTables?.length ? <div className="mb-6 rounded-xl border border-sky-200 bg-sky-50 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-sky-950">Legacy schema mapping</p><p className="text-xs text-sky-800">{draft.dataTables.length} tables · {(draft.fields || []).filter((field) => field.sourceTable).length} mapped response fields</p></div><div className="mt-3 flex flex-wrap gap-2">{draft.dataTables.map((table) => <span key={table.name} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-[11px] text-sky-900"><code>{table.name}</code> · {table.workflow}</span>)}</div><p className="mt-3 text-xs leading-5 text-sky-800">Local MySQL creates these tables automatically. Mapped legacy modules write to their physical table and the shared response index; additional modules write to the shared index. Scheme copies receive isolated physical table names.</p>{draft.internalTables?.length ? <p className="mt-2 text-xs leading-5 text-sky-800">Internal tables are reference-only and are not included in MLI forms: {draft.internalTables.join(', ')}.</p> : null}</div> : null}
             <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
               <Card className="overflow-hidden border-border/60">
@@ -811,6 +900,72 @@ export default function Configurator() {
         </Tabs>
       </div>
       )}
+
+      <Dialog open={isAddModulesOpen} onOpenChange={(open) => { setIsAddModulesOpen(open); if (!open) setSelectedAddModuleKeys([]); }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Add modules to {draft.code || 'this scheme'}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted-foreground">Choose additional workflows. Existing modules will remain unchanged.</p>
+              <div className="flex items-center gap-3">
+                <Badge variant="outline">{selectedAddModuleKeys.length} selected</Badge>
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-primary hover:underline"
+                  onClick={() => setSelectedAddModuleKeys(addableSchemeModules.map((module) => module.key))}
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-slate-500 hover:underline"
+                  onClick={() => setSelectedAddModuleKeys([])}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="grid max-h-[55vh] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              {addableSchemeModules.map((module) => {
+                const selected = selectedAddModuleKeys.includes(module.key);
+                return (
+                  <label
+                    key={module.key}
+                    data-testid={`option-add-scheme-module-${module.key}`}
+                    className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${selected ? 'border-primary bg-primary/5' : 'border-slate-200'}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => setSelectedAddModuleKeys((current) =>
+                        selected ? current.filter((key) => key !== module.key) : [...current, module.key],
+                      )}
+                      className="mt-1 h-4 w-4 accent-primary"
+                    />
+                    <span>
+                      <span className="block font-medium text-slate-800">{module.flow}</span>
+                      <span className="mt-1 block text-xs text-slate-500">{module.description}</span>
+                    </span>
+                  </label>
+                );
+              })}
+              {!addableSchemeModules.length && (
+                <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground sm:col-span-2">
+                  All available standard modules are already included.
+                </p>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setIsAddModulesOpen(false)}>Cancel</Button>
+            <Button type="button" onClick={applyAdditionalModules} disabled={!selectedAddModuleKeys.length}>
+              Add selected modules
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isSectionDialogOpen} onOpenChange={setIsSectionDialogOpen}>
         <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">

@@ -6,6 +6,7 @@ import {
   type SubmissionSummaryRow,
 } from "@workspace/api-client-react";
 import {
+  appendGeneratedWorkflowModules as appendLocalGeneratedWorkflowModules,
   buildLocalOpenApiDocument,
   getLocalApiCollectionConfig,
   saveLocalApiCollectionConfig,
@@ -200,6 +201,13 @@ export async function saveApiCollectionConfig(
   config: Partial<Pick<ApiCollectionConfig, 'modules' | 'publicationStatus' | 'mliAssignments'>> & { definition?: SchemeApiDefinition },
 ): Promise<ApiCollectionConfig> {
   return saveLocalApiCollectionConfig(schemeCode, config);
+}
+
+export function appendGeneratedWorkflowModules(
+  schemeCode: string,
+  definition: SchemeApiDefinition,
+): ApiCollectionConfig {
+  return appendLocalGeneratedWorkflowModules(schemeCode, definition);
 }
 
 export function isEndpointAssignedToMli(config: ApiCollectionConfig, mliId: string, endpointId: string): boolean {

@@ -461,6 +461,45 @@ function generatedDefinitionModules(definition: SchemeApiDefinition): ApiModule[
   });
 }
 
+export function appendGeneratedWorkflowModules(
+  schemeCode: string,
+  definition: SchemeApiDefinition,
+): ApiCollectionConfig {
+  const normalizedCode = normalizeSchemeCode(schemeCode);
+  const current = getLocalApiCollectionConfig(normalizedCode);
+  const fields = definition.fields ?? [];
+  const workflowsWithFields = (definition.workflows ?? []).filter((workflow) => {
+    const workflowName = workflow.trim().toLowerCase();
+    return fields.some((field) => {
+      const fieldFlow = field.flow?.trim().toLowerCase();
+      return Boolean(fieldFlow && (
+        fieldFlow === workflowName ||
+        fieldFlow.includes(workflowName) ||
+        workflowName.includes(fieldFlow)
+      ));
+    });
+  });
+  if (!workflowsWithFields.length) return current;
+
+  const generated = generatedDefinitionModules({
+    ...definition,
+    schemeCode: normalizedCode,
+    workflows: workflowsWithFields,
+    inputChannels: [],
+  });
+  const existingIds = new Set(current.modules.map((module) => module.id));
+  const existingNames = new Set(current.modules.map((module) => slug(module.shortName || module.name)));
+  const additions = generated.filter((module) =>
+    !existingIds.has(module.id) && !existingNames.has(slug(module.shortName || module.name)),
+  );
+  if (!additions.length) return current;
+
+  return saveLocalApiCollectionConfig(normalizedCode, {
+    modules: [...current.modules, ...additions],
+    publicationStatus: current.publicationStatus,
+  });
+}
+
 export function saveLocalApiCollectionConfig(
   schemeCode: string,
   input: ApiCollectionSaveInput,
