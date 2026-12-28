@@ -34,11 +34,16 @@ import {
 import {
   persistMysqlSubmissionBatchFailure,
 } from "../artifacts/api-server/src/lib/mysql-submission-batch-errors.ts";
+import { formatGeneratedCgpan, isCanonicalCgpanField } from "../artifacts/api-server/src/lib/mysql-cgpan.ts";
+import { physicalMysqlTableName } from "../artifacts/api-server/src/lib/mysql-scheme-data-tables.ts";
+import { buildMliSchemeSubmissionWorkbook } from "../artifacts/ncgtc-scheme-configurator/src/data/scheme-submission-report.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const apiServerDir = path.join(rootDir, "artifacts", "api-server");
+const configuratorDir = path.join(rootDir, "artifacts", "ncgtc-scheme-configurator");
 const require = createRequire(import.meta.url);
 const mysql = require(require.resolve("mysql2/promise", { paths: [apiServerDir] }));
+const XLSX = require(require.resolve("xlsx", { paths: [configuratorDir] }));
 
 const schemes = [
   {
@@ -60,6 +65,71 @@ const schemes = [
 ];
 
 const fields = collectMysqlModuleResponseFields(schemes);
+const compactCgpan = formatGeneratedCgpan("CGFEL", 2026, 1, 15);
+assert.equal(compactCgpan, "CGFEL2026000001", "a generated CGPAN must compact to the legacy 15-character limit");
+assert.equal(compactCgpan.length, 15);
+assert.equal(isCanonicalCgpanField({ key: "cgpan", sourceColumn: "CGPAN" }), true);
+assert.equal(
+  isCanonicalCgpanField({
+    key: "mudra_restructured_cgpan",
+    label: "MUDRA RESTRUCTURED CGPAN",
+    sourceColumn: "MUDRA_RESTRUCTURED_CGPAN",
+  }),
+  false,
+  "the MUDRA CGPAN-like field must not be treated as the generated canonical CGPAN",
+);
+
+const reportMudraValue = "MUDRA-12345678901234";
+const reportCgpan = "CGFEL2026000001";
+const reportScheme = {
+  code: "CGFEL",
+  name: "CGFEL Regression",
+  fields: [
+    { key: "applicant_name", label: "Applicant Name", flow: "New CG Application" },
+    { key: "cgpan", label: "CGPAN", flow: "New CG Application" },
+    { key: "mudra_restructured_cgpan", label: "MUDRA RESTRUCTURED CGPAN", flow: "New CG Application" },
+  ],
+};
+const reportWorkbook = buildMliSchemeSubmissionWorkbook(
+  reportScheme,
+  [{ id: "mli-report-test", bankName: "Regression MLI" }],
+  [{
+    id: "report-cgpan-regression",
+    cgpan: reportCgpan,
+    schemeCode: "CGFEL",
+    moduleId: "el-new-cg",
+    mliId: "mli-report-test",
+    channelType: "bulkExcel",
+    sourceName: "cgpan-test.xlsx",
+    rowNumber: 2,
+    values: {
+      applicant_name: "SYNTHETIC APPLICANT",
+      cgpan: reportCgpan,
+      mudra_restructured_cgpan: reportMudraValue,
+    },
+    validationMessages: [],
+    status: "submitted",
+    submittedAt: "2026-12-22T10:00:00.000Z",
+  }],
+  new Date("2026-12-22T10:00:00.000Z"),
+  { key: "newcg", label: "New CG Application" },
+);
+const reportRows = XLSX.utils.sheet_to_json(reportWorkbook.Sheets.Submissions, { header: 1, defval: "" });
+const reportHeaders = reportRows[0];
+const reportValues = reportRows[1];
+assert.equal(reportValues[reportHeaders.indexOf("Generated CGPAN")], reportCgpan);
+assert.equal(reportValues[reportHeaders.indexOf("New CG Application — CGPAN")], reportCgpan);
+assert.equal(
+  reportValues[reportHeaders.indexOf("New CG Application — MUDRA RESTRUCTURED CGPAN")],
+  reportMudraValue,
+  "the Excel report must preserve MUDRA RESTRUCTURED CGPAN separately from generated CGPAN",
+);
+assert.equal(
+  reportValues[reportHeaders.indexOf("New CG Application — Applicant Name")],
+  "SYNTHETIC APPLICANT",
+  "the report must include the other saved response fields",
+);
+
 assert.equal(moduleResponseTableName("New CG Application"), "newcg_response");
 assert.equal(moduleResponseTableName("scheme-workflow-new-cg-application"), "newcg_response");
 assert.equal(moduleResponseTableName("NPA Standardization"), "npa_standardization_response");
@@ -224,7 +294,7 @@ assert.ok(masters.every((master) => master.tableName.startsWith("master_")));
 const masterSql = createMysqlPhysicalMasterSql(masters[0].tableName);
 assert.match(masterSql, /PRIMARY KEY \(`master_code`\)/);
 assert.match(masterSql, /`state_code` VARCHAR\(191\) NULL/);
-console.info("MySQL storage regressions passed: shared staging metadata, per-scheme/module typed value columns, additive module-response columns, and separate master tables.");
+console.info("Storage regressions passed: staged-value mappings, compact CGPAN formatting, CGPAN/MUDRA separation, and Excel report fields.");
 
 function quoteIdentifier(value) {
   if (!/^[A-Za-z0-9_]+$/.test(value)) {
@@ -345,18 +415,45 @@ async function stopApi(api) {
   }
 }
 
-async function putRegistry(api, scheme) {
+async function putRegistry(api, scheme, mlis = []) {
   const response = await fetch(`${api.baseUrl}/scheme-registry`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       schemes: [scheme],
-      mlis: [],
+      mlis,
       actor: "mysql-module-storage-regression",
     }),
   });
   const body = await response.json();
   assert.equal(response.status, 200, `saving the scheme fixture failed: ${JSON.stringify(body)}`);
+}
+
+async function postSubmission(api, record) {
+  const response = await fetch(`${api.baseUrl}/submissions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(record),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+async function validateSubmissionBatch(api, records) {
+  const response = await fetch(`${api.baseUrl}/submissions/batches/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ records }),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+async function commitSubmissionBatch(api, batchId, mliId) {
+  const response = await fetch(`${api.baseUrl}/submissions/batches/${encodeURIComponent(batchId)}/commit`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mliId }),
+  });
+  return { status: response.status, body: await response.json() };
 }
 
 async function submit(api, id, values) {
@@ -902,8 +999,325 @@ async function runMysqlStartupBackfillIntegration() {
     api = await startApi(database, emptyEnvFile);
     await assertSubmissionTotalsPersist();
 
+    const cgpanMli = {
+      id: "cgpan-regression-mli",
+      mliCode: "CGPAN-TEST",
+      bankName: "CGPAN Regression MLI",
+      bankSector: "Public Sector Bank",
+      status: "active",
+      users: [],
+    };
+    const cgpanModuleId = "el-new-cg";
+    const cgpanScheme = {
+      id: "cgpan-regression-scheme",
+      code: "CGFEL",
+      name: "CGFEL CGPAN Regression",
+      status: "published",
+      fields: [
+        {
+          id: "applicant-name",
+          key: "applicant_name",
+          label: "Applicant Name",
+          type: "Text",
+          requirement: "Mandatory",
+          flow: "New CG Application",
+          sourceTable: "newcg_application",
+          sourceColumn: "APPLICANT_NAME",
+          sourceType: "VARCHAR(100)",
+        },
+        {
+          id: "canonical-cgpan",
+          key: "cgpan",
+          label: "CGPAN",
+          type: "Text",
+          requirement: "Mandatory",
+          flow: "New CG Application",
+          sourceTable: "newcg_application",
+          sourceColumn: "CGPAN",
+          sourceType: "VARCHAR(15)",
+          rules: { max: 15 },
+        },
+        {
+          id: "mudra-restructured-cgpan",
+          key: "mudra_restructured_cgpan",
+          label: "MUDRA RESTRUCTURED CGPAN",
+          type: "Text",
+          requirement: "Optional",
+          flow: "New CG Application",
+          sourceTable: "newcg_application",
+          sourceColumn: "MUDRA_RESTRUCTURED_CGPAN",
+          sourceType: "VARCHAR(20)",
+          rules: { max: 20 },
+        },
+      ],
+      dataTables: [{
+        name: "newcg_application",
+        workflow: "el-new-cg",
+        columns: [
+          { name: "LEGACY_ID", mysqlType: "INT", primaryKey: true, autoIncrement: true },
+          { name: "APPLICANT_NAME", mysqlType: "VARCHAR(100)", primaryKey: false, autoIncrement: false },
+          { name: "CGPAN", mysqlType: "VARCHAR(15)", primaryKey: false, autoIncrement: false },
+          { name: "MUDRA_RESTRUCTURED_CGPAN", mysqlType: "VARCHAR(20)", primaryKey: false, autoIncrement: false },
+        ],
+      }],
+      inputChannels: [
+        { id: "form-entry", type: "form", label: "Form entry", enabled: true, workflows: "New CG Application" },
+        {
+          id: "bulk-excel",
+          type: "bulkExcel",
+          label: "Bulk Excel",
+          enabled: true,
+          workflows: "New CG Application",
+          validationMode: "strict",
+          maxRows: 20,
+        },
+      ],
+      mlis: [{ id: cgpanMli.id }],
+    };
+    await putRegistry(api, cgpanScheme, [cgpanMli]);
+
+    const cgpanModuleTable = moduleResponseTableName(cgpanModuleId);
+    const cgpanModuleFields = collectMysqlModuleResponseFields([cgpanScheme]);
+    const canonicalCgpanColumn = cgpanModuleFields.find((field) => field.fieldKey === "cgpan")?.columnName;
+    const mudraCgpanColumn = cgpanModuleFields.find((field) => field.fieldKey === "mudra_restructured_cgpan")?.columnName;
+    const physicalCgpanTable = physicalMysqlTableName(cgpanScheme.code, "newcg_application", cgpanScheme.id);
+    const cgpanStageTable = responseValueTableName(cgpanScheme.code, "newcg");
+    const cgpanStageFields = collectMysqlResponseValueFields([{ ...cgpanScheme, versionNumber: 1 }]);
+    const cgpanStageColumn = cgpanStageFields.find((field) => field.fieldKey === "cgpan")?.columnName;
+    assert.ok(canonicalCgpanColumn && mudraCgpanColumn && cgpanStageColumn);
+    assert.equal(cgpanModuleTable, "newcg_response");
+
+    const testMudraValue = (suffix) => `MUDRA-${String(suffix).padStart(14, "0")}`;
+    const newCgRecord = (id, channelType, sourceName, rowNumber, applicantName, mudraValue, cgpanInput) => ({
+      id,
+      schemeCode: cgpanScheme.code,
+      moduleId: cgpanModuleId,
+      mliId: cgpanMli.id,
+      channelType,
+      sourceName,
+      rowNumber,
+      values: {
+        applicant_name: applicantName,
+        cgpan: cgpanInput,
+        mudra_restructured_cgpan: mudraValue,
+      },
+      validationMessages: [],
+      status: "submitted",
+      submittedAt: new Date().toISOString(),
+    });
+    const assertNoSavedCgpan = async (responseId, mudraValue) => {
+      const [indexedRows] = await testDb.execute(
+        "SELECT id, cgpan FROM scheme_responses WHERE id = ?",
+        [responseId],
+      );
+      assert.equal(indexedRows.length, 0, "a failed New CG row must not enter the shared response index");
+      const [moduleRows] = await testDb.execute(
+        `SELECT response_id, cgpan, \`${canonicalCgpanColumn}\` AS canonical_cgpan
+           FROM \`${cgpanModuleTable}\` WHERE response_id = ?`,
+        [responseId],
+      );
+      assert.equal(moduleRows.length, 0, "a failed New CG row must not enter the committed module response table");
+      const [legacyRows] = await testDb.execute(
+        `SELECT LEGACY_ID FROM \`${physicalCgpanTable}\` WHERE MUDRA_RESTRUCTURED_CGPAN = ?`,
+        [mudraValue],
+      );
+      assert.equal(legacyRows.length, 0, "a failed New CG row must not enter its mapped legacy table");
+      const [stageRows] = await testDb.execute(
+        `SELECT response_id, status FROM scheme_response_values WHERE id = ?`,
+        [responseId],
+      );
+      assert.equal(stageRows.length, 1, "the failed row should remain available in staging");
+      assert.equal(stageRows[0].response_id, null, "a failed staged row must not link to a committed response");
+      const [typedStageRows] = await testDb.execute(
+        `SELECT \`${cgpanStageColumn}\` AS cgpan FROM \`${cgpanStageTable}\` WHERE id = ?`,
+        [responseId],
+      );
+      assert.equal(typedStageRows.length, 1);
+      assert.equal(typedStageRows[0].cgpan, null, "a failed New CG row must not retain an assigned CGPAN");
+    };
+
+    const invalidFormId = "cgpan-invalid-form";
+    const invalidFormMudra = testMudraValue(1);
+    const invalidForm = await postSubmission(api, newCgRecord(
+      invalidFormId,
+      "form",
+      null,
+      null,
+      "",
+      invalidFormMudra,
+      "CLIENT-SUPPLIED-CGPAN",
+    ));
+    assert.equal(invalidForm.status, 201);
+    assert.equal(invalidForm.body.status, "failed", "a form row that fails validation must remain failed");
+    assert.equal(invalidForm.body.cgpan, null, "a failed form row must not receive a generated CGPAN");
+    await assertNoSavedCgpan(invalidFormId, invalidFormMudra);
+
+    const invalidExcelId = "cgpan-invalid-excel";
+    const invalidExcelMudra = testMudraValue(2);
+    const invalidExcelValidation = await validateSubmissionBatch(api, [newCgRecord(
+      invalidExcelId,
+      "bulkExcel",
+      "cgpan-invalid.xlsx",
+      2,
+      "",
+      invalidExcelMudra,
+      "CLIENT-SUPPLIED-CGPAN",
+    )]);
+    assert.equal(invalidExcelValidation.status, 200);
+    assert.equal(invalidExcelValidation.body.invalidRowCount, 1);
+    assert.equal(invalidExcelValidation.body.rows[0].status, "invalid");
+    assert.equal(invalidExcelValidation.body.status, "blocked", "strict Excel mode must block the invalid row");
+    const invalidExcelCommit = await commitSubmissionBatch(api, invalidExcelValidation.body.batchId, cgpanMli.id);
+    assert.equal(invalidExcelCommit.status, 400, "an invalid strict Excel batch must not commit");
+    await assertNoSavedCgpan(invalidExcelId, invalidExcelMudra);
+    const [sequenceBeforeValid] = await testDb.execute(
+      "SELECT last_sequence FROM scheme_response_sequences WHERE scheme_code = ?",
+      [cgpanScheme.code],
+    );
+    assert.equal(sequenceBeforeValid.length, 0, "invalid form and Excel rows must not allocate CGPAN sequences");
+
+    const validFormId = "cgpan-valid-form";
+    const validFormMudra = testMudraValue(3);
+    const validForm = await postSubmission(api, newCgRecord(
+      validFormId,
+      "form",
+      null,
+      null,
+      "FORM TEST APPLICANT",
+      validFormMudra,
+      "CLIENT-SUPPLIED-CGPAN",
+    ));
+    assert.equal(validForm.status, 201);
+    assert.equal(validForm.body.status, "submitted");
+    assert.match(validForm.body.cgpan, /^CGFEL\\d{10}$/);
+    assert.equal(validForm.body.cgpan.length, 15);
+    assert.equal(validForm.body.values.cgpan, validForm.body.cgpan, "the generated CGPAN must populate the canonical field");
+    assert.equal(validForm.body.values.mudra_restructured_cgpan, validFormMudra, "the MUDRA field must survive form submission");
+    assert.notEqual(validForm.body.cgpan, "CLIENT-SUPPLIED-CGPAN", "New CG must ignore a client-supplied CGPAN");
+
+    const validExcelId = "cgpan-valid-excel";
+    const validExcelMudra = testMudraValue(4);
+    const validExcelValidation = await validateSubmissionBatch(api, [newCgRecord(
+      validExcelId,
+      "bulkExcel",
+      "cgpan-valid.xlsx",
+      2,
+      "EXCEL TEST APPLICANT",
+      validExcelMudra,
+      "CLIENT-SUPPLIED-CGPAN",
+    )]);
+    assert.equal(validExcelValidation.status, 200);
+    assert.equal(validExcelValidation.body.status, "validated");
+    assert.equal(validExcelValidation.body.validRowCount, 1);
+    const [stagedBeforeCommit] = await testDb.execute(
+      `SELECT \`${cgpanStageColumn}\` AS cgpan FROM \`${cgpanStageTable}\` WHERE id = ?`,
+      [validExcelId],
+    );
+    assert.equal(stagedBeforeCommit[0]?.cgpan, null, "validation must not assign CGPAN before the Excel row is committed");
+    const validExcelCommit = await commitSubmissionBatch(api, validExcelValidation.body.batchId, cgpanMli.id);
+    assert.equal(validExcelCommit.status, 201);
+    assert.equal(validExcelCommit.body.saved.length, 1);
+    const validExcel = validExcelCommit.body.saved[0];
+    assert.match(validExcel.cgpan, /^CGFEL\\d{10}$/);
+    assert.equal(validExcel.cgpan.length, 15);
+    assert.equal(validExcel.values.cgpan, validExcel.cgpan, "the Excel commit must populate the canonical CGPAN field");
+    assert.equal(validExcel.values.mudra_restructured_cgpan, validExcelMudra, "the MUDRA field must survive Excel commit");
+    assert.notEqual(validExcel.cgpan, "CLIENT-SUPPLIED-CGPAN", "New CG Excel commit must ignore a client-supplied CGPAN");
+    assert.notEqual(validExcel.cgpan, validForm.body.cgpan, "successful form and Excel rows must receive distinct CGPANs");
+
+    const assertCommittedCgpan = async (responseId, applicantName, generatedCgpan, mudraValue) => {
+      const [indexedRows] = await testDb.execute(
+        "SELECT id, cgpan FROM scheme_responses WHERE id = ?",
+        [responseId],
+      );
+      assert.equal(indexedRows.length, 1, "the saved response index must contain the New CG row");
+      assert.equal(indexedRows[0].cgpan, generatedCgpan);
+      const [moduleRows] = await testDb.execute(
+        `SELECT cgpan, \`${canonicalCgpanColumn}\` AS canonical_cgpan,
+                \`${mudraCgpanColumn}\` AS mudra_cgpan
+           FROM \`${cgpanModuleTable}\` WHERE response_id = ?`,
+        [responseId],
+      );
+      assert.equal(moduleRows.length, 1);
+      assert.equal(moduleRows[0].cgpan, generatedCgpan, "the module response index must store the generated CGPAN");
+      assert.equal(moduleRows[0].canonical_cgpan, generatedCgpan, "the canonical CGPAN field must store the generated value");
+      assert.equal(moduleRows[0].mudra_cgpan, mudraValue, "the MUDRA field must not be overwritten");
+      const [legacyRows] = await testDb.execute(
+        `SELECT CGPAN, MUDRA_RESTRUCTURED_CGPAN FROM \`${physicalCgpanTable}\` WHERE APPLICANT_NAME = ?`,
+        [applicantName],
+      );
+      assert.equal(legacyRows.length, 1, "the New CG row must also be saved to the mapped legacy table");
+      assert.equal(legacyRows[0].CGPAN, generatedCgpan);
+      assert.ok(String(legacyRows[0].CGPAN).length <= 15, "the generated CGPAN must fit the legacy varchar column");
+      assert.equal(legacyRows[0].MUDRA_RESTRUCTURED_CGPAN, mudraValue, "the legacy MUDRA value must remain unchanged");
+    };
+    await assertCommittedCgpan(validFormId, "FORM TEST APPLICANT", validForm.body.cgpan, validFormMudra);
+    await assertCommittedCgpan(validExcelId, "EXCEL TEST APPLICANT", validExcel.cgpan, validExcelMudra);
+
+    const reportResponse = await fetch(`${api.baseUrl}/submissions?schemeCode=CGFEL&moduleId=el-new-cg`);
+    assert.equal(reportResponse.status, 200);
+    const committedCgpanRecords = await reportResponse.json();
+    assert.equal(committedCgpanRecords.length, 2, "the submissions report source must include both committed New CG rows");
+    const committedReport = buildMliSchemeSubmissionWorkbook(
+      cgpanScheme,
+      [cgpanMli],
+      committedCgpanRecords,
+      new Date("2026-12-22T10:00:00.000Z"),
+      { key: "newcg", label: "New CG Application" },
+    );
+    const committedReportRows = XLSX.utils.sheet_to_json(
+      committedReport.Sheets.Submissions,
+      { header: 1, defval: "" },
+    );
+    const committedReportHeaders = committedReportRows[0];
+    const generatedCgpanIndex = committedReportHeaders.indexOf("Generated CGPAN");
+    const canonicalCgpanIndex = committedReportHeaders.indexOf("New CG Application — CGPAN");
+    const mudraCgpanIndex = committedReportHeaders.indexOf("New CG Application — MUDRA RESTRUCTURED CGPAN");
+    const applicantIndex = committedReportHeaders.indexOf("New CG Application — Applicant Name");
+    assert.ok(generatedCgpanIndex >= 0 && canonicalCgpanIndex >= 0 && mudraCgpanIndex >= 0 && applicantIndex >= 0);
+    const committedReportById = new Map(committedReportRows.slice(1).map((row) => [row[0], row]));
+    for (const record of committedCgpanRecords) {
+      const row = committedReportById.get(record.id);
+      assert.ok(row, `the Excel report must contain response ${record.id}`);
+      assert.equal(row[generatedCgpanIndex], record.cgpan);
+      assert.equal(row[canonicalCgpanIndex], record.values.cgpan);
+      assert.equal(row[mudraCgpanIndex], record.values.mudra_restructured_cgpan);
+      assert.equal(row[applicantIndex], record.values.applicant_name);
+      assert.notEqual(row[mudraCgpanIndex], row[generatedCgpanIndex]);
+    }
+
+    const cgpanFailingScheme = {
+      ...cgpanScheme,
+      fields: cgpanScheme.fields.map((field) =>
+        field.key === "cgpan" ? { ...field, rules: { ...(field.rules || {}), max: 14 } } : field,
+      ),
+    };
+    await putRegistry(api, cgpanFailingScheme, [cgpanMli]);
+    const failedCommitId = "cgpan-failed-after-generation";
+    const failedCommitMudra = testMudraValue(5);
+    const failedCommitValidation = await validateSubmissionBatch(api, [newCgRecord(
+      failedCommitId,
+      "bulkExcel",
+      "cgpan-generation-failure.xlsx",
+      2,
+      "FAILED COMMIT APPLICANT",
+      failedCommitMudra,
+      "CLIENT-SUPPLIED-CGPAN",
+    )]);
+    assert.equal(failedCommitValidation.status, 200);
+    assert.equal(failedCommitValidation.body.status, "validated");
+    const failedCommit = await commitSubmissionBatch(api, failedCommitValidation.body.batchId, cgpanMli.id);
+    assert.equal(failedCommit.status, 400);
+    assert.match(failedCommit.body.error, /generated CGPAN did not pass scheme validation/i);
+    await assertNoSavedCgpan(failedCommitId, failedCommitMudra);
+    const [sequenceAfterFailedCommit] = await testDb.execute(
+      "SELECT last_sequence FROM scheme_response_sequences WHERE scheme_code = ?",
+      [cgpanScheme.code],
+    );
+    assert.equal(Number(sequenceAfterFailedCommit[0]?.last_sequence), 2, "a rolled-back commit must not consume a CGPAN sequence");
+
     console.info(
-      "MySQL storage regression passed: scheme-versioned values survived restart, batch summary counts reconciled to row statuses, and form totals persisted.",
+      "MySQL storage regressions passed: scheme-versioned values, batch totals, and CGPAN form/Excel commit behavior were verified.",
     );
   } finally {
     if (api) await stopApi(api);
