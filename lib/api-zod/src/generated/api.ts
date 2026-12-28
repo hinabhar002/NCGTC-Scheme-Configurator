@@ -172,7 +172,7 @@ export const UpdateStaffAccountResponse = zod.object({
 
 
 /**
- * @summary Draft a module validation query from a business rule
+ * @summary Publicly draft a module validation query from a business rule
  */
 export const draftSchemeModuleValidationBodySchemeCodeMax = 80;
 

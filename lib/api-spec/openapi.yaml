@@ -154,10 +154,7 @@ paths:
     post:
       operationId: draftSchemeModuleValidation
       tags: [scheme-registry]
-      summary: Draft a module validation query from a business rule
-      security:
-        - ReplitSessionCookie: []
-        - StaffSessionCookie: []
+      summary: Publicly draft a module validation query from a business rule
       requestBody:
         required: true
         content:
@@ -173,12 +170,8 @@ paths:
                 $ref: "#/components/schemas/SchemeModuleValidationDraft"
         "400":
           description: No safe query could be drafted
-        "403":
-          description: The authenticated user is not on the staff allowlist
-        "401":
-          description: A verified session is required
         "429":
-          description: Too many drafting requests
+          description: More than ten drafting requests per IP in one minute
         "503":
           description: AI access is not configured
   /auth/user:

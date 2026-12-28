@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { useLocation } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { useAuth } from '@workspace/replit-auth-web';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -57,7 +57,7 @@ export default function StaffAccountsPage() {
   }, [loadAccounts]);
 
   useEffect(() => {
-    if (!auth.isLoading && auth.user?.isStaff && !auth.user.isSuperAdmin) {
+    if (!auth.isLoading && !auth.user?.isSuperAdmin) {
       setLocation('/admin');
     }
   }, [auth.isLoading, auth.user, setLocation]);
@@ -111,14 +111,14 @@ export default function StaffAccountsPage() {
   return (
     <AdminLayout>
     <div className="mx-auto max-w-5xl space-y-6">
-      {!auth.isLoading && auth.user?.isStaff && !auth.user.isSuperAdmin ? (
-        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Only Super Admins can manage staff accounts.</p>
+      {!auth.isLoading && !auth.user?.isSuperAdmin ? (
+        <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">A signed-in Super Admin is required to manage accounts. <Link href="/login/ncgtc-staff" className="font-semibold underline">Sign in</Link></p>
       ) : (
       <>
       <header>
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-700">Access control</p>
         <h1 className="mt-1 text-2xl font-semibold text-slate-900">Staff accounts</h1>
-        <p className="mt-2 text-sm text-slate-600">Create and manage local NCGTC staff accounts. Only Super Admin accounts can use AI validation drafting.</p>
+        <p className="mt-2 text-sm text-slate-600">Manage local and preview staff accounts used only for protected MLI API credential management. The NCGTC workspace itself is open without sign-in.</p>
       </header>
 
       {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}

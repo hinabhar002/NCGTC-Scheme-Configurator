@@ -35,6 +35,7 @@ import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportSchedul
 import { fetchSubmissionTotals } from '@/data/api-collection';
 import type { SubmissionSummaryRow } from '@workspace/api-client-react';
 import { getReportsForScheme } from '@/data/report-catalog';
+import { useAuth } from '@workspace/replit-auth-web';
 import {
   fallbackReferenceSnapshot,
   fetchReferenceSnapshots,
@@ -540,10 +541,12 @@ function ReportSchedulesModule() {
     updateReportSchedule,
     deleteReportSchedule,
   } = useStore();
+  const auth = useAuth();
   const defaultSchemeCode = schemes[0]?.code ?? '';
   const [serverSchedules, setServerSchedules] = useState<ReportSchedule[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [scheduleAccess, setScheduleAccess] = useState<'checking' | 'required' | 'allowed'>('checking');
   const [form, setForm] = useState({
     name: '',
     emails: '',
@@ -570,6 +573,12 @@ function ReportSchedulesModule() {
   }, [form.reportKey, reportOptions]);
 
   useEffect(() => {
+    if (auth.isLoading) return;
+    if (!auth.user?.isStaff) {
+      setScheduleAccess('required');
+      return;
+    }
+    setScheduleAccess('allowed');
     let mounted = true;
     fetchServerReportSchedules()
       .then((schedules) => {
@@ -581,7 +590,7 @@ function ReportSchedulesModule() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [auth.isLoading, auth.user?.isStaff]);
 
   const updateForm = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -690,6 +699,22 @@ function ReportSchedulesModule() {
     } catch {
       setError('The server could not run this schedule. Try again.');
     }
+  }
+
+  if (scheduleAccess !== 'allowed') {
+    return (
+      <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+        {scheduleAccess === 'checking' ? (
+          <p>Checking access to scheduled report emails…</p>
+        ) : (
+          <>
+            <p className="font-semibold">Scheduled report emails require NCGTC staff sign-in.</p>
+            <p className="mt-1">The rest of the workspace is open. Sign in to create, update, or send scheduled emails.</p>
+            <Link href="/login/ncgtc-staff" className="mt-3 inline-block font-semibold underline">Sign in to manage report emails</Link>
+          </>
+        )}
+      </div>
+    );
   }
 
   return (

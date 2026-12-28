@@ -169,15 +169,20 @@ export async function getStaffAuthSetupStatus(): Promise<{
   };
 }
 
-export function reserveStaffAiDraft(userId: string): boolean {
+export function reserveStaffAiDraft(requestKey: string): boolean {
   const now = Date.now();
-  const attempt = aiDraftAttempts.get(userId);
+  const attempt = aiDraftAttempts.get(requestKey);
   if (!attempt || now - attempt.windowStartedAt >= AI_DRAFT_WINDOW_MS) {
-    aiDraftAttempts.set(userId, { count: 1, windowStartedAt: now });
+    aiDraftAttempts.set(requestKey, { count: 1, windowStartedAt: now });
     return true;
   }
   if (attempt.count >= AI_DRAFT_LIMIT) return false;
   attempt.count += 1;
+  if (aiDraftAttempts.size > 1000) {
+    for (const [key, state] of aiDraftAttempts) {
+      if (now - state.windowStartedAt >= AI_DRAFT_WINDOW_MS) aiDraftAttempts.delete(key);
+    }
+  }
   return true;
 }
 

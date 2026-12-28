@@ -4,7 +4,6 @@ import { ArrowLeft, LockKeyhole, ShieldCheck } from 'lucide-react';
 import ncgtcLogo from '@/assets/ncgtc-logo.webp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { endStaffSession, startStaffSession } from '@/lib/demo-auth';
 import { startMliSession } from '@/lib/mli-auth';
 import { startHelpdeskSession } from '@/lib/helpdesk-auth';
 import { useStore } from '@/store';
@@ -21,7 +20,7 @@ const portalCopy: Record<PortalKey, { label: string; title: string; description:
   'ncgtc-staff': {
     label: 'NCGTC Staff Login',
     title: 'NCGTC Staff Login',
-    description: 'Sign in to open the NCGTC internal scheme management portal.',
+    description: 'The NCGTC workspace is open. Sign in only for protected API credential management.',
   },
   'it-helpdesk': {
     label: 'IT Helpdesk Login',
@@ -53,10 +52,7 @@ export default function Login() {
   useEffect(() => {
     if (portal !== 'ncgtc-staff' || auth.isLoading) return;
     if (auth.user?.isStaff) {
-      startStaffSession();
       setLocation('/admin');
-    } else {
-      endStaffSession();
     }
   }, [auth.isLoading, auth.user, portal, setLocation]);
 
@@ -94,7 +90,6 @@ export default function Login() {
     setIsSubmittingStaff(true);
     try {
       await auth.loginWithPassword({ username, password });
-      startStaffSession();
       setLocation('/admin');
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Staff sign-in failed.');
@@ -109,7 +104,6 @@ export default function Login() {
     setIsSubmittingStaff(true);
     try {
       await auth.bootstrapSuperAdmin({ username, password, displayName, bootstrapToken });
-      startStaffSession();
       setLocation('/admin');
     } catch (setupError) {
       setError(setupError instanceof Error ? setupError.message : 'Initial Super Admin setup failed.');
@@ -175,7 +169,7 @@ export default function Login() {
                   <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">Initial account setup is disabled. Add NCGTC_STAFF_BOOTSTRAP_TOKEN to the API environment, restart the server, and reload this page.</p>
                 ) : auth.mode === 'local_roles' ? (
                   <form onSubmit={submitStaff} className="space-y-4">
-                    <p className="text-xs leading-5 text-slate-500">Use your NCGTC staff account. Super Admin accounts can use AI validation drafting.</p>
+                    <p className="text-xs leading-5 text-slate-500">The NCGTC workspace is open. Sign in only for protected MLI API credential management.</p>
                     <label className="block">
                       <span className="text-xs font-medium text-slate-600">Username</span>
                       <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" required className="mt-1.5 h-10" />

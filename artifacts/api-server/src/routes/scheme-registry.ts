@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Router, type IRouter } from "express";
 import {
   CreateSchemeModuleValidationTestCaseBody,
@@ -33,8 +34,7 @@ import {
   draftModuleValidation,
   DraftingNotConfiguredError,
 } from "../lib/module-validation-draft";
-import { isNcgctStaffAccount, reserveDraftRequest } from "../lib/replit-auth";
-import { requireNcgctStaff } from "../middlewares/staff-auth";
+import { reserveDraftRequest } from "../lib/replit-auth";
 
 const router: IRouter = Router();
 
@@ -74,7 +74,7 @@ router.get("/scheme-registry", async (_req, res): Promise<void> => {
   }
 });
 
-router.put("/scheme-registry", requireNcgctStaff, async (req, res): Promise<void> => {
+router.put("/scheme-registry", async (req, res): Promise<void> => {
   if (process.env["DATA_STORE"] !== "mysql") {
     res.status(404).json({ error: "The persistent scheme registry is available in local MySQL mode only." });
     return;
@@ -97,7 +97,7 @@ router.put("/scheme-registry", requireNcgctStaff, async (req, res): Promise<void
   }
 });
 
-router.post("/scheme-registry/module-validation-preview", requireNcgctStaff, async (req, res): Promise<void> => {
+router.post("/scheme-registry/module-validation-preview", async (req, res): Promise<void> => {
   if (process.env["DATA_STORE"] !== "mysql") {
     res.status(404).json({ error: "SQL validation previews are available in local MySQL mode only." });
     return;
@@ -117,20 +117,8 @@ router.post("/scheme-registry/module-validation-preview", requireNcgctStaff, asy
 });
 
 router.post("/scheme-registry/module-validation-draft", async (req, res): Promise<void> => {
-  if (req.header("authorization")) {
-    res.status(401).json({ error: "Bearer credentials cannot access staff-only AI drafting." });
-    return;
-  }
-  if (process.env["DATA_STORE"] === "mysql") {
-    if (!req.isAuthenticated() || req.user?.role !== "super_admin") {
-      res.status(403).json({ error: "Super Admin access is required to use AI validation drafting." });
-      return;
-    }
-  } else if (!req.isAuthenticated() || !isNcgctStaffAccount(req.user.id)) {
-    res.status(403).json({ error: "This Replit account is not approved for NCGTC staff drafting." });
-    return;
-  }
-  const staffUserId = req.user!.id;
+  const clientAddress = req.ip || req.socket.remoteAddress || "unknown";
+  const rateLimitKey = `ip:${createHash("sha256").update(clientAddress).digest("hex")}`;
   const parsed = DraftSchemeModuleValidationBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Describe the rule in 5 to 2000 characters for a module in this scheme." });
@@ -144,8 +132,8 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
   let requestReserved: boolean;
   try {
     requestReserved = process.env["DATA_STORE"] === "mysql"
-      ? reserveStaffAiDraft(staffUserId)
-      : await reserveDraftRequest(staffUserId);
+      ? reserveStaffAiDraft(rateLimitKey)
+      : await reserveDraftRequest(rateLimitKey);
   } catch (error) {
     req.log.error({ err: error }, "Module validation draft rate limiting is unavailable");
     res.status(503).json({ error: "AI drafting is temporarily unavailable. Try again later." });
@@ -165,7 +153,7 @@ router.post("/scheme-registry/module-validation-draft", async (req, res): Promis
   }
 });
 
-router.post("/scheme-registry/module-validation-test", requireNcgctStaff, async (req, res): Promise<void> => {
+router.post("/scheme-registry/module-validation-test", async (req, res): Promise<void> => {
   const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     const status = unavailableReason.includes("local MySQL mode") ? 404 : 403;
@@ -190,7 +178,7 @@ router.post("/scheme-registry/module-validation-test", requireNcgctStaff, async 
   }
 });
 
-router.get("/scheme-registry/module-validation-test-cases", requireNcgctStaff, async (req, res): Promise<void> => {
+router.get("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
   const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
@@ -215,7 +203,7 @@ router.get("/scheme-registry/module-validation-test-cases", requireNcgctStaff, a
   }
 });
 
-router.post("/scheme-registry/module-validation-test-cases", requireNcgctStaff, async (req, res): Promise<void> => {
+router.post("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
   const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
@@ -236,7 +224,7 @@ router.post("/scheme-registry/module-validation-test-cases", requireNcgctStaff, 
   }
 });
 
-router.put("/scheme-registry/module-validation-test-cases/:caseId", requireNcgctStaff, async (req, res): Promise<void> => {
+router.put("/scheme-registry/module-validation-test-cases/:caseId", async (req, res): Promise<void> => {
   const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
@@ -265,7 +253,7 @@ router.put("/scheme-registry/module-validation-test-cases/:caseId", requireNcgct
   }
 });
 
-router.delete("/scheme-registry/module-validation-test-cases", requireNcgctStaff, async (req, res): Promise<void> => {
+router.delete("/scheme-registry/module-validation-test-cases", async (req, res): Promise<void> => {
   const unavailableReason = moduleValidationTestUnavailableReason(process.env["DATA_STORE"], requestOrigin(req));
   if (unavailableReason) {
     res.status(unavailableReason.includes("local MySQL mode") ? 404 : 403).json({ error: unavailableReason });
@@ -289,7 +277,7 @@ router.delete("/scheme-registry/module-validation-test-cases", requireNcgctStaff
   }
 });
 
-router.get("/scheme-registry/module-validation-tables", requireNcgctStaff, async (_req, res): Promise<void> => {
+router.get("/scheme-registry/module-validation-tables", async (_req, res): Promise<void> => {
   if (process.env["DATA_STORE"] !== "mysql") {
     res.status(404).json({ error: "The validation table catalog is available in local MySQL mode only." });
     return;

@@ -665,7 +665,7 @@ export const getDraftSchemeModuleValidationUrl = () => {
 }
 
 /**
- * @summary Draft a module validation query from a business rule
+ * @summary Publicly draft a module validation query from a business rule
  */
 export const draftSchemeModuleValidation = async (schemeModuleValidationDraftInput: SchemeModuleValidationDraftInput, options?: Parameters<typeof customFetch>[1]): Promise<SchemeModuleValidationDraft> => {
 
@@ -731,7 +731,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DraftSchemeModuleValidationMutationVariables = {data: BodyType<SchemeModuleValidationDraftInput>}
 
     /**
- * @summary Draft a module validation query from a business rule
+ * @summary Publicly draft a module validation query from a business rule
  */
 export const useDraftSchemeModuleValidation = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof draftSchemeModuleValidation>>, TError,DraftSchemeModuleValidationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}

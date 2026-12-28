@@ -1,5 +1,4 @@
 import { Router, type IRouter } from "express";
-import { requireNcgctStaff } from "../middlewares/staff-auth";
 import {
   createSchedule,
   deleteSchedule,
@@ -11,6 +10,7 @@ import {
   validateScheduleInput,
   type ScheduleInput,
 } from "../lib/report-schedules";
+import { requireNcgctStaff } from "../middlewares/staff-auth";
 
 const router: IRouter = Router();
 

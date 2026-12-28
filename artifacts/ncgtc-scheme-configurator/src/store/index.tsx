@@ -7,7 +7,6 @@ import { emptyELCodeMasters, parseELCodeMasterWorkbook } from '@/data/el-code-ma
 import codeMasterWorkbookUrl from '@/data/surge-code-masters.xls?url';
 import { decideSchemeSubmission as saveSchemeSubmissionDecision, fetchSchemeSubmissions } from '@/data/api-collection';
 import { fetchSchemeRegistry, saveSchemeRegistry, SchemeAuditEvent } from '@/data/scheme-registry';
-import { hasStaffSession } from '@/lib/demo-auth';
 
 const mysqlMode = import.meta.env.VITE_DATA_STORE === 'mysql';
 
@@ -170,11 +169,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           setRegistryReady(true);
           return;
         }
-        if (!hasStaffSession()) {
-          setRegistryStatus('disabled');
-          setRegistryReady(false);
-          return;
-        }
         const history = await saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor());
         if (!active || requestId !== registryLoadRequest.current) return;
         setAuditHistory(history);
@@ -187,14 +181,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     };
     void loadRegistry();
-    window.addEventListener('ncgtc-staff-session-change', loadRegistry);
     return () => {
       active = false;
       registryLoadRequest.current += 1;
-      window.removeEventListener('ncgtc-staff-session-change', loadRegistry);
       if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     };
-  // The current browser data is used once only to seed an empty local database.
+  // Public NCGTC workspace access seeds an empty local database from the browser's current defaults.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -204,7 +196,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [auditHistory]);
 
   useEffect(() => {
-    if (!mysqlMode || !registryReady || !hasStaffSession()) return;
+    if (!mysqlMode || !registryReady) return;
     if (registrySaveTimer.current) clearTimeout(registrySaveTimer.current);
     registrySaveTimer.current = setTimeout(() => {
       saveSchemeRegistry({ schemes, mlis, sharedMasters }, getSchemeActor())
@@ -483,7 +475,7 @@ export function useStore() {
 }
 
 function getSchemeActor(): string {
-  return hasStaffSession() ? 'Admin User' : 'System';
+  return 'Open NCGTC workspace';
 }
 
 function createLocalAuditEvents(previous: Scheme[], current: Scheme[], actor: string): SchemeAuditEvent[] {

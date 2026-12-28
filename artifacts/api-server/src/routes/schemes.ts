@@ -1,5 +1,4 @@
 import { Router, type IRouter } from "express";
-import { requireNcgctStaff } from "../middlewares/staff-auth";
 import {
   buildOpenApiDocument,
   getEndpoint,
@@ -144,7 +143,7 @@ router.get("/schemes/:schemeCode/api-collection", (req, res): void => {
   res.json(getSchemeApiContract(schemeCode));
 });
 
-router.put("/schemes/:schemeCode/api-collection", requireNcgctStaff, (req, res): void => {
+router.put("/schemes/:schemeCode/api-collection", (req, res): void => {
   const schemeCode = param(req.params.schemeCode).toUpperCase();
   if (!isRecord(req.body) || (!Array.isArray(req.body.modules) && !isRecord(req.body.definition) && !isRecord(req.body.mliAssignments))) {
     res.status(400).json({ error: "modules, a scheme definition, or MLI assignments are required" });

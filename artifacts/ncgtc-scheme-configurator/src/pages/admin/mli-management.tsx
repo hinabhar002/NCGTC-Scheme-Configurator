@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'wouter';
 import { AdminLayout } from '@/components/layouts';
 import { useStore } from '@/store';
 import { MLIUser, MLIUserRole } from '@/store/schema';
@@ -12,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { fetchMliApiCredentials, IssuedMliApiCredentials, MliApiCredentialSummary, revokeMliApiCredentials, rotateMliApiCredentials } from '@/data/api-collection';
 import { Building2, CheckCircle2, CircleUserRound, Copy, FileCheck2, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, UserRoundPlus, UserRoundX } from 'lucide-react';
+import { useAuth } from '@workspace/replit-auth-web';
 
 const roles: Array<{ value: MLIUserRole; label: string }> = [
   { value: 'Admin', label: 'Admin' },
@@ -24,6 +26,7 @@ const roles: Array<{ value: MLIUserRole; label: string }> = [
 export default function MliManagement() {
   const { mlis, schemes, createMli, updateMliStatus, setMliSchemeAccess, upsertMliUser, removeMliUser, updateMliUserStatus } = useStore();
   const { toast } = useToast();
+  const auth = useAuth();
   const [selectedMliId, setSelectedMliId] = useState(mlis[0]?.id ?? '');
   const [isMliDialogOpen, setIsMliDialogOpen] = useState(false);
   const [isUserDialogOpen, setIsUserDialogOpen] = useState(false);
@@ -32,14 +35,33 @@ export default function MliManagement() {
   const [credentialSummaries, setCredentialSummaries] = useState<MliApiCredentialSummary[]>([]);
   const [issuedCredentials, setIssuedCredentials] = useState<IssuedMliApiCredentials | null>(null);
   const [isCredentialLoading, setIsCredentialLoading] = useState(false);
+  const [credentialAccessDenied, setCredentialAccessDenied] = useState<boolean | null>(null);
+  const [credentialLoadError, setCredentialLoadError] = useState('');
 
   const selectedMli = mlis.find((mli) => mli.id === selectedMliId) ?? mlis[0];
   const activeUsers = useMemo(() => mlis.reduce((total, mli) => total + mli.users.filter((user) => user.status === 'active').length, 0), [mlis]);
   const selectedCredential = credentialSummaries.find((credential) => credential.mliId === selectedMli?.id);
 
   useEffect(() => {
-    fetchMliApiCredentials().then(setCredentialSummaries).catch(() => setCredentialSummaries([]));
-  }, []);
+    if (auth.isLoading) return;
+    if (!auth.user?.isStaff) {
+      setCredentialAccessDenied(true);
+      return;
+    }
+    fetchMliApiCredentials()
+      .then((credentials) => {
+        setCredentialSummaries(credentials);
+        setCredentialAccessDenied(false);
+        setCredentialLoadError('');
+      })
+      .catch((error: unknown) => {
+        setCredentialSummaries([]);
+        const message = error instanceof Error ? error.message : 'Could not load MLI credentials.';
+        const denied = /:\s*(401|403)$/.test(message);
+        setCredentialAccessDenied(denied);
+        if (!denied) setCredentialLoadError(message);
+      });
+  }, [auth.isLoading, auth.user?.isStaff]);
 
   useEffect(() => {
     setIssuedCredentials(null);
@@ -60,6 +82,7 @@ export default function MliManagement() {
       setCredentialSummaries((previous) => [...previous.filter((item) => item.mliId !== issued.mliId), issued]);
       toast({ title: selectedCredential ? 'MLI credentials rotated' : 'MLI credentials generated', description: 'Copy the secret and bearer token now. They are shown only once.' });
     } catch (error) {
+      if (error instanceof Error && /:\s*(401|403)$/.test(error.message)) setCredentialAccessDenied(true);
       toast({ title: 'Could not generate MLI credentials', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
     } finally {
       setIsCredentialLoading(false);
@@ -75,6 +98,7 @@ export default function MliManagement() {
       setIssuedCredentials(null);
       toast({ title: 'MLI credentials revoked', description: 'Generate a new credential set when this institution is ready.' });
     } catch (error) {
+      if (error instanceof Error && /:\s*(401|403)$/.test(error.message)) setCredentialAccessDenied(true);
       toast({ title: 'Could not revoke MLI credentials', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
     } finally {
       setIsCredentialLoading(false);
@@ -199,22 +223,44 @@ export default function MliManagement() {
               )}
               <div className="mt-6 flex items-start gap-3 rounded-lg border border-blue-100 bg-blue-50/60 p-4 text-sm text-blue-900"><ShieldCheck className="mt-0.5 h-5 w-5 flex-none" /><p>Admin changes are enforced per MLI. If a new Admin is created, the previous active Admin is automatically deactivated after confirmation.</p></div>
                <div className="mt-6 border-t pt-6">
-                 <div className="flex flex-wrap items-start justify-between gap-3">
-                   <div><h2 className="flex items-center gap-2 font-semibold text-slate-900"><KeyRound className="h-4 w-4 text-primary" />API credentials</h2><p className="mt-1 text-sm leading-6 text-slate-500">Generate one API key, secret, and bearer token set for this MLI. Rotating credentials invalidates the previous set immediately.</p></div>
-                   <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={rotateCredentials} disabled={isCredentialLoading} className="gap-2"><RefreshCw className={`h-4 w-4 ${isCredentialLoading ? 'animate-spin' : ''}`} />{selectedCredential?.active ? 'Rotate credentials' : 'Generate credentials'}</Button>{selectedCredential?.active && <Button variant="ghost" onClick={revokeCredentials} disabled={isCredentialLoading} className="text-destructive">Revoke</Button>}</div>
-                 </div>
-                 {selectedCredential ? (
-                   <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                     <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant={selectedCredential.active ? 'success' : 'secondary'}>{selectedCredential.active ? 'Active' : 'Revoked'}</Badge><span className="text-xs text-slate-500">Rotated {new Date(selectedCredential.rotatedAt).toLocaleString()}</span></div>
-                     <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold uppercase tracking-wider text-slate-500">API key</span><code className="rounded bg-white px-2 py-1 font-mono text-xs text-slate-700">{selectedCredential.apiKey}</code><Button variant="ghost" size="icon" onClick={() => copyCredential('API key', selectedCredential.apiKey)} aria-label="Copy API key"><Copy className="h-3.5 w-3.5" /></Button></div>
-                     {issuedCredentials?.mliId === selectedMli?.id && (
-                       <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3">
-                         <p className="text-xs font-semibold text-amber-900">Copy these values now. The secret and bearer token will not be displayed again.</p>
-                         {[['API secret', issuedCredentials.secret], ['Bearer token', issuedCredentials.token]].map(([label, value]) => <div key={label} className="mt-3"><div className="mb-1 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">{label}</span><Button variant="ghost" size="sm" onClick={() => copyCredential(label, value)} className="h-6 px-2 text-xs text-amber-900"><Copy className="mr-1.5 h-3 w-3" />Copy</Button></div><code className="block break-all rounded bg-white px-2 py-2 font-mono text-[11px] text-slate-800">{value}</code></div>)}
-                       </div>
-                     )}
+                {credentialAccessDenied === null ? (
+                  <p className="text-sm text-slate-500">Checking access to protected MLI credentials…</p>
+                ) : credentialAccessDenied ? (
+                   <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                     <p className="font-semibold">API credential management requires NCGTC staff sign-in.</p>
+                     <p className="mt-1">The rest of the workspace remains open. Sign in only to view, rotate, or revoke MLI API credentials.</p>
+                     <Link href="/login/ncgtc-staff" className="mt-3 inline-block font-semibold underline">Sign in to manage credentials</Link>
                    </div>
-                 ) : <div className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">No API credentials have been generated for this MLI.</div>}
+                ) : credentialLoadError ? (
+                  <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{credentialLoadError}</p>
+                 ) : (
+                   <>
+                     <div className="flex flex-wrap items-start justify-between gap-3">
+                       <div>
+                         <h2 className="flex items-center gap-2 font-semibold text-slate-900"><KeyRound className="h-4 w-4 text-primary" />API credentials</h2>
+                         <p className="mt-1 text-sm leading-6 text-slate-500">Generate one API key, secret, and bearer token set for this MLI. Rotating credentials invalidates the previous set immediately.</p>
+                       </div>
+                       <div className="flex flex-wrap gap-2">
+                         <Button variant="outline" onClick={rotateCredentials} disabled={isCredentialLoading} className="gap-2"><RefreshCw className={`h-4 w-4 ${isCredentialLoading ? 'animate-spin' : ''}`} />{selectedCredential?.active ? 'Rotate credentials' : 'Generate credentials'}</Button>
+                         {selectedCredential?.active && <Button variant="ghost" onClick={revokeCredentials} disabled={isCredentialLoading} className="text-destructive">Revoke</Button>}
+                       </div>
+                     </div>
+                     {selectedCredential ? (
+                       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                         <div className="flex flex-wrap items-center justify-between gap-2"><Badge variant={selectedCredential.active ? 'success' : 'secondary'}>{selectedCredential.active ? 'Active' : 'Revoked'}</Badge><span className="text-xs text-slate-500">Rotated {new Date(selectedCredential.rotatedAt).toLocaleString()}</span></div>
+                         <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-xs font-semibold uppercase tracking-wider text-slate-500">API key</span><code className="rounded bg-white px-2 py-1 font-mono text-xs text-slate-700">{selectedCredential.apiKey}</code><Button variant="ghost" size="icon" onClick={() => copyCredential('API key', selectedCredential.apiKey)} aria-label="Copy API key"><Copy className="h-3.5 w-3.5" /></Button></div>
+                         {issuedCredentials?.mliId === selectedMli?.id && (
+                           <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3">
+                             <p className="text-xs font-semibold text-amber-900">Copy these values now. The secret and bearer token will not be displayed again.</p>
+                             {[['API secret', issuedCredentials.secret], ['Bearer token', issuedCredentials.token]].map(([label, value]) => <div key={label} className="mt-3"><div className="mb-1 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">{label}</span><Button variant="ghost" size="sm" onClick={() => copyCredential(label, value)} className="h-6 px-2 text-xs text-amber-900"><Copy className="mr-1.5 h-3 w-3" />Copy</Button></div><code className="block break-all rounded bg-white px-2 py-2 font-mono text-[11px] text-slate-800">{value}</code></div>)}
+                           </div>
+                         )}
+                       </div>
+                     ) : (
+                       <div className="mt-4 rounded-lg border-2 border-dashed p-5 text-sm text-slate-500">No API credentials have been generated for this MLI.</div>
+                     )}
+                   </>
+                 )}
                </div>
                <div className="mt-6 border-t pt-6">
                  <div className="flex flex-wrap items-start justify-between gap-3">

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { STAFF_SESSION_COOKIE, getStaffIdentityBySession } from "../lib/mysql-staff-auth";
+import { isNcgctStaffAccount } from "../lib/replit-auth";
 import { replitAuthMiddleware } from "./replit-auth";
 
 export async function staffAuthMiddleware(
@@ -44,15 +45,15 @@ export async function staffAuthMiddleware(
 }
 
 export function requireNcgctStaff(req: Request, res: Response, next: NextFunction): void {
-  if (process.env["DATA_STORE"] !== "mysql") {
+  const isApprovedMysqlStaff = process.env["DATA_STORE"] === "mysql" &&
+    req.isAuthenticated() && Boolean(req.user?.role);
+  const isApprovedReplitStaff = process.env["DATA_STORE"] !== "mysql" &&
+    req.isAuthenticated() && Boolean(req.user && isNcgctStaffAccount(req.user.id));
+  if (isApprovedMysqlStaff || isApprovedReplitStaff) {
     next();
     return;
   }
-  if (!req.isAuthenticated() || !req.user || !req.user.role) {
-    res.status(401).json({ error: "Sign in with an active NCGTC staff account." });
-    return;
-  }
-  next();
+  res.status(401).json({ error: "Sign in with an active NCGTC staff account." });
 }
 
 export function requireSuperAdmin(req: Request, res: Response, next: NextFunction): void {
