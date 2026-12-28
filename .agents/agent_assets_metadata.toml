@@ -84,3 +84,17 @@ mtime_ms = 1798104613450
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/a6b1792e-2e3b-44a9-8f98-71275b027de8/397bf291-3392-41f7-8436-a56d93d47184"
 storage_version_token = "1798104650692193"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "1LKWKJ1pnu2fpK2cEJWyP"
+uri = "file://generated-artifacts/CGFEL_EL_New_CG_dummy_upload.xlsx"
+type = "table"
+title = "CGFEL New CG dummy upload"
+description = "One-row synthetic workbook using the CGFEL New CG sheet name and all 64 configured columns. Replace the IFSC placeholder with an active branch value before validation."
+logical_id = "4c6f3dd9-3433-4f07-9dc8-6da3bebb4cb5"
+content_hash = "sha256:126a33df63642b5bebea6da71ef0cc649fac1e12f4d8da6b1923ee1e5ece6458"
+size = 27333
+mtime_ms = 1798454928616
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c848527d-4377-40a1-bb4b-f017b0a1beb8/4c6f3dd9-3433-4f07-9dc8-6da3bebb4cb5/07cf1505-a33d-4bf6-acc2-e92088f554e1"
+storage_version_token = "1798454951040435"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
