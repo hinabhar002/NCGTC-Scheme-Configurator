@@ -4,6 +4,21 @@ import type { StoredSchemeSubmission } from "@/data/api-collection";
 
 const EXCEL_MAX_DATA_ROWS = 1_048_575;
 
+export function submissionReportModuleKey(value: string): string {
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/^scheme-workflow-/, "")
+    .replace(/[^a-z0-9]/g, "");
+  if (normalized.includes("newcg") || normalized.includes("newguarantee")) return "newcg";
+  if (normalized.includes("npa") && normalized.includes("standard")) return "npa_standardization";
+  if (normalized.includes("npa")) return "npa";
+  if (normalized.includes("claim")) return "claim";
+  if (normalized.includes("recovery") || normalized.includes("refund")) return "recovery_refund";
+  if (normalized.includes("disbursement")) return "disbursement";
+  return normalized;
+}
+
 function spreadsheetValue(value: unknown): string | number | boolean {
   if (value == null) return "";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
@@ -30,8 +45,12 @@ export function buildMliSchemeSubmissionWorkbook(
   mlis: ManagedMLI[],
   records: StoredSchemeSubmission[],
   exportedAt = new Date(),
+  moduleFilter?: { key: string; label: string },
 ): XLSX.WorkBook {
-  const fieldByKey = new Map((scheme.fields || []).map((field) => [field.key, field]));
+  const fields = (scheme.fields || []).filter((field) =>
+    !moduleFilter || submissionReportModuleKey(field.flow || "General Submission") === moduleFilter.key,
+  );
+  const fieldByKey = new Map(fields.map((field) => [field.key, field]));
   const fieldKeys = new Set<string>(fieldByKey.keys());
   records.forEach((record) => Object.keys(record.values || {}).forEach((key) => fieldKeys.add(key)));
   const fieldColumns = Array.from(fieldKeys, (key) => {
@@ -93,6 +112,7 @@ export function buildMliSchemeSubmissionWorkbook(
     ["Scheme submission report"],
     ["Scheme", scheme.name],
     ["Scheme code", scheme.code],
+    ["Module", moduleFilter?.label || "All modules"],
     ["MLI submissions included", records.length],
     ["Generated at (India time)", indiaTimestamp(exportedAt.toISOString())],
     ["Included data", "Committed response records with an MLI ID, including all saved response fields."],
@@ -106,14 +126,21 @@ export function buildMliSchemeSubmissionWorkbook(
 export async function downloadMliSchemeSubmissionReport(
   scheme: Scheme,
   mlis: ManagedMLI[],
+  moduleFilter?: { key: string; label: string },
 ): Promise<number> {
   const { fetchAllMliSchemeSubmissions } = await import("@/data/api-collection");
-  const records = await fetchAllMliSchemeSubmissions(scheme.code);
+  const allRecords = await fetchAllMliSchemeSubmissions(scheme.code);
+  const records = moduleFilter
+    ? allRecords.filter((record) => submissionReportModuleKey(record.moduleId) === moduleFilter.key)
+    : allRecords;
   if (!records.length) return 0;
   const now = new Date();
-  const workbook = buildMliSchemeSubmissionWorkbook(scheme, mlis, records, now);
+  const workbook = buildMliSchemeSubmissionWorkbook(scheme, mlis, records, now, moduleFilter);
   const safeCode = scheme.code.trim().replace(/[^a-z0-9_-]+/gi, "_") || "scheme";
+  const safeModule = moduleFilter
+    ? `_${moduleFilter.key.replace(/[^a-z0-9_-]+/gi, "_")}`
+    : "";
   const dateStamp = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
-  XLSX.writeFile(workbook, `${safeCode}_mli_submissions_${dateStamp}.xlsx`);
+  XLSX.writeFile(workbook, `${safeCode}${safeModule}_mli_submissions_${dateStamp}.xlsx`);
   return records.length;
 }

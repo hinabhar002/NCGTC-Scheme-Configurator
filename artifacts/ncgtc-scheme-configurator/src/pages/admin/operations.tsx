@@ -34,7 +34,8 @@ import { Badge } from '@/components/ui/badge';
 import { useStore } from '@/store';
 import { Claim, Disbursement, NpaRecord, Recovery, ReportSchedule, ReportScheduleFrequency, Scheme } from '@/store/schema';
 import { fetchSubmissionTotals } from '@/data/api-collection';
-import { downloadMliSchemeSubmissionReport } from '@/data/scheme-submission-report';
+import { downloadMliSchemeSubmissionReport, submissionReportModuleKey } from '@/data/scheme-submission-report';
+import { getSchemeModuleOptions } from '@/data/scheme-module-selection';
 import type { SubmissionSummaryRow } from '@workspace/api-client-react';
 import { getReportsForScheme } from '@/data/report-catalog';
 import { useAuth } from '@workspace/replit-auth-web';
@@ -1315,10 +1316,10 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
   const schemeNames = useMemo(() => new Map(schemes.map((scheme) => [scheme.code, scheme.name])), [schemes]);
   const summaryCards = [
     { label: 'All staged rows', value: totals.totalCount, icon: ClipboardCheck, tone: 'blue' as const },
-    { label: 'Validated, not committed', value: totals.validatedCount, icon: Check, tone: 'green' as const },
+    { label: 'Validated, pending final submission', value: totals.validatedCount, icon: Check, tone: 'green' as const },
     { label: 'Failed validation', value: totals.failedCount, icon: FileWarning, tone: 'red' as const },
     { label: 'Cancelled', value: totals.cancelledCount, icon: X, tone: 'orange' as const },
-    { label: 'Committed', value: totals.committedCount, icon: FileCheck2, tone: 'green' as const },
+    { label: 'Final submitted', value: totals.committedCount, icon: FileCheck2, tone: 'green' as const },
     { label: 'Processing / other', value: totals.processingCount + totals.otherCount, icon: RefreshCcw, tone: 'orange' as const },
   ];
 
@@ -1381,7 +1382,7 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
           <table className="w-full min-w-[1050px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500">
               <tr>
-                {['Date (UTC)', 'Scheme', 'Module', 'Channel', 'Total', 'Validated', 'Failed', 'Cancelled', 'Committed', 'Processing / other'].map((heading) => (
+                {['Date (UTC)', 'Scheme', 'Module', 'Channel', 'Total', 'Validated', 'Failed', 'Cancelled', 'Final submitted', 'Processing / other'].map((heading) => (
                   <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                 ))}
               </tr>
@@ -1423,6 +1424,7 @@ function SubmissionsModule() {
   const [selectedSubmission, setSelectedSubmission] = useState<import('@/store/schema').SchemeSubmission | null>(null);
   const [loadError, setLoadError] = useState('');
   const [reportSchemeCode, setReportSchemeCode] = useState('');
+  const [reportModuleKey, setReportModuleKey] = useState('');
   const [isDownloadingReport, setIsDownloadingReport] = useState(false);
   const [reportMessage, setReportMessage] = useState('');
 
@@ -1457,16 +1459,26 @@ function SubmissionsModule() {
     return matchesFilter && `${item.schemeCode} ${scheme?.name || ''} ${item.moduleId} ${item.cgpan || ''} ${item.mliId || ''} ${item.sourceName || ''} ${item.status}`.toLowerCase().includes(query.toLowerCase());
   });
   const selectedReportScheme = schemes.find((scheme) => scheme.code === reportSchemeCode);
+  const reportModules = useMemo(() => {
+    if (!selectedReportScheme) return [];
+    const options = new Map<string, string>();
+    for (const module of getSchemeModuleOptions(selectedReportScheme)) {
+      const key = submissionReportModuleKey(module.flow);
+      if (key && !options.has(key)) options.set(key, module.flow);
+    }
+    return Array.from(options, ([key, label]) => ({ key, label }));
+  }, [selectedReportScheme]);
+  const selectedReportModule = reportModules.find((module) => module.key === reportModuleKey);
   const downloadReport = async () => {
     if (!selectedReportScheme) return;
     setIsDownloadingReport(true);
     setReportMessage('');
     setLoadError('');
     try {
-      const count = await downloadMliSchemeSubmissionReport(selectedReportScheme, mlis);
+      const count = await downloadMliSchemeSubmissionReport(selectedReportScheme, mlis, selectedReportModule);
       setReportMessage(count
-        ? `Downloaded ${count.toLocaleString('en-IN')} committed MLI submission${count === 1 ? '' : 's'}.`
-        : 'No committed MLI submissions were found for this scheme.');
+        ? `Downloaded ${count.toLocaleString('en-IN')} committed MLI submission${count === 1 ? '' : 's'}${selectedReportModule ? ` for ${selectedReportModule.label}` : ''}.`
+        : `No committed MLI submissions were found for this scheme${selectedReportModule ? ` and module ${selectedReportModule.label}` : ''}.`);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Could not download the MLI submission report.');
     } finally {
@@ -1480,19 +1492,30 @@ function SubmissionsModule() {
       <Card className="mb-5 border-slate-200 shadow-sm">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Download MLI submissions</CardTitle>
-          <p className="text-xs text-slate-500">Choose a scheme to export every committed MLI response, including its generated CGPAN and saved fields.</p>
+          <p className="text-xs text-slate-500">Choose a scheme and optionally a module to export committed MLI responses, including generated CGPANs and saved fields.</p>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
             <select
               aria-label="Choose a scheme for the MLI report"
               data-testid="select-mli-report-scheme"
               value={reportSchemeCode}
-              onChange={(event) => { setReportSchemeCode(event.target.value); setReportMessage(''); }}
+              onChange={(event) => { setReportSchemeCode(event.target.value); setReportModuleKey(''); setReportMessage(''); }}
               className="h-10 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800"
             >
               <option value="">Select a scheme</option>
               {schemes.map((scheme) => <option key={scheme.code} value={scheme.code}>{scheme.code} — {scheme.name}</option>)}
+            </select>
+            <select
+              aria-label="Choose a module for the MLI report"
+              data-testid="select-mli-report-module"
+              value={reportModuleKey}
+              onChange={(event) => { setReportModuleKey(event.target.value); setReportMessage(''); }}
+              disabled={!selectedReportScheme}
+              className="h-10 min-w-0 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-800 disabled:bg-slate-100"
+            >
+              <option value="">All modules</option>
+              {reportModules.map((module) => <option key={module.key} value={module.key}>{module.label}</option>)}
             </select>
             <Button type="button" data-testid="button-download-mli-report" onClick={() => void downloadReport()} disabled={!selectedReportScheme || isDownloadingReport} className="gap-2">
               <Download className="h-4 w-4" />{isDownloadingReport ? 'Preparing report…' : 'Download Excel report'}
