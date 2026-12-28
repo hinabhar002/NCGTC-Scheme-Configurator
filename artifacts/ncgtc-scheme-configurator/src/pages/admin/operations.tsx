@@ -1316,8 +1316,7 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
   const schemeNames = useMemo(() => new Map(schemes.map((scheme) => [scheme.code, scheme.name])), [schemes]);
   const summaryCards = [
     { label: 'All staged rows', value: totals.totalCount, icon: ClipboardCheck, tone: 'blue' as const },
-    { label: 'Validated, pending final submission', value: totals.validatedCount, icon: Check, tone: 'green' as const },
-    { label: 'Failed validation', value: totals.failedCount, icon: FileWarning, tone: 'red' as const },
+    { label: 'Failed / not submitted', value: totals.failedCount + totals.validatedCount, icon: FileWarning, tone: 'red' as const },
     { label: 'Cancelled', value: totals.cancelledCount, icon: X, tone: 'orange' as const },
     { label: 'Final submitted', value: totals.committedCount, icon: FileCheck2, tone: 'green' as const },
     { label: 'Processing / other', value: totals.processingCount + totals.otherCount, icon: RefreshCcw, tone: 'orange' as const },
@@ -1382,7 +1381,7 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
           <table className="w-full min-w-[1050px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-[0.08em] text-slate-500">
               <tr>
-                {['Date (UTC)', 'Scheme', 'Module', 'Channel', 'Total', 'Validated', 'Failed', 'Cancelled', 'Final submitted', 'Processing / other'].map((heading) => (
+                {['Date (UTC)', 'Scheme', 'Module', 'Channel', 'Total', 'Failed / not submitted', 'Cancelled', 'Final submitted', 'Processing / other'].map((heading) => (
                   <th key={heading} className="px-4 py-3 font-semibold">{heading}</th>
                 ))}
               </tr>
@@ -1395,8 +1394,7 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
                   <td className="max-w-56 break-all px-4 py-3 text-xs">{row.moduleId}</td>
                   <td className="whitespace-nowrap px-4 py-3">{row.channelType === 'bulkExcel' ? 'Bulk Excel' : row.channelType === 'form' ? 'Form entry' : row.channelType}</td>
                   <td className="px-4 py-3 font-semibold">{row.totalCount.toLocaleString('en-IN')}</td>
-                  <td className="px-4 py-3 text-emerald-700">{row.validatedCount.toLocaleString('en-IN')}</td>
-                  <td className="px-4 py-3 text-rose-700">{row.failedCount.toLocaleString('en-IN')}</td>
+                  <td className="px-4 py-3 text-rose-700">{(row.failedCount + row.validatedCount).toLocaleString('en-IN')}</td>
                   <td className="px-4 py-3 text-amber-700">{row.cancelledCount.toLocaleString('en-IN')}</td>
                   <td className="px-4 py-3 text-sky-700">{row.committedCount.toLocaleString('en-IN')}</td>
                   <td className="px-4 py-3">{(row.processingCount + row.otherCount).toLocaleString('en-IN')}</td>
@@ -1404,7 +1402,7 @@ function SubmissionTotalsPanel({ schemes }: { schemes: Scheme[] }) {
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">
                     {loading ? 'Loading persistent submission totals…' : error ? 'Totals could not be loaded for these filters.' : 'No staged submissions match these filters.'}
                   </td>
                 </tr>
