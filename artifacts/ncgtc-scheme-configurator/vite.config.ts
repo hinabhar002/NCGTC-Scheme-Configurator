@@ -33,6 +33,9 @@ if (!basePath) {
   );
 }
 
+const apiBaseUrl = process.env.VITE_API_BASE_URL?.trim();
+const apiProxyTarget = apiBaseUrl ? new URL(apiBaseUrl).origin : undefined;
+
 export default defineConfig({
   base: basePath,
   plugins: [
@@ -75,6 +78,16 @@ export default defineConfig({
     strictPort: true,
     host: '0.0.0.0',
     allowedHosts: true,
+    ...(apiProxyTarget
+      ? {
+          proxy: {
+            '/api': {
+              target: apiProxyTarget,
+              changeOrigin: false,
+            },
+          },
+        }
+      : {}),
     fs: {
       strict: true,
     },
